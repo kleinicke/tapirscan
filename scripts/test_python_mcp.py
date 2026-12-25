@@ -89,6 +89,7 @@ class McpServerTest(unittest.TestCase):
         )
         found = scan(bare, image_base64=blocks[1].data, formats="retail")
         self.assertEqual(found[0]["text"], "4006381333931")
+        self.assertEqual(found[0]["symbology_identifier"], "]E0")
 
     def test_clear_pixels_are_white(self) -> None:
         """A black code on a transparent ground reads, though its pixels are black."""

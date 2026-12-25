@@ -21,7 +21,9 @@ Shared semantics (support, undecoded regions, image limits) are in
 
 Scanner options are mode, formats, supplement policy and `parallel`; per-call options are
 formats only. Variable-length C fields are copied into caller buffers with
-explicit lengths and preserve embedded NUL bytes. This table is the single
+explicit lengths and preserve embedded NUL bytes. The three characters of the
+[symbology identifier](FORMATS.md#symbology-identifiers) are such a field in C
+(`TAPIRSCAN_FIELD_SYMBOLOGY_IDENTIFIER`) and an optional string elsewhere. This table is the single
 reference for naming differences.
 
 | Language   | Values                              | Best                  | Rect                 | Elapsed                        | Image size                           | Errors                                                |

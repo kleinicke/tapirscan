@@ -108,6 +108,7 @@ public final class Smoke {
                     .append(",\"polygon\":").append(polygon(b.polygon()))
                     .append(",\"content\":").append(content(b))
                     .append(",\"codabarStartStop\":").append(b.codabarStartStop().map(Smoke::quoted).orElse("null"))
+                    .append(",\"symbologyIdentifier\":").append(b.symbologyIdentifier().map(Smoke::quoted).orElse("null"))
                     .append('}');
         }
         out.append("],\"undecoded\":[");

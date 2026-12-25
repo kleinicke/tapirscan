@@ -123,7 +123,14 @@ def _barcode_json(barcode: tapirscan.Barcode) -> dict[str, Any]:
         "polygon": [[round(x, 1), round(y, 1)] for x, y in barcode.polygon],
         "support": barcode.support,
     }
-    for key in ("gs1", "ean_add_on", "structured_append", "content", "composite"):
+    for key in (
+        "gs1",
+        "symbology_identifier",
+        "ean_add_on",
+        "structured_append",
+        "content",
+        "composite",
+    ):
         if d.get(key) is not None:
             out[key] = d[key]
     return out

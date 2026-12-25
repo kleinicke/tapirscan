@@ -59,6 +59,7 @@ interface RawDiagnosticBarcode {
   structuredAppend?: StructuredAppend;
   eanAddOn?: string;
   codabarStartStop?: string;
+  symbologyIdentifier?: string;
   composite?: Composite;
   [key: string]: unknown;
 }
@@ -116,6 +117,8 @@ export interface Barcode {
   readonly eanAddOn?: string;
   /** Codabar start and stop characters (A to D) in reading order, such as "AB"; `text` omits them. Absent for other formats. */
   readonly codabarStartStop?: string;
+  /** ISO/IEC 15424 identifier ("AIM identifier") such as "]C1", which tells a receiver of `text` its symbology and whether it is GS1 data; absent for formats without a code of their own. `text` does not contain it. "]E0" needs 13 digits, also for UPC-A and UPC-E: see docs/FORMATS.md. */
+  readonly symbologyIdentifier?: string;
   /** The linear and 2D parts of a GS1Composite result; absent for other formats. */
   readonly composite?: Composite;
   /** Recognized structure of `text` (GS1 elements, Wi-Fi, contact, payment, ...); absent for plain text. */

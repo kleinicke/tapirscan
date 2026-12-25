@@ -26,13 +26,14 @@ try {
       mode: result.mode,
       best,
       barcodes: result.barcodes.map(
-        ({ text, format, support, polygon, content, codabarStartStop }) => ({
+        ({ text, format, support, polygon, content, codabarStartStop, symbologyIdentifier }) => ({
           text,
           format,
           support,
           polygon,
           content: content ?? null,
           codabarStartStop: codabarStartStop ?? null,
+          symbologyIdentifier: symbologyIdentifier ?? null,
         }),
       ),
       undecoded: result.undecoded.map(({ format, polygon }) => ({ format, polygon })),

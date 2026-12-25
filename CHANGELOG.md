@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Every barcode reports its symbology identifier (ISO/IEC 15424, "AIM identifier"), the prefix such
+  as `]C1` with which warehouse software recognizes GS1 data: `symbology_identifier` in Python,
+  Rust and C++, `symbologyIdentifier` in JavaScript, Java, Swift and Dart,
+  `TAPIRSCAN_FIELD_SYMBOLOGY_IDENTIFIER` in C. The text stays as it is. The
+  [table](docs/FORMATS.md#symbology-identifiers) lists the identifiers of all formats.
+- `parse_content` accepts a text behind any symbology identifier. Before, it knew five of the GS1
+  ones, without the `]z1` of Aztec Codes, and found no web address behind `]Q1`.
 - Scans need much less work than in 1.8.1 while they read more codes. With `formats="all"` it is
   about 47 % less in Medium and 33 % in Low, with the EAN and UPC formats alone 59 % and 15 %
   (instructions for 146 test photos). Data Matrix alone needs less than half the work, and
@@ -31,7 +38,8 @@
   segments, and bytes outside the declared character set. With FNC1 in second position they are
   no longer marked as GS1, and their text starts with the application indicator.
 - MaxiCode symbols that hold only the address are read. Aztec Codes are marked as GS1 only when
-  FNC1 comes first.
+  FNC1 comes first, and a DotCode no longer when FNC1 follows its first two digits, which name an
+  application.
 - A C scanner works again after a panic, and a read without a valid outline no longer fails the
   whole scan. Python says which native library it cannot load and what to do about it; for the
   writer this is an `OSError` instead of a `FileNotFoundError`.

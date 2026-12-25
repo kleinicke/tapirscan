@@ -22,6 +22,7 @@ public final class Barcode {
     private final StructuredAppend structuredAppend;
     private final String codabarStartStop;
     private final Composite composite;
+    private final String symbologyIdentifier;
 
     /**
      * Called from JNI with UTF-8 byte arrays (JNI strings use modified UTF-8), {@code null}
@@ -31,7 +32,7 @@ public final class Barcode {
     Barcode(byte[] text, long format, double[] polygon, long support, byte[] payloadBytes,
             byte[] eanAddOn, int gs1, int readerInitialization, long appendIndex,
             long appendCount, byte[] appendId, int appendParity, byte[] codabarStartStop,
-            long compositeLinearFormat, long compositeLinearLength) {
+            long compositeLinearFormat, long compositeLinearLength, byte[] symbologyIdentifier) {
         this.text = new String(text, StandardCharsets.UTF_8);
         this.format = Format.fromBit(format);
         List<Point> corners = new ArrayList<>(4);
@@ -50,6 +51,8 @@ public final class Barcode {
                 : new String(codabarStartStop, StandardCharsets.US_ASCII);
         this.composite = compositeLinearFormat == 0 ? null
                 : new Composite(Format.fromBit(compositeLinearFormat), compositeLinearLength);
+        this.symbologyIdentifier = symbologyIdentifier == null ? null
+                : new String(symbologyIdentifier, StandardCharsets.US_ASCII);
     }
 
     /** Decoded text. */
@@ -108,6 +111,16 @@ public final class Barcode {
         return Optional.ofNullable(composite);
     }
 
+    /**
+     * The ISO/IEC 15424 identifier such as {@code "]C1"}, which tells a receiver of
+     * {@link #text()} its symbology and whether it is GS1 data. Empty for formats without a
+     * code of their own. {@code "]E0"} needs 13 digits, also for UPC-A and UPC-E: see
+     * {@code docs/FORMATS.md}.
+     */
+    public Optional<String> symbologyIdentifier() {
+        return Optional.ofNullable(symbologyIdentifier);
+    }
+
     /** Enclosing integer pixel bounds, from floor(minimum) to ceil(maximum), never starting below 0. */
     public Rect rect() {
         double left = Double.POSITIVE_INFINITY;
@@ -139,13 +152,15 @@ public final class Barcode {
                 && Objects.equals(readerInitialization, b.readerInitialization)
                 && Objects.equals(structuredAppend, b.structuredAppend)
                 && Objects.equals(codabarStartStop, b.codabarStartStop)
-                && Objects.equals(composite, b.composite);
+                && Objects.equals(composite, b.composite)
+                && Objects.equals(symbologyIdentifier, b.symbologyIdentifier);
     }
 
     @Override
     public int hashCode() {
         return Objects.hash(text, format, polygon, support, Arrays.hashCode(payloadBytes), eanAddOn,
-                gs1, readerInitialization, structuredAppend, codabarStartStop, composite);
+                gs1, readerInitialization, structuredAppend, codabarStartStop, composite,
+                symbologyIdentifier);
     }
 
     @Override

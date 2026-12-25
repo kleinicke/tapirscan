@@ -94,7 +94,7 @@ fields.
 
 | Kind          | Recognized by                                                      |
 | ------------- | ------------------------------------------------------------------ |
-| `GS1`         | GS1 flag; `]C1`, `]d2`, `]Q3`, `]e0`, `]J1`; `(01)…`; Digital Link |
+| `GS1`         | GS1 flag or identifier such as `]C1`; `(01)…`; Digital Link        |
 | `URL`         | `http://`, `https://`, `www.` with a host name; `URLTO:`, `MEBKM:` |
 | `Email`       | `mailto:`, `MATMSG:`, `SMTP:`; text that is one e-mail address     |
 | `Phone`       | `tel:`                                                             |
@@ -115,6 +115,10 @@ fields.
 | `DPD`         | `%` and 27 characters, the last 16 digits                          |
 | `UPNQR`       | `UPNQR` with a valid control sum and recipient IBAN                |
 | `Mailmark2D`  | `JGB ` and the Mailmark 2D item data                               |
+
+A text from another source may start with its
+[symbology identifier](FORMATS.md#symbology-identifiers), which is not part of
+the content. `]C1`, `]d2`, `]Q3`, `]e0`, `]J1` and `]z1` stand for the GS1 flag.
 
 Without a scheme, only `www.` addresses are URLs: names such as `example.com`
 cannot be told apart from ordinary text, so they stay plain. The `URL` field of a

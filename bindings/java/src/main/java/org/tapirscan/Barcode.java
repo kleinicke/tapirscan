@@ -13,6 +13,10 @@ import java.util.Optional;
  * @param codabarStartStop Codabar start and stop characters (A to D) in reading order,
  *     such as {@code "AB"}, which {@code text} omits; empty for other formats
  * @param composite the parts of a GS1 Composite read; empty for other reads
+ * @param symbologyIdentifier the ISO/IEC 15424 identifier such as {@code "]C1"}, which tells a
+ *     receiver of {@code text} its symbology and whether it is GS1 data; empty for formats
+ *     without a code of their own; {@code "]E0"} needs 13 digits, also for UPC-A and UPC-E,
+ *     see {@code docs/FORMATS.md}
  */
 public record Barcode(
         String text,
@@ -25,13 +29,23 @@ public record Barcode(
         Optional<Boolean> readerInitialization,
         Optional<StructuredAppend> structuredAppend,
         Optional<String> codabarStartStop,
-        Optional<Composite> composite) {
+        Optional<Composite> composite,
+        Optional<String> symbologyIdentifier) {
     public Barcode {
         polygon = List.copyOf(polygon);
         payloadBytes = payloadBytes.map(byte[]::clone);
     }
 
-    /** A barcode without composite parts. */
+    /** A barcode without a symbology identifier. */
+    public Barcode(String text, Format format, List<Point> polygon, long support,
+            Optional<byte[]> payloadBytes, Optional<String> eanAddOn, Optional<Boolean> gs1,
+            Optional<Boolean> readerInitialization, Optional<StructuredAppend> structuredAppend,
+            Optional<String> codabarStartStop, Optional<Composite> composite) {
+        this(text, format, polygon, support, payloadBytes, eanAddOn, gs1, readerInitialization,
+                structuredAppend, codabarStartStop, composite, Optional.empty());
+    }
+
+    /** A barcode without composite parts or a symbology identifier. */
     public Barcode(String text, Format format, List<Point> polygon, long support,
             Optional<byte[]> payloadBytes, Optional<String> eanAddOn, Optional<Boolean> gs1,
             Optional<Boolean> readerInitialization, Optional<StructuredAppend> structuredAppend,
@@ -40,7 +54,7 @@ public record Barcode(
                 structuredAppend, codabarStartStop, Optional.empty());
     }
 
-    /** A barcode without Codabar start and stop characters or composite parts. */
+    /** A barcode without Codabar start and stop characters, composite parts or identifier. */
     public Barcode(String text, Format format, List<Point> polygon, long support,
             Optional<byte[]> payloadBytes, Optional<String> eanAddOn, Optional<Boolean> gs1,
             Optional<Boolean> readerInitialization, Optional<StructuredAppend> structuredAppend) {
@@ -64,14 +78,16 @@ public record Barcode(
                 && readerInitialization.equals(b.readerInitialization)
                 && structuredAppend.equals(b.structuredAppend)
                 && codabarStartStop.equals(b.codabarStartStop)
-                && composite.equals(b.composite);
+                && composite.equals(b.composite)
+                && symbologyIdentifier.equals(b.symbologyIdentifier);
     }
 
     @Override
     public int hashCode() {
         return Objects.hash(text, format, polygon, support,
                 Arrays.hashCode(payloadBytes.orElse(null)), eanAddOn, gs1,
-                readerInitialization, structuredAppend, codabarStartStop, composite);
+                readerInitialization, structuredAppend, codabarStartStop, composite,
+                symbologyIdentifier);
     }
 
     /** Enclosing integer pixel bounds, from floor(minimum) to ceil(maximum), never starting below 0. */

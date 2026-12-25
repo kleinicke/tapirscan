@@ -79,6 +79,10 @@ fn native_parity() {
                 raw["codabarStartStop"].as_str()
             );
             assert_eq!(
+                barcode.symbology_identifier.as_deref(),
+                raw["symbologyIdentifier"].as_str()
+            );
+            assert_eq!(
                 barcode.structured_append,
                 serde_json::from_value(raw["structuredAppend"].clone()).unwrap()
             );

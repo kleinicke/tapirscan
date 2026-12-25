@@ -3,6 +3,7 @@ use crate::Format;
 use crate::multiformat::numeric::{f32_usize, usize_f32};
 use crate::multiformat::pdf417_tables::CODES;
 use crate::multiformat::qr::Payload;
+use crate::multiformat::syntax::Syntax;
 use crate::multiformat::{
     Detection, StructuredAppend, composite, encoding, linear, pdf_localize, qr_detect, qr_enhance,
     reed_prime, refine_run_offsets, refine_run_offsets_into, refined_edge, regions, run_offsets,
@@ -398,10 +399,10 @@ pub(crate) fn micro_payload(words: &[usize]) -> Option<Payload> {
     parse_payload_mode(&framed, 901)
 }
 /// The format and payload that a symbol of `format` is reported with. Data after codeword
-/// 920 (`gs1`) are a GS1 Composite CC-B or CC-C component, reported with its element string;
+/// 920 (`Syntax::Gs1`) are a GS1 Composite CC-B or CC-C component, reported with its element string;
 /// `None` if its bit stream does not decode.
 pub(crate) fn reported(format: Format, mut read: Payload) -> Option<(Format, Payload)> {
-    if !read.gs1 {
+    if read.syntax != Syntax::Gs1 {
         return Some((format, read));
     }
     read.text = composite::component_text(&read.bytes)?;
@@ -611,7 +612,11 @@ fn parse_payload_mode(code: &[usize], initial_mode: usize) -> Option<Payload> {
         text,
         reader_initialization,
         structured_append,
-        gs1: component,
+        syntax: if component {
+            Syntax::Gs1
+        } else {
+            Syntax::Plain
+        },
         ..Payload::default()
     })
 }

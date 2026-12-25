@@ -49,6 +49,7 @@ def consumer(image: ImageInput, scanner: barcode.Scanner) -> None:
         _ = read.format == barcode.BarcodeFormat.QR_CODE
         _ = read.format == "QRCode"
         assert_type(read.gs1, bool | None)
+        assert_type(read.symbology_identifier, str | None)
         assert_type(read.structured_append, barcode.StructuredAppend | None)
         assert_type(read.content, barcode.Content | None)
         if read.content is not None:

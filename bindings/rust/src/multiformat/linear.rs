@@ -4,6 +4,7 @@
 use crate::Format;
 use crate::multiformat::linear_tables::{C39, C93, C128, CODA};
 use crate::multiformat::numeric::usize_f32;
+use crate::multiformat::syntax::Syntax;
 use crate::multiformat::{
     code11, databar, databar_limited, expanded, formats, industrial25, korea_post, pharmacode,
     telepen, two_of_five,
@@ -326,10 +327,6 @@ fn code93(
 }
 
 #[derive(Debug, Clone)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "Decode, GS1, reader-initialization and linkage flags are independent read properties."
-)]
 pub struct Read {
     pub decoded: bool,
     /// Codabar start and stop characters (A to D), which `text` omits.
@@ -339,7 +336,7 @@ pub struct Read {
     pub start: usize,
     pub end: usize,
     pub error: f32,
-    pub gs1: bool,
+    pub syntax: Syntax,
     /// Code 128 FNC3: the symbol programs the reader instead of carrying data.
     pub reader_initialization: bool,
     /// The GS1 linkage flag of a `DataBar` or GS1-128 symbol: a 2D component belongs to it.
@@ -356,7 +353,7 @@ impl Read {
             start,
             end,
             error,
-            gs1: false,
+            syntax: Syntax::Plain,
             reader_initialization: false,
             linked: false,
         }
@@ -1027,7 +1024,7 @@ fn code128(r: &[f32], s: usize, retain_failed: bool, limited: &mut bool) -> Opti
             }
             let C128Text {
                 text,
-                gs1,
+                syntax,
                 reader_initialization,
                 linked,
             } = if valid {
@@ -1038,7 +1035,7 @@ fn code128(r: &[f32], s: usize, retain_failed: bool, limited: &mut bool) -> Opti
             let error = err / usize_f32(values.len());
             return Some(Read {
                 decoded: valid,
-                gs1,
+                syntax,
                 reader_initialization,
                 linked,
                 ..Read::new(Format::Code128, text, [s, at + 7], error)
@@ -1058,12 +1055,12 @@ fn code128(r: &[f32], s: usize, retain_failed: bool, limited: &mut bool) -> Opti
 pub(crate) fn code128_read(values: &[usize], error: f32) -> Option<Read> {
     let C128Text {
         text,
-        gs1,
+        syntax,
         reader_initialization,
         linked,
     } = c128_text(values)?;
     Some(Read {
-        gs1,
+        syntax,
         reader_initialization,
         linked,
         ..Read::new(Format::Code128, text, [0; 2], error)
@@ -1073,8 +1070,7 @@ pub(crate) fn code128_read(values: &[usize], error: f32) -> Option<Read> {
 #[derive(Debug, Default, PartialEq)]
 struct C128Text {
     text: String,
-    /// A leading FNC1.
-    gs1: bool,
+    syntax: Syntax,
     /// An FNC3.
     reader_initialization: bool,
     /// GS1 Composite linkage: a code set character before the check character,
@@ -1090,10 +1086,21 @@ fn c128_text(v: &[usize]) -> Option<C128Text> {
     let mut upper = false;
     let mut upper_once = false;
     let mut out = Vec::new();
-    let mut gs1 = false;
+    let mut syntax = Syntax::Plain;
     let mut linked = false;
     for (i, &c) in v.iter().enumerate().skip(1) {
         linked = false;
+        if c == 102 {
+            if i == 1 {
+                syntax = Syntax::Gs1;
+                continue;
+            }
+            if i == 2 && !out.is_empty() {
+                syntax = Syntax::after(&out);
+            }
+            out.push(29);
+            continue;
+        }
         if set == 2 {
             match c {
                 0..=99 => {
@@ -1105,13 +1112,6 @@ fn c128_text(v: &[usize]) -> Option<C128Text> {
                 100 | 101 => {
                     set = usize::from(c == 100);
                     linked = true;
-                }
-                102 => {
-                    if i == 1 {
-                        gs1 = true;
-                    } else {
-                        out.push(29);
-                    }
                 }
                 _ => return None,
             }
@@ -1137,13 +1137,6 @@ fn c128_text(v: &[usize]) -> Option<C128Text> {
                 set = 2;
                 linked = true;
             }
-            102 => {
-                if i == 1 {
-                    gs1 = true;
-                } else {
-                    out.push(29);
-                }
-            }
             100 | 101 => {
                 if (set == 1 && c == 100) || (set == 0 && c == 101) {
                     if upper_once {
@@ -1165,7 +1158,7 @@ fn c128_text(v: &[usize]) -> Option<C128Text> {
     }
     Some(C128Text {
         text: out.iter().map(|&b| b as char).collect(),
-        gs1,
+        syntax,
         reader_initialization,
         linked,
     })
@@ -2188,9 +2181,9 @@ mod tests {
     }
     #[test]
     fn code128_switches() {
-        let read = |text: &str, gs1, reader_initialization| C128Text {
+        let read = |text: &str, syntax, reader_initialization| C128Text {
             text: text.into(),
-            gs1,
+            syntax,
             reader_initialization,
             linked: false,
         };
@@ -2200,20 +2193,29 @@ mod tests {
         );
         assert_eq!(
             c128_text(&[104, 102, 33, 102, 34]).unwrap(),
-            read("A\u{1d}B", true, false)
+            read("A\u{1d}B", Syntax::Gs1, false)
         );
+        // FNC1 in second position follows a letter or two digits.
+        for (values, text, syntax) in [
+            ([104, 33, 102, 34], "A\u{1d}B", Syntax::Application),
+            ([105, 12, 102, 34], "12\u{1d}34", Syntax::Application),
+            ([104, 17, 102, 34], "1\u{1d}B", Syntax::Plain),
+            ([104, 99, 102, 34], "\u{1d}34", Syntax::Plain),
+        ] {
+            assert_eq!(c128_text(&values).unwrap(), read(text, syntax, false));
+        }
         // FNC3 marks reader initialization anywhere in sets A and B; FNC2 is dropped.
         assert_eq!(
             c128_text(&[104, 96, 33, 34]).unwrap(),
-            read("AB", false, true)
+            read("AB", Syntax::Plain, true)
         );
         assert_eq!(
             c128_text(&[103, 33, 96, 34]).unwrap(),
-            read("AB", false, true)
+            read("AB", Syntax::Plain, true)
         );
         assert_eq!(
             c128_text(&[104, 97, 33, 34]).unwrap(),
-            read("AB", false, false)
+            read("AB", Syntax::Plain, false)
         );
         // A code set character before the check character links a GS1
         // Composite component: from set B to C, and from set C to A or B.

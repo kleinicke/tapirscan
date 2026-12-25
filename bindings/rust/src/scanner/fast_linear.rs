@@ -354,6 +354,7 @@ impl<'a> Candidate<'a> {
             if let Some(read) = gray::reread(self.image, q, self.mask, sampler) {
                 o.read.text = read.text;
                 o.read.format = read.format;
+                o.read.symbology_identifier = read.symbology_identifier;
                 o.read.support = o.read.support.max(read.support);
             } else if low || half {
                 o.read.support = 0;

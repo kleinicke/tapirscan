@@ -139,6 +139,10 @@ linear symbol and `composite_linear_length` to the length of the linear element
 string at the start of the text; other reads have 0 and `TAPIRSCAN_ABSENT`.
 `TAPIRSCAN_FIELD_CODABAR_START_STOP`, the Codabar start and stop characters
 such as `AB`, has no length field: Codabar barcodes have two, other formats none.
+Neither has `TAPIRSCAN_FIELD_SYMBOLOGY_IDENTIFIER`, the
+[symbology identifier](../../docs/FORMATS.md#symbology-identifiers) such as `]C1`:
+it has three characters, and the copy returns `TAPIRSCAN_INVALID_ARGUMENT` for the
+formats without one.
 
 For inspection results, `tapirscan_result_info` fills a `tapirscan_summary`:
 `barcode_count`, `undecoded_count`, `width`, `height`, `mode` and `elapsed_ms`.

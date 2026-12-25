@@ -97,6 +97,8 @@ class _TypedResult:
         size: int,
     ) -> int:
         """Copy one field plus its NUL terminator."""
+        if kind >= len(self.fields):
+            return 1
         data = (self.fields[kind] or b"") + b"\x00"
         ctypes.memmove(out, data, min(size, len(data)))
         return 0
@@ -472,8 +474,8 @@ class Images(unittest.TestCase):
             {"kind": "GS1", "fields": [{"name": "01", "value": "09506000134352"}]},
         )
         self.assertEqual(
-            Barcode.__match_args__[-3:],
-            ("content", "codabar_start_stop", "composite"),
+            Barcode.__match_args__[-4:],
+            ("content", "codabar_start_stop", "composite", "symbology_identifier"),
         )
 
     def test_content_kind_names(self) -> None:
@@ -952,6 +954,9 @@ class Images(unittest.TestCase):
         self.assertEqual(
             {b.as_dict()["codabar_start_stop"] for b in result.barcodes},
             {"AB", "CD", "DA"},
+        )
+        self.assertEqual(
+            {b.as_dict()["symbology_identifier"] for b in result.barcodes}, {"]F0"}
         )
         with Scanner(library_dir=LIBS) as scanner:
             self.assertIsNone(scanner.scan(GRAY).barcodes[0].codabar_start_stop)

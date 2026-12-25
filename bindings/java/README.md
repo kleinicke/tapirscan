@@ -89,7 +89,10 @@ unstable schema).
 source-image pixels, top-left origin), `support()`, and optional
 `payloadBytes()`, `eanAddOn()`, `gs1()`, `readerInitialization()`,
 `structuredAppend()`, `codabarStartStop()` (Codabar start and stop
-characters such as `"AB"`, which `text()` omits) and `composite()`. An empty
+characters such as `"AB"`, which `text()` omits), `composite()` and
+`symbologyIdentifier()` (the
+[ISO/IEC 15424 identifier](../../docs/FORMATS.md#symbology-identifiers) such as
+`"]C1"`). An empty
 optional means the reader did not report it. A GS1 Composite read has a
 `Composite(Format linearFormat, long linearLength)`: its text starts with the
 linear symbol's element string, `linearLength` characters long, and the 2D

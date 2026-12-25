@@ -91,6 +91,7 @@ static jobject barcode_object(JNIEnv *env, jclass type, jmethodID init, tapirsca
     }
     jobject value = NULL;
     jbyteArray payload = NULL, add_on = NULL, append_id = NULL, start_stop = NULL;
+    jbyteArray identifier = NULL;
     jdoubleArray polygon = NULL;
     jbyteArray text =
         copy_bytes(env, tapirscan_result_copy, result, index, TAPIRSCAN_FIELD_TEXT, barcode.text_length);
@@ -108,6 +109,13 @@ static jobject barcode_object(JNIEnv *env, jclass type, jmethodID init, tapirsca
                             TAPIRSCAN_FIELD_CODABAR_START_STOP,
                             barcode.format == TAPIRSCAN_FORMAT_CODABAR ? 2 : TAPIRSCAN_ABSENT);
     if ((*env)->ExceptionCheck(env)) goto cleanup;
+    /* Three characters, without a length field: a failed copy means none. */
+    char code[4];
+    if (tapirscan_result_copy(result, index, TAPIRSCAN_FIELD_SYMBOLOGY_IDENTIFIER, (uint8_t *)code,
+                              sizeof code) == TAPIRSCAN_OK) {
+        identifier = utf8_bytes(env, code, 3);
+        if (!identifier) goto cleanup;
+    }
     polygon = (*env)->NewDoubleArray(env, 8);
     if (!polygon) goto cleanup;
     (*env)->SetDoubleArrayRegion(env, polygon, 0, 8, corners);
@@ -118,13 +126,14 @@ static jobject barcode_object(JNIEnv *env, jclass type, jmethodID init, tapirsca
                               (jlong)barcode.structured_append_count, append_id,
                               (jint)barcode.structured_append_parity, start_stop,
                               (jlong)barcode.composite_linear_format,
-                              (jlong)barcode.composite_linear_length);
+                              (jlong)barcode.composite_linear_length, identifier);
 cleanup:
     if (text) (*env)->DeleteLocalRef(env, text);
     if (payload) (*env)->DeleteLocalRef(env, payload);
     if (add_on) (*env)->DeleteLocalRef(env, add_on);
     if (append_id) (*env)->DeleteLocalRef(env, append_id);
     if (start_stop) (*env)->DeleteLocalRef(env, start_stop);
+    if (identifier) (*env)->DeleteLocalRef(env, identifier);
     if (polygon) (*env)->DeleteLocalRef(env, polygon);
     return value;
 }
@@ -141,7 +150,7 @@ static jobjectArray barcode_array(JNIEnv *env, tapirscan_result result) {
     jmethodID init = NULL;
     jclass type = (*env)->FindClass(env, "org/tapirscan/android/Barcode");
     if (!type) goto cleanup;
-    init = (*env)->GetMethodID(env, type, "<init>", "([BJ[DJ[B[BIIJJ[BI[BJJ)V");
+    init = (*env)->GetMethodID(env, type, "<init>", "([BJ[DJ[B[BIIJJ[BI[BJJ[B)V");
     if (!init) goto cleanup;
     out = (*env)->NewObjectArray(env, (jsize)count, type, NULL);
     for (uint64_t i = 0; out && i < count; i++)

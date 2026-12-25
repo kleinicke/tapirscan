@@ -92,6 +92,7 @@ int main() {
         const auto read = common.scan(symbol, only);
         assert(read.barcodes.size() == 1 && read.barcodes[0].text == "W1J0TR01");
         assert(read.barcodes[0].format == tapirscan::Format::Rm4scc);
+        assert(!read.barcodes[0].symbology_identifier);
     }
     assert(tapirscan::to_string(tapirscan::Format::RmQrCode) == "RMQRCode");
     Pixels pixels(9, 255);

@@ -219,6 +219,16 @@ pub struct Barcode {
         skip_serializing_if = "Option::is_none"
     )]
     pub codabar_start_stop: Option<String>,
+    /// The symbology identifier (ISO/IEC 15424, "AIM identifier") that tells a receiver of
+    /// `text` its symbology and whether it is GS1 data, such as `"]C1"` for GS1-128; `None`
+    /// for formats without a code of their own. `text` does not contain it. `]E0` needs 13
+    /// digits, also for UPC-A and UPC-E: see "Symbology identifiers" in `docs/FORMATS.md`.
+    #[serde(
+        default,
+        rename = "symbologyIdentifier",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub symbology_identifier: Option<String>,
     /// Whether the reader identified GS1 semantics; None means unavailable metadata.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gs1: Option<bool>,
@@ -255,6 +265,7 @@ impl PartialEq for Barcode {
             payload_bytes,
             ean_add_on,
             codabar_start_stop,
+            symbology_identifier,
             gs1,
             reader_initialization,
             structured_append,
@@ -268,6 +279,7 @@ impl PartialEq for Barcode {
             && *payload_bytes == other.payload_bytes
             && *ean_add_on == other.ean_add_on
             && *codabar_start_stop == other.codabar_start_stop
+            && *symbology_identifier == other.symbology_identifier
             && *gs1 == other.gs1
             && *reader_initialization == other.reader_initialization
             && *structured_append == other.structured_append
@@ -289,6 +301,11 @@ impl Serialize for Barcode {
             ean_add_on: Option<&'a str>,
             #[serde(rename = "codabarStartStop", skip_serializing_if = "Option::is_none")]
             codabar_start_stop: Option<&'a str>,
+            #[serde(
+                rename = "symbologyIdentifier",
+                skip_serializing_if = "Option::is_none"
+            )]
+            symbology_identifier: Option<&'a str>,
             #[serde(skip_serializing_if = "Option::is_none")]
             gs1: Option<bool>,
             #[serde(
@@ -311,6 +328,7 @@ impl Serialize for Barcode {
             payload_bytes: self.payload_bytes.as_deref(),
             ean_add_on: self.ean_add_on.as_deref(),
             codabar_start_stop: self.codabar_start_stop.as_deref(),
+            symbology_identifier: self.symbology_identifier.as_deref(),
             gs1: self.gs1,
             reader_initialization: self.reader_initialization,
             structured_append: self.structured_append.as_ref(),

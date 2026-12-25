@@ -23,7 +23,7 @@ import java.util.OptionalInt;
  */
 public final class Scanner implements AutoCloseable {
     private static final int TEXT = 0, PAYLOAD_BYTES = 1, EAN_ADD_ON = 2, STRUCTURED_APPEND_ID = 3,
-            CODABAR_START_STOP = 4;
+            CODABAR_START_STOP = 4, SYMBOLOGY_IDENTIFIER = 5;
     /** {@code tapirscan_parallel}: {@code DEFAULT} follows the process default. */
     private static final int PARALLEL_DEFAULT = 0, PARALLEL_OFF = 1, PARALLEL_ON = 2;
     private final Native lib = Native.get();
@@ -169,7 +169,8 @@ public final class Scanner implements AutoCloseable {
                     tristate(value.get(JAVA_INT, offset(Native.BARCODE, "readerInitialization"))),
                     append,
                     text(arena, result, i, CODABAR_START_STOP, format == Format.CODABAR ? 2 : Native.ABSENT),
-                    composite));
+                    composite,
+                    symbologyIdentifier(arena, result, i)));
         }
         return List.copyOf(barcodes);
     }
@@ -210,6 +211,13 @@ public final class Scanner implements AutoCloseable {
 
     private Optional<String> text(Arena arena, long result, long index, int field, long length) {
         return bytes(arena, result, index, field, length).map(b -> new String(b, StandardCharsets.UTF_8));
+    }
+
+    /** Three characters, without a length field: a failed copy means none. */
+    private Optional<String> symbologyIdentifier(Arena arena, long result, long index) {
+        MemorySegment out = arena.allocate(4);
+        int status = (int) Native.call(lib.copy, result, index, SYMBOLOGY_IDENTIFIER, out, 4L);
+        return status == 0 ? Optional.of(out.getString(0)) : Optional.empty();
     }
 
     private static List<Point> polygon(MemorySegment value, MemoryLayout layout) {

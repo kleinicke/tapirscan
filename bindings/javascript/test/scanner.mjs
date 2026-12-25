@@ -576,14 +576,14 @@ test("Codabar reports its start and stop characters beside the stripped text", a
     try {
       const reads = scanner
         .scan(image)
-        .barcodes.map((b) => [b.text, b.codabarStartStop])
+        .barcodes.map((b) => [b.text, b.codabarStartStop, b.symbologyIdentifier])
         .sort();
       assert.deepEqual(
         reads,
         [
-          ["123456", "AB"],
-          ["40156", "CD"],
-          ["7-$:/.+9", "DA"],
+          ["123456", "AB", "]F0"],
+          ["40156", "CD", "]F0"],
+          ["7-$:/.+9", "DA", "]F0"],
         ],
         mode,
       );
@@ -614,8 +614,12 @@ test("RM4SCC (format bit 32) is opt-in and survives masks, scans and results", a
       try {
         const read = scanner.scan(image).barcodes.map((b) => [b.format, b.text]);
         assert.deepEqual(read, formats === "all" ? [] : [["RM4SCC", "W1J0TR01"]], mode);
-        const only = scanner.scan(image, { formats: "RM4SCC" }).barcodes.map((b) => b.text);
-        assert.deepEqual(only, ["W1J0TR01"], mode);
+        const only = scanner.scan(image, { formats: "RM4SCC" }).barcodes;
+        assert.deepEqual(
+          only.map((b) => [b.text, "symbologyIdentifier" in b]),
+          [["W1J0TR01", false]],
+          mode,
+        );
       } finally {
         scanner.dispose();
       }

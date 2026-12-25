@@ -2,6 +2,7 @@
 //! ISO/IEC 16022. No external barcode decoder is linked.
 use crate::multiformat::bit_reader::BitReader;
 use crate::multiformat::qr::Payload;
+use crate::multiformat::syntax::Syntax;
 use crate::multiformat::{StructuredAppend, encoding, reed_solomon};
 #[derive(Clone, Copy, Debug)]
 pub struct Size {
@@ -283,8 +284,14 @@ fn parse(data: &[u8]) -> Option<Payload> {
                     out.push(unrandomized(&mut bits)?);
                 }
             }
-            232 if out.is_empty() => payload.gs1 = true,
-            232 => out.push(29),
+            232 => {
+                if payload.syntax == Syntax::Plain {
+                    payload.syntax = Syntax::after(out);
+                }
+                if !out.is_empty() {
+                    out.push(29);
+                }
+            }
             233 if first => {
                 let index = bits.take(4)? + 1;
                 let count = 17 - bits.take(4)?;
@@ -411,6 +418,19 @@ mod metadata_tests {
         assert_eq!(read.text, "A");
         assert!(read.reader_initialization);
         assert!(parse(&[66, 234, 129]).is_none());
+    }
+    #[test]
+    fn the_place_of_fnc1_says_what_the_text_is() {
+        for (data, text, syntax) in [
+            (&[66, 67, 129][..], "AB", Syntax::Plain),
+            (&[232, 66, 232, 67, 129], "A\x1dB", Syntax::Gs1),
+            (&[66, 232, 67, 129], "A\x1dB", Syntax::Application),
+            (&[142, 232, 67, 129], "12\x1dB", Syntax::Application),
+            (&[66, 67, 232, 67, 129], "AB\x1dB", Syntax::Plain),
+        ] {
+            let read = parse(data).unwrap();
+            assert_eq!((&*read.text, read.syntax), (text, syntax));
+        }
     }
     #[test]
     fn sequence_header_preserves_payload_and_file_identifier() {

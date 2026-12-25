@@ -450,6 +450,7 @@ fn codabar_start_stop_is_a_separate_field() {
             .collect();
         letters.sort_unstable();
         assert_eq!(letters, ["AB", "CD", "DA"]);
+        assert_eq!(json["scan"]["barcodes"][0]["symbologyIdentifier"], "]F0");
         assert_eq!(tapirscan_result_destroy(result), 0);
         assert_eq!(tapirscan_scanner_destroy(scanner), 0);
     }
@@ -509,13 +510,22 @@ fn decodes_with_typed_fields_and_owned_results() {
             FIELD_EAN_ADD_ON,
             FIELD_STRUCTURED_APPEND_ID,
             FIELD_CODABAR_START_STOP,
-            5,
+            6,
         ] {
             assert_eq!(
                 tapirscan_result_copy(result, 0, field, text.as_mut_ptr(), 14),
                 ARG
             );
         }
+        let mut identifier = [0_u8; 4];
+        for (capacity, status) in [(3, BUFFER), (4, 0)] {
+            let out = identifier.as_mut_ptr();
+            assert_eq!(
+                tapirscan_result_copy(result, 0, FIELD_SYMBOLOGY_IDENTIFIER, out, capacity),
+                status
+            );
+        }
+        assert_eq!(&identifier, b"]E0\0");
         let compact = json(result);
         assert!(compact.contains("\"4006381333931\""));
         assert!(compact.contains("\"scan\""));
@@ -955,6 +965,7 @@ fn barcode_json_preserves_optional_metadata() {
         "bytes": [0, 255],
         "eanAddOn": "12",
         "codabarStartStop": "CD",
+        "symbologyIdentifier": "]Q1",
         "gs1": false,
         "readerInitialization": true,
         "structuredAppend": { "index": 1, "count": 2, "id": "id", "parity": 7 },
@@ -975,6 +986,7 @@ fn barcode_json_preserves_optional_metadata() {
     assert_eq!(b["readerInitialization"], true);
     assert_eq!(b["eanAddOn"], "12");
     assert_eq!(b["codabarStartStop"], "CD");
+    assert_eq!(b["symbologyIdentifier"], "]Q1");
     assert_eq!(b["structuredAppend"]["parity"], 7);
     assert!(b.get("content").is_none());
 }

@@ -11,6 +11,7 @@
 use crate::Format;
 use crate::multiformat::linear::{MIN_MODULE, Read, full_quiet_zones};
 use crate::multiformat::numeric::usize_f32;
+use crate::multiformat::syntax::Syntax;
 
 /// The start patterns, which end in a space. Their reverse without it ends the symbol.
 pub(crate) const STARTS: [[u8; 12]; 3] = [
@@ -153,15 +154,15 @@ pub(crate) fn widths(value: u8) -> Vec<u8> {
 }
 
 /// The text of `words`, the last of them the check character, between the start and stop
-/// patterns `variant`.
-pub(crate) fn text(words: &[u8], variant: usize, legacy_numeric: bool) -> Option<String> {
+/// patterns `variant`, and which parts of it are digit pairs.
+pub(crate) fn text(words: &[u8], variant: usize, legacy_numeric: bool) -> Option<(String, Syntax)> {
     let sum: u32 = words.iter().copied().map(u32::from).sum();
     let (_, words) = words.split_last()?;
     sum.is_multiple_of(127)
         .then(|| payload(words, variant, legacy_numeric))?
 }
 
-fn payload(words: &[u8], variant: usize, legacy_numeric: bool) -> Option<String> {
+fn payload(words: &[u8], variant: usize, legacy_numeric: bool) -> Option<(String, Syntax)> {
     let mut numeric = variant == 1 || (variant == 0 && legacy_numeric);
     let may_switch = variant != 0 || legacy_numeric;
     let mut switched = false;
@@ -186,7 +187,13 @@ fn payload(words: &[u8], variant: usize, legacy_numeric: bool) -> Option<String>
             return None;
         }
     }
-    Some(out)
+    let syntax = match (numeric, switched) {
+        (false, false) => Syntax::Plain,
+        (true, false) => Syntax::Numeric,
+        (false, true) => Syntax::NumericThenAscii,
+        (true, true) => Syntax::AsciiThenNumeric,
+    };
+    Some((out, syntax))
 }
 
 pub(crate) fn decode(
@@ -234,13 +241,16 @@ pub(crate) fn decode(
             if !full_quiet_zones(runs, start, at + 11, module.min(scale.module), QUIET) {
                 return None;
             }
-            let text = text(&words, variant, legacy_numeric)?;
+            let (text, syntax) = text(&words, variant, legacy_numeric)?;
             let format = if legacy_numeric {
                 Format::TelepenNumeric
             } else {
                 Format::Telepen
             };
-            return Some(Read::new(format, text, [start, at + 11], max_error));
+            return Some(Read {
+                syntax,
+                ..Read::new(format, text, [start, at + 11], max_error)
+            });
         }
         if words.len() >= MAX_CODEWORDS {
             *limited = true;

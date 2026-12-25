@@ -11,6 +11,7 @@
 //! as published in Zint's `backend/dotcode.c` (BSD-3-Clause), whose encoder
 //! served as cross-check for the layout and test symbols.
 use crate::multiformat::qr::Payload;
+use crate::multiformat::syntax::Syntax;
 use crate::multiformat::{StructuredAppend, encoding, reed_prime};
 
 /// Fewest and most columns or rows.
@@ -537,9 +538,9 @@ fn parse(words: &[usize]) -> Option<Payload> {
     };
     let mut set = Set::C;
     let mut reader_initialization = false;
-    // Digits first mean GS1 data; FNC1 first marks other data starting with
-    // digits.
-    let digits_first = matches!(body.first(), Some(0..=100));
+    // Digits first mean GS1 data, unless two digits before FNC1 name an
+    // application; FNC1 first marks other data starting with digits.
+    let digits_first = matches!(body, [0..=100, rest @ ..] if rest.first() != Some(&107));
     let mut macro_end: &[u8] = b"";
     match body {
         [107, ..] => {
@@ -585,7 +586,7 @@ fn parse(words: &[usize]) -> Option<Payload> {
     message.flush_text()?;
     let gs1 = digits_first && !message.declared_eci && message.bytes.len() > 2;
     Some(Payload {
-        gs1,
+        syntax: if gs1 { Syntax::Gs1 } else { Syntax::Plain },
         reader_initialization,
         structured_append,
         text: message.text,
@@ -730,7 +731,7 @@ pub(crate) mod tests {
     fn reads_text() {
         let read = read(PLAIN);
         assert_eq!(read.text, "Tapirscan DotCode 2026");
-        assert!(!read.gs1 && read.structured_append.is_none());
+        assert!(read.syntax == Syntax::Plain && read.structured_append.is_none());
         assert_eq!(read.corrected, 0);
     }
 
@@ -751,7 +752,15 @@ pub(crate) mod tests {
     fn reads_gs1_data() {
         let read = read(GS1);
         assert_eq!(read.text, "010950110153000310AB\u{1d}217");
-        assert!(read.gs1);
+        assert_eq!(read.syntax, Syntax::Gs1);
+        // Two digits before FNC1 name an application, as in other formats.
+        for (words, text, syntax) in [
+            (&[12, 107, 34, 56], "12\u{1d}3456", Syntax::Plain),
+            (&[12, 34, 107, 56], "1234\u{1d}56", Syntax::Gs1),
+        ] {
+            let read = parse(words).unwrap();
+            assert_eq!((&*read.text, read.syntax), (text, syntax));
+        }
     }
 
     #[test]

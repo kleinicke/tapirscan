@@ -50,6 +50,10 @@ public struct Barcode: Equatable, Sendable {
     public let codabarStartStop: String?
     /// The parts of a GS1 Composite read; `nil` for other reads.
     public let composite: Composite?
+    /// The ISO/IEC 15424 identifier such as `"]C1"`, which tells a receiver of `text` its
+    /// symbology and whether it is GS1 data; `nil` for formats without a code of their own.
+    /// `"]E0"` needs 13 digits, also for UPC-A and UPC-E: see `docs/FORMATS.md`.
+    public let symbologyIdentifier: String?
 
     /// Enclosing integer pixel bounds, from floor(minimum) to ceil(maximum), never starting below 0.
     public var rect: Rect {

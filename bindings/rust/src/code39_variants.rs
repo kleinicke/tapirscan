@@ -10,6 +10,7 @@
 //! itself is selected; otherwise they and unread Code 39 regions are undecoded
 //! regions of the selected variant, or of unknown format when both are selected.
 
+use crate::multiformat::syntax::Syntax;
 use crate::{Barcode, Format, UndecodedRegion, format::SUPPORTED_MASK};
 
 /// The opt-in formats read by the Code 39 reader. Other opt-in formats have
@@ -56,6 +57,9 @@ pub(crate) fn apply(bits: u64, barcodes: &mut Vec<Barcode>, undecoded: &mut Vec<
                 .payload_bytes
                 .get_or_insert_with(|| raw.into_bytes());
             barcode.format = format;
+            barcode.symbology_identifier = Syntax::Plain
+                .identifier(format, &barcode.text)
+                .map(str::to_owned);
         }
     }
     if bits & code39 == 0 {

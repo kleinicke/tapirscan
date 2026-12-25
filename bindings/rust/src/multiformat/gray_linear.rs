@@ -744,7 +744,11 @@ fn decode(symbology: Symbology, values: &[usize], stop: usize) -> Option<Read> {
             } else {
                 Format::Telepen
             };
-            (format, telepen::text(&words, stop, numeric)?)
+            let (text, syntax) = telepen::text(&words, stop, numeric)?;
+            return Some(Read {
+                syntax,
+                ..Read::new(format, text, [0; 2], 0.)
+            });
         }
     };
     Some(Read {

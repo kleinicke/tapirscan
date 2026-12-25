@@ -396,7 +396,10 @@ same fields plus the ones marked _inspect_. Results are immutable.
 | `barcode.ean_add_on`            | EAN/UPC supplement, with `ean_add_on_policy` `"read"` or `"require"`.                                                      |
 | `barcode.codabar_start_stop`    | Codabar start and stop characters, such as `"AB"`, which `text` omits; None otherwise.                                     |
 | `barcode.composite`             | `Composite(linear_format, linear_length)` for GS1 Composite reads: the linear part at the start of `text`; None otherwise. |
+| `barcode.symbology_identifier`  | [ISO/IEC 15424 identifier][identifiers], such as `"]C1"`; None for formats without one.                                    |
 | `barcode.content`               | [Structured content](#structured-content) of `text`, or None for plain text.                                               |
+
+[identifiers]: https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md#symbology-identifiers
 
 Separate labels with the same value stay separate entries. `barcode.as_dict()`
 exports a single read, and `json.dumps(result.as_dict())` works directly.

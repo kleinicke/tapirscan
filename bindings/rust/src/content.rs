@@ -76,22 +76,27 @@ impl Content {
 /// Recognize the structure of decoded text.
 ///
 /// `gs1` is the reader's GS1 flag (`Barcode::gs1`): when true the text is
-/// parsed as a GS1 element string with `<GS>` (0x1D) separators. Text that
-/// starts with a symbology identifier (`]C1`, `]d2`, `]Q3`, `]e0`, `]J1`) or
-/// uses the bracketed human-readable form `(01)…` is recognized without it.
+/// parsed as a GS1 element string with `<GS>` (0x1D) separators. The text may
+/// start with its symbology identifier; behind one of GS1 data (`]C1`, `]d2`,
+/// `]Q3`, `]e0`, `]J1`, `]z1`), and in the bracketed human-readable form
+/// `(01)…`, elements are recognized without the flag.
 /// Returns `None` when the text matches no supported structure or fails its
 /// checks (check digits, mandatory lines).
 #[must_use]
 pub fn parse_content(text: &str, gs1: bool) -> Option<Content> {
+    const GS1: [&str; 6] = ["]C1", "]d2", "]Q3", "]e0", "]J1", "]z1"];
+    let (text, gs1) = match text.as_bytes() {
+        [b']', code, modifier, ..]
+            if code.is_ascii_alphabetic() && modifier.is_ascii_alphanumeric() =>
+        {
+            (&text[3..], gs1 || GS1.contains(&&text[..3]))
+        }
+        _ => (text, gs1),
+    };
     // A GS1 QR Code or Data Matrix may hold a Digital Link URL instead of
     // element strings, so a failed element parse falls through.
     if gs1 && let Some(content) = gs1_elements(text) {
         return Some(content);
-    }
-    for prefix in ["]C1", "]d2", "]Q3", "]e0", "]J1"] {
-        if let Some(rest) = text.strip_prefix(prefix) {
-            return gs1_elements(rest);
-        }
     }
     if text.starts_with('(')
         && let Some(content) = gs1_bracketed(text)
@@ -348,7 +353,7 @@ fn single(kind: ContentKind, name: &str, value: &str) -> Content {
 // ---------------------------------------------------------------- GS1
 
 /// Nonempty digits with a valid GS1 mod-10 check digit (GTIN, SSCC, GLN).
-fn gs1_check_digit(digits: &str) -> bool {
+pub(crate) fn gs1_check_digit(digits: &str) -> bool {
     digits.bytes().all(|b| b.is_ascii_digit())
         && digits.len().checked_sub(1).is_some_and(|n| {
             gs1_check_value(&digits[..n]) == u32::from(digits.as_bytes()[n] - b'0')

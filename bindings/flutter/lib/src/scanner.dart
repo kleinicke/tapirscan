@@ -283,6 +283,14 @@ ScanResult _read(int result, Arena arena) {
       return bytes == null ? null : utf8.decode(bytes, allowMalformed: true);
     }
 
+    // Three characters, without a length field: a failed copy means none.
+    String? symbologyIdentifier() {
+      const kind = tapirscan_field.TAPIRSCAN_FIELD_SYMBOLOGY_IDENTIFIER;
+      final buffer = arena<Uint8>(4);
+      final status = tapirscan_result_copy(result, i, kind, buffer, 4);
+      return status == 0 ? ascii.decode(buffer.asTypedList(3)) : null;
+    }
+
     bool? flag(int value) => value < 0 ? null : value == 1;
     final format = formatFromBit(b.format);
     barcodes.add(
@@ -327,6 +335,7 @@ ScanResult _read(int result, Arena arena) {
                 linearFormat: formatFromBit(b.composite_linear_format),
                 linearLength: b.composite_linear_length,
               ),
+        symbologyIdentifier: symbologyIdentifier(),
       ),
     );
   }

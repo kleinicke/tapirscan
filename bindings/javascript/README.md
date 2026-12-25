@@ -820,7 +820,7 @@ same fields plus the ones marked _inspect_.
 | `result.undecoded`             | `readonly UndecodedRegion[]`                                   | _inspect_: [regions without a decode](#undecoded-regions).                  |
 | `result.diagnostics`           | `Diagnostics`                                                  | _inspect_: [engine evidence](#diagnostics).                                 |
 | `barcode.text`                 | `string`                                                       | Decoded text.                                                               |
-| `barcode.format`               | `Format`                                                       | Symbology identifier.                                                       |
+| `barcode.format`               | `Format`                                                       | Format name.                                                                |
 | `barcode.polygon`              | `Quad`                                                         | Four `[x, y]` corners in input-image coordinates.                           |
 | `barcode.rect`                 | `{ left: number, top: number, width: number, height: number }` | Enclosing integer rectangle.                                                |
 | `barcode.support`              | `number`                                                       | Reader-specific ranking evidence used by `best`.                            |
@@ -830,7 +830,10 @@ same fields plus the ones marked _inspect_.
 | `barcode.structuredAppend`     | `StructuredAppend \| undefined`                                | Multipart metadata: one-based `index`, `count`, optional `id` and `parity`. |
 | `barcode.eanAddOn`             | `string \| undefined`                                          | EAN/UPC supplement, with `eanAddOnPolicy` `"read"` or `"require"`.          |
 | `barcode.codabarStartStop`     | `string \| undefined`                                          | Codabar start and stop characters, such as `"AB"`; `text` omits them.       |
+| `barcode.symbologyIdentifier`  | `string \| undefined`                                          | [ISO/IEC 15424 identifier][identifiers]; `"]E0"` needs 13 digits.           |
 | `barcode.content`              | `Content \| undefined`                                         | [Structured content](#structured-content) of `text`; absent for plain text. |
+
+[identifiers]: https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md#symbology-identifiers
 
 Separate labels with the same value stay separate entries. Results are deeply
 frozen; use `structuredClone(result)` for a mutable copy. `JSON.stringify(result)`

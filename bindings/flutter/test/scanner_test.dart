@@ -290,8 +290,10 @@ void main() {
           (text, '$start$stop'),
       },
     );
+    expect({for (final b in barcodes) b.symbologyIdentifier}, {']F0'});
     final ean = scanner.scanSync(syntheticEan()).best!;
     expect(ean.codabarStartStop, isNull);
+    expect(ean.symbologyIdentifier, ']E0');
   });
 
   test('RM4SCC (format bit 32) round-trips through masks and results', () {

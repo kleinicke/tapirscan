@@ -4,6 +4,7 @@ use crate::multiformat::formats::{
     AZTEC, CODABAR, CODE39, CODE93, CODE128, DATA_BAR, DATA_BAR_EXPANDED, DATA_MATRIX, EAN8, EAN13,
     ITF, MAXI_CODE, MICRO_PDF417, PDF417, RETAIL_MASK, UPCA,
 };
+use crate::multiformat::syntax::Syntax;
 use crate::multiformat::{Detection, StructuredAppend, linear};
 use crate::scanner::Quad;
 use serde::Serialize;
@@ -21,6 +22,11 @@ pub(crate) struct Read {
     pub payload_bytes: Option<Vec<u8>>,
     #[serde(skip_serializing_if = "Option::is_none", rename = "codabarStartStop")]
     pub codabar_start_stop: Option<&'static str>,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        rename = "symbologyIdentifier"
+    )]
+    pub symbology_identifier: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gs1: Option<bool>,
     #[serde(
@@ -61,6 +67,7 @@ impl Read {
     pub fn new(format: Format, text: String, polygon: Quad, support: u64) -> Self {
         Self {
             assembled_rows: false,
+            symbology_identifier: Syntax::Plain.identifier(format, &text),
             text,
             format,
             polygon,
@@ -111,7 +118,8 @@ impl Read {
             assembled_rows: value.assembled_rows,
             payload_bytes: value.bytes,
             codabar_start_stop: value.codabar_start_stop,
-            gs1: Some(value.gs1),
+            symbology_identifier: value.syntax.identifier(value.format, &value.text),
+            gs1: Some(value.syntax == Syntax::Gs1),
             reader_initialization: reported.then_some(flag),
             linked: value.linked,
             structured_append: value.structured_append,
@@ -129,6 +137,7 @@ impl Read {
             payload_bytes: self.payload_bytes,
             ean_add_on: None,
             codabar_start_stop: self.codabar_start_stop.map(str::to_owned),
+            symbology_identifier: self.symbology_identifier.map(str::to_owned),
             gs1: self.gs1,
             reader_initialization: self.reader_initialization,
             linked: self.linked,

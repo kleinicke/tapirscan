@@ -124,6 +124,7 @@ final class TapirscanTests: XCTestCase {
         XCTAssertEqual(
             Set(barcodes.map { "\($0.text) \($0.codabarStartStop ?? "nil")" }),
             Set(codabarSymbols.map { "\($0.1) \($0.0)\($0.2)" }))
+        XCTAssertEqual(Set(barcodes.map(\.symbologyIdentifier)), ["]F0"])
         let (ean, eanWidth, eanHeight) = ean13(text)
         let retail = try BarcodeScanner().scan(ean, width: eanWidth, height: eanHeight, channels: 1)
         XCTAssertNil(try XCTUnwrap(retail.best).codabarStartStop)
@@ -325,13 +326,13 @@ final class TapirscanTests: XCTestCase {
         let barcode = Barcode(
             text: "geo:47.37,8.54", format: .qrCode, polygon: [], support: 1, payloadBytes: nil,
             eanAddOn: nil, gs1: nil, readerInitialization: nil, structuredAppend: nil,
-            codabarStartStop: nil, composite: nil)
+            codabarStartStop: nil, composite: nil, symbologyIdentifier: nil)
         XCTAssertEqual(try barcode.content?.kind, .geo)
         XCTAssertEqual(try parseContent(barcode)?["latitude"], "47.37")
         let leitcode = Barcode(
             text: "21348075012255", format: .itf, polygon: [], support: 1, payloadBytes: nil,
             eanAddOn: nil, gs1: nil, readerInitialization: nil, structuredAppend: nil,
-            codabarStartStop: nil, composite: nil)
+            codabarStartStop: nil, composite: nil, symbologyIdentifier: nil)
         XCTAssertNil(try parseContent(leitcode.text))
         XCTAssertEqual(try parseContent(leitcode)?.kind, .leitcode)
         XCTAssertEqual(try parseContent(leitcode)?["postalCode"], "21348")

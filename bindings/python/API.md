@@ -131,6 +131,9 @@ Fields:
 - `codabar_start_stop: str | None = None`: Codabar start and stop characters (A to D) in reading order, such as "AB";
   `text` omits them. None for other formats.
 - `composite: Composite | None = None`: The linear part of a GS1 Composite read; None for other reads.
+- `symbology_identifier: str | None = None`: ISO/IEC 15424 identifier ("AIM identifier") such as "]C1", which tells a
+  receiver of `text` its symbology and whether it is GS1 data; None for formats
+  without a code of their own. `text` does not contain it.
 - `rect: Rect` (read-only property): Return the enclosing integer rectangle.
 
 #### Barcode.as_dict

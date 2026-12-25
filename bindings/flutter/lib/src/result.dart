@@ -84,6 +84,7 @@ final class Barcode {
     this.structuredAppend,
     this.codabarStartStop,
     this.composite,
+    this.symbologyIdentifier,
   });
 
   final String text;
@@ -116,6 +117,12 @@ final class Barcode {
 
   /// The parts of a GS1 Composite read; null for other reads.
   final Composite? composite;
+
+  /// The ISO/IEC 15424 identifier such as `"]C1"`, which tells a receiver of
+  /// [text] its symbology and whether it is GS1 data; null for formats without
+  /// a code of their own. `"]E0"` needs 13 digits, also for UPC-A and UPC-E: see
+  /// `docs/FORMATS.md`.
+  final String? symbologyIdentifier;
 
   /// Enclosing integer pixel bounds, from floor(minimum) to ceil(maximum), never
   /// starting below 0.

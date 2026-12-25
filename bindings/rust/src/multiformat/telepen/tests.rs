@@ -107,18 +107,20 @@ fn explicit_numeric_policy_never_guesses_ascii() {
 
 #[test]
 fn aim_modes_and_single_direction_switch() {
-    assert_eq!(
-        decode(&symbol(&[27, 39, 16, b'A'], 1), 1, false, &mut false)
-            .unwrap()
-            .text,
-        "0012A"
-    );
-    assert_eq!(
-        decode(&symbol(&[b'A', 16, 27, 39], 2), 1, false, &mut false)
-            .unwrap()
-            .text,
-        "A0012"
-    );
+    let words: [(&[u8], usize, bool, &str, &str); 6] = [
+        (b"A", 0, false, "A", "]B0"),
+        (&[27, 39], 1, false, "0012", "]B1"),
+        (&[27, 39], 0, true, "0012", "]B1"),
+        (&[27, 39, 16, b'A'], 1, false, "0012A", "]B2"),
+        (&[27, 39, 16, b'A'], 0, true, "0012A", "]B2"),
+        (&[b'A', 16, 27, 39], 2, false, "A0012", "]B4"),
+    ];
+    for (words, variant, legacy_numeric, text, identifier) in words {
+        let read = decode(&symbol(words, variant), 1, legacy_numeric, &mut false).unwrap();
+        assert_eq!(read.text, text);
+        let found = read.syntax.identifier(read.format, &read.text);
+        assert_eq!(found, Some(identifier), "{text}");
+    }
     assert!(decode(&symbol(&[27, 16, b'A', 16, 27], 1), 1, false, &mut false).is_none());
     assert_eq!(
         decode(&symbol(&[16], 0), 1, false, &mut false)

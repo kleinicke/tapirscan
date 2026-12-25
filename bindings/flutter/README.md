@@ -105,8 +105,10 @@ scan copies the pixels into native memory.
 Each `Barcode` has `text`, `format`, `polygon`, `rect`, `support`,
 `payloadBytes`, `eanAddOn`, `gs1`, `readerInitialization`, `structuredAppend`,
 `codabarStartStop` (Codabar start and stop characters such as `'AB'`, which
-`text` omits) and `composite` (the `linearFormat` and `linearLength` of a GS1
-Composite read); optional fields are null when unavailable. `polygon`
+`text` omits), `composite` (the `linearFormat` and `linearLength` of a GS1
+Composite read) and `symbologyIdentifier` (the
+[ISO/IEC 15424 identifier](https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md#symbology-identifiers)
+such as `']C1'`); optional fields are null when unavailable. `polygon`
 (`PixelPoint`s) and `rect` (`PixelRect`) are in source-image pixels; the names
 avoid Flutter's `Offset` and `Rect`, for example
 `Rect.fromLTWH(r.left.toDouble(), r.top.toDouble(), r.width.toDouble(), r.height.toDouble())`.

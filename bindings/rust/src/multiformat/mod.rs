@@ -81,10 +81,12 @@ pub mod sampling;
 pub mod shear;
 pub mod small_symbols;
 pub mod stripes;
+pub mod syntax;
 mod telepen;
 pub mod two_of_five;
 use crate::Format;
 use crate::multiformat::numeric::{usize_f32, usize_u32};
+use crate::multiformat::syntax::Syntax;
 use serde::Serialize;
 
 /// Largest accepted image side, in pixels.
@@ -106,10 +108,6 @@ pub struct StructuredAppend {
     pub parity: Option<u8>,
 }
 #[derive(Clone)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "Row assembly, reader-initialization, GS1 and linkage flags are independent read properties."
-)]
 pub struct Detection {
     /// The outline combines decoded rows, rather than one continuous barcode profile.
     pub assembled_rows: bool,
@@ -125,7 +123,7 @@ pub struct Detection {
     pub polygon: [[f32; 2]; 4],
     pub support: usize,
     pub error: f32,
-    pub gs1: bool,
+    pub syntax: Syntax,
 }
 impl Detection {
     /// A symbol that states nothing beyond its `text`.
@@ -148,7 +146,7 @@ impl Detection {
             polygon,
             support,
             error,
-            gs1: false,
+            syntax: Syntax::Plain,
         }
     }
     /// The symbol with the corners `polygon` whose bars hold the decoded `read`.
@@ -157,7 +155,7 @@ impl Detection {
             reader_initialization: read.reader_initialization,
             linked: read.linked,
             codabar_start_stop: read.codabar_start_stop,
-            gs1: read.gs1,
+            syntax: read.syntax,
             ..Self::new(read.format, read.text, polygon, support, read.error)
         }
     }
@@ -172,7 +170,7 @@ impl Detection {
             bytes: Some(read.bytes),
             structured_append: read.structured_append,
             reader_initialization: read.reader_initialization,
-            gs1: read.gs1,
+            syntax: read.syntax,
             ..Self::new(
                 format,
                 read.text,

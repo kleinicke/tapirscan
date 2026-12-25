@@ -95,6 +95,11 @@ public final class ApiTest {
                 a.eanAddOn(), a.gs1(), a.readerInitialization(), a.structuredAppend(), a.codabarStartStop(),
                 Optional.of(new Composite(Format.EAN13, 3)));
         check(!a.equals(parts) && parts.composite().orElseThrow().linearLength() == 3);
+        check(a.symbologyIdentifier().isEmpty());
+        Barcode identified = new Barcode(a.text(), a.format(), a.polygon(), a.support(), a.payloadBytes(),
+                a.eanAddOn(), a.gs1(), a.readerInitialization(), a.structuredAppend(), a.codabarStartStop(),
+                a.composite(), Optional.of("]Q1"));
+        check(!a.equals(identified) && identified.symbologyIdentifier().orElseThrow().equals("]Q1"));
         try (Scanner scanner = new Scanner()) {
             try {
                 scanner.scan(Image.gray(new byte[1], 3, 3));

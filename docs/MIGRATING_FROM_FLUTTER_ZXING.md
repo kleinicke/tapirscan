@@ -143,6 +143,7 @@ final crop = ts.PixelImage(view, width: cropWidth, height: cropHeight, stride: p
 | `rawBytes`                                 | `payloadBytes`, when available                           |
 | `duration`                                 | none; time the call                                      |
 | none                                       | `support`, `eanAddOn`, `gs1`, `structuredAppend`, `best` |
+| none                                       | `symbologyIdentifier`, such as `]C1`                     |
 | Codabar start/stop letters in `text`       | `codabarStartStop` (`text` omits them)                   |
 
 `Codes.codes` becomes `ScanResult.barcodes`; `ScanResult.values` lists the texts.

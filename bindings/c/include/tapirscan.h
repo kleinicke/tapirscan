@@ -161,13 +161,18 @@ typedef struct tapirscan_region {
 
 /* Variable-length barcode fields for tapirscan_result_copy. CODABAR_START_STOP
    is the two start/stop characters (A-D) in reading order, which the text
-   omits; it is present exactly for Codabar barcodes and needs capacity 3. */
+   omits; it is present exactly for Codabar barcodes and needs capacity 3.
+   SYMBOLOGY_IDENTIFIER is the ISO/IEC 15424 identifier such as "]C1", three
+   characters that tell a receiver of the text its symbology and whether it is
+   GS1 data; it needs capacity 4 and is absent for formats without a code. "]E0"
+   needs 13 digits, also for UPC-A and UPC-E: see docs/FORMATS.md. */
 typedef enum tapirscan_field {
     TAPIRSCAN_FIELD_TEXT = 0,
     TAPIRSCAN_FIELD_PAYLOAD_BYTES = 1,
     TAPIRSCAN_FIELD_EAN_ADD_ON = 2,
     TAPIRSCAN_FIELD_STRUCTURED_APPEND_ID = 3,
-    TAPIRSCAN_FIELD_CODABAR_START_STOP = 4
+    TAPIRSCAN_FIELD_CODABAR_START_STOP = 4,
+    TAPIRSCAN_FIELD_SYMBOLOGY_IDENTIFIER = 5
 } tapirscan_field;
 
 uint32_t tapirscan_abi_version(void);

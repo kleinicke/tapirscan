@@ -4,6 +4,7 @@ use crate::Format;
 use crate::multiformat::numeric::{
     f32_usize, f64_i64, i32_f32, u64_usize, usize_f32 as f, usize_u32,
 };
+use crate::multiformat::syntax::Syntax;
 use crate::multiformat::{
     Detection, binarization, composite, micro_pdf417_tables as t, pdf417, qr, reed_prime, regions,
     transition_offsets_into,
@@ -801,7 +802,7 @@ fn outlined(
     let (format, payload) = if size.composite {
         let payload = qr::Payload {
             text: composite::payload(&composite::bits_from_base928(data)?)?,
-            gs1: true,
+            syntax: Syntax::Gs1,
             ..qr::Payload::default()
         };
         (Format::Gs1Composite, payload)
@@ -814,7 +815,7 @@ fn outlined(
     let read = Detection::from_payload(format, payload, polygon, points.len());
     Some(Detection {
         assembled_rows: true,
-        bytes: read.bytes.filter(|_| !read.gs1),
+        bytes: read.bytes.filter(|_| read.syntax != Syntax::Gs1),
         error: f(corrected),
         ..read
     })

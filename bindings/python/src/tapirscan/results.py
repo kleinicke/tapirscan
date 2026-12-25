@@ -108,6 +108,10 @@ class Barcode:
     `text` omits them. None for other formats."""
     composite: Composite | None = None
     """The linear part of a GS1 Composite read; None for other reads."""
+    symbology_identifier: str | None = None
+    """ISO/IEC 15424 identifier ("AIM identifier") such as "]C1", which tells a
+    receiver of `text` its symbology and whether it is GS1 data; None for formats
+    without a code of their own. `text` does not contain it."""
 
     def as_dict(self) -> dict[str, JSONValue]:
         """Return JSON-compatible public fields, with payload bytes as integers.
@@ -136,6 +140,7 @@ class Barcode:
             ),
             "ean_add_on": self.ean_add_on,
             "codabar_start_stop": self.codabar_start_stop,
+            "symbology_identifier": self.symbology_identifier,
             "composite": (
                 {
                     "linear_format": str(self.composite.linear_format),

@@ -59,8 +59,10 @@ let qrOnly = try scanner.scan(cgImage, options: ScanOptions(formats: .qrCode))
 Each `Barcode` has `text`, `format`, `polygon`, `rect`, `support`, `payloadBytes`,
 `eanAddOn`, `gs1`, `readerInitialization`, `structuredAppend`,
 `codabarStartStop` (Codabar start and stop characters such as `"AB"`, which
-`text` omits) and `composite` (the `linearFormat` and `linearLength` of a GS1
-Composite read); optional fields are `nil` when unavailable.
+`text` omits), `composite` (the `linearFormat` and `linearLength` of a GS1
+Composite read) and `symbologyIdentifier` (the
+[ISO/IEC 15424 identifier](../../docs/FORMATS.md#symbology-identifiers) such as
+`"]C1"`); optional fields are `nil` when unavailable.
 
 The class is named `BarcodeScanner` so that it does not clash with
 `Foundation.Scanner`. Pixel buffers are read in place:

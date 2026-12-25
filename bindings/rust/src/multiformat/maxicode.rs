@@ -3,6 +3,7 @@
 use crate::multiformat::maxicode_tables::{CHARS, GRID};
 use crate::multiformat::numeric::usize_u16;
 use crate::multiformat::qr::Payload;
+use crate::multiformat::syntax::Syntax;
 use crate::multiformat::{StructuredAppend, encoding, reed_solomon};
 
 pub fn decode_matrix(matrix: &[bool]) -> Option<Payload> {
@@ -97,6 +98,7 @@ fn decode_words(words: &mut [u16; 144]) -> Option<Payload> {
         };
         result.bytes.splice(position..position, prefix.bytes());
         result.text.insert_str(position, &prefix);
+        result.syntax = Syntax::Address;
     }
     result.corrected = corrected;
     result.reader_initialization = mode == 6;

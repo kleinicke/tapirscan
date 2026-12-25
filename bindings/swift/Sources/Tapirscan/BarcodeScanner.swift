@@ -341,6 +341,13 @@ private func copyText(_ result: tapirscan_result, _ index: UInt64, _ field: tapi
     try copyField(result, index, field, length).map { String(decoding: $0, as: UTF8.self) }
 }
 
+/// Three characters, without a length field: a failed copy means none.
+private func symbologyIdentifier(_ result: tapirscan_result, _ index: UInt64) -> String? {
+    var buffer = [UInt8](repeating: 0, count: 4)
+    let status = tapirscan_result_copy(result, index, TAPIRSCAN_FIELD_SYMBOLOGY_IDENTIFIER.rawValue, &buffer, 4)
+    return status == 0 ? String(decoding: buffer.dropLast(), as: UTF8.self) : nil
+}
+
 private func tristate(_ value: Int32) -> Bool? { value < 0 ? nil : value != 0 }
 
 private func nativeFormat(_ bit: UInt64) throws -> Format {
@@ -386,7 +393,8 @@ private func readBarcodes(_ result: tapirscan_result) throws -> [Barcode] {
             structuredAppend: append,
             codabarStartStop: try copyText(
                 result, index, TAPIRSCAN_FIELD_CODABAR_START_STOP, format == .codabar ? 2 : UInt64.max),
-            composite: composite
+            composite: composite,
+            symbologyIdentifier: symbologyIdentifier(result, index)
         ))
     }
     return barcodes

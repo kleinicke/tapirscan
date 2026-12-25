@@ -167,10 +167,10 @@ of the left and right edges, `[mid(tl, bl), mid(tr, br)]`.
 | same, `text_mode="Plain"` | `01123...10ABC123\x1d21XY9`                                         | same                                                                                    |
 | @zxing/library, Code 128  | FNC1 dropped: `...10ABC12321XY9`; with `ASSUME_GS1`: `]C1` + `\x1d` | none                                                                                    |
 | @zxing/library, QR        | `\x1d` kept                                                         | none                                                                                    |
-| Tapirscan                 | `01123...10ABC123\x1d21XY9`                                         | `gs1: true`, `content.kind === "GS1"`                                                   |
+| Tapirscan                 | `01123...10ABC123\x1d21XY9`                                         | `gs1: true`, `content.kind === "GS1"`, `symbologyIdentifier` `]C1`, `]d2`, `]Q3`, `]e0` |
 
-Tapirscan keeps the `\x1d` group separators and adds no brackets or `]C1` prefix. Your app decides
-how to store them. `content` has one field per application identifier, so prefer it over splitting
+Tapirscan keeps the `\x1d` group separators and adds no brackets or `]C1` prefix to the text. Your app
+decides how to store them. `content` has one field per application identifier, so prefer it over splitting
 text:
 
 ```python
@@ -189,9 +189,12 @@ const flat = b.text.replaceAll("\x1d", "");
 ```
 
 Removing separators is only reversible with the application identifier length table, because
-variable-length elements such as `10` end at the separator. Tapirscan returns no symbology
-identifier: store `]C1` yourself for `gs1` Code128 reads if downstream code expects it.
-`parse_content(text, gs1=True)` parses a string from another source.
+variable-length elements such as `10` end at the separator. `symbology_identifier` never announces
+character set escapes: a GS1 Data Matrix is `]d2`, not `]d8`
+([all identifiers](FORMATS.md#symbology-identifiers)). Send `identifier + text` if downstream code
+expects the prefix, except for UPC-A and UPC-E, whose `]E0` needs 13 digits: the UPC-A text
+`036000291452` becomes `]E00036000291452`. `parse_content(text, gs1=True)` parses a string from
+another source.
 
 ## Multiple barcodes, effort and options
 

@@ -130,6 +130,7 @@ def typed(result: InspectionResult) -> dict[str, Any]:
                 "polygon": [[p.x, p.y] for p in b.polygon],
                 "content": b.as_dict()["content"],
                 "codabarStartStop": b.codabar_start_stop,
+                "symbologyIdentifier": b.symbology_identifier,
             }
             for b in result.barcodes
         ],
@@ -219,6 +220,7 @@ class Bindings(unittest.TestCase):
             self.assertEqual(
                 [b.as_dict()["content"] for b in result.barcodes], [expected]
             )
+            self.assertEqual([b.symbology_identifier for b in result.barcodes], ["]C1"])
             self.assertEqual(
                 [b.content for b in scanner.scan(image).barcodes],
                 [Content("GS1", (ContentField("01", "09506000134352"),))],

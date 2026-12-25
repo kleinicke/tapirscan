@@ -735,6 +735,7 @@ pub(super) fn pair(scan: &mut EngineScan, mask: u64, include_regions: bool) {
                 polygon: [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(|p| frame.point(p)),
                 support: barcode.support + component.support,
                 payload_bytes: None,
+                symbology_identifier: component.symbology_identifier.clone(),
                 gs1: Some(true),
                 ..barcode.clone()
             });
@@ -775,6 +776,7 @@ mod tests {
             payload_bytes: None,
             ean_add_on: None,
             codabar_start_stop: None,
+            symbology_identifier: None,
             gs1: Some(format == Format::Gs1Composite),
             reader_initialization: None,
             structured_append: None,

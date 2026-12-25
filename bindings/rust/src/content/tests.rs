@@ -1,5 +1,6 @@
 use super::*;
 use crate::Format;
+use crate::multiformat::syntax::Syntax;
 
 fn fields(content: &Content) -> Vec<(&str, &str)> {
     content
@@ -35,7 +36,9 @@ fn gs1_element_strings() {
     ]);
     let raw = "010950600013435217201225".to_string() + "10ABC123\u{1d}21XYZ";
     assert_eq!(parsed(&raw, true), (ContentKind::Gs1, expected.clone()));
-    assert_eq!(parsed(&format!("]C1{raw}"), false).1, expected);
+    for identifier in ["]C1", "]d2", "]Q3", "]e0", "]J1", "]z1"] {
+        assert_eq!(parsed(&format!("{identifier}{raw}"), false).1, expected);
+    }
     assert_eq!(
         parsed("(01)09506000134352(17)201225(10)ABC123(21)XYZ", false).1,
         expected
@@ -66,13 +69,36 @@ fn gs1_element_strings() {
         assert_eq!(parse_content(bad, false), None, "{bad}");
     }
     assert!(!gs1_check_digit(""));
-    // A GS1-flagged Digital Link URL is still recognized.
-    assert_eq!(
-        parsed("https://id.gs1.org/01/09506000134352", true).1[0],
-        ("01".into(), "09506000134352".into())
-    );
+    // A Digital Link URL in a GS1 symbol is still recognized.
+    for (text, gs1) in [
+        ("https://id.gs1.org/01/09506000134352", true),
+        ("]Q3https://id.gs1.org/01/09506000134352", false),
+    ] {
+        assert_eq!(
+            parsed(text, gs1).1[0],
+            ("01".into(), "09506000134352".into())
+        );
+    }
     // Without the flag, plain digits are not GS1.
     assert_eq!(parse_content("0109506000134352", false), None);
+}
+
+#[test]
+fn symbology_identifiers_in_front_of_the_text() {
+    let elements = "0109506000134352";
+    let link = "https://id.gs1.org/01/09506000134352";
+    for &format in Format::ALL {
+        let plain = Syntax::Plain.identifier(format, elements);
+        for syntax in [Syntax::Plain, Syntax::Application, Syntax::Gs1] {
+            let Some(identifier) = syntax.identifier(format, elements) else {
+                continue;
+            };
+            let read = |text| parse_content(&format!("{identifier}{text}"), false);
+            assert_eq!(read(link), parse_content(link, false), "{identifier}");
+            let gs1 = identifier == "]e0" || syntax == Syntax::Gs1 && Some(identifier) != plain;
+            assert_eq!(read(elements).is_some(), gs1, "{identifier}");
+        }
+    }
 }
 
 #[test]

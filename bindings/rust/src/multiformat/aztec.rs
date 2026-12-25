@@ -1,6 +1,7 @@
 //! Independent Aztec compact/full matrix decoder, including mode-message ECC.
 use crate::multiformat::bit_reader::Bits;
 use crate::multiformat::qr::Payload;
+use crate::multiformat::syntax::Syntax;
 use crate::multiformat::{StructuredAppend, encoding, reed_solomon};
 fn value(bits: &[bool]) -> u16 {
     bits.iter().fold(0, |v, &b| (v << 1) | u16::from(b))
@@ -127,6 +128,7 @@ pub fn decode_rune(matrix: &[bool], n: usize) -> Option<Payload> {
         bytes: text.as_bytes().to_vec(),
         text,
         corrected,
+        syntax: Syntax::Rune,
         ..Payload::default()
     })
 }
@@ -451,9 +453,11 @@ fn parse(bits: &[bool]) -> Option<Payload> {
     } else {
         None
     };
-    // FNC1 before the data means GS1; elsewhere it is a separator, or it follows the letter or
-    // the two digits that name an application.
-    let gs1 = fnc1.is_some_and(|at| at == 0 || at == header);
+    let syntax = match fnc1 {
+        Some(0) => Syntax::Gs1,
+        Some(at) => bytes.get(header..at).map_or(Syntax::Plain, Syntax::after),
+        None => Syntax::Plain,
+    };
     if header > 0 && fnc1 == Some(header) {
         header += 1;
     }
@@ -471,7 +475,7 @@ fn parse(bits: &[bool]) -> Option<Payload> {
         structured_append,
         bytes,
         text,
-        gs1,
+        syntax,
         ..Payload::default()
     })
 }
@@ -609,29 +613,41 @@ mod tests {
         let letters = [(2, 5), (3, 5), (4, 5)];
         let digits = [(30, 5), (3, 4), (4, 4), (14, 4)];
         let part = [(29, 5), (29, 5), (2, 5), (3, 5)];
-        for (fields, text, gs1) in [
-            (vec![&fnc1[..], &letters], "ABC", true),
+        for (fields, text, syntax) in [
+            (vec![&fnc1[..], &letters], "ABC", Syntax::Gs1),
             (
                 vec![&fnc1[..], &letters, &fnc1, &letters],
                 "ABC\x1dABC",
-                true,
+                Syntax::Gs1,
             ),
-            (vec![&letters[..], &fnc1, &letters], "ABC\x1dABC", false),
+            (
+                vec![&letters[..], &fnc1, &letters],
+                "ABC\x1dABC",
+                Syntax::Plain,
+            ),
             // The two forms that name an application.
-            (vec![&letters[..1], &fnc1, &letters], "A\x1dABC", false),
-            (vec![&digits[..], &fnc1, &letters], "12\x1dABC", false),
+            (
+                vec![&letters[..1], &fnc1, &letters],
+                "A\x1dABC",
+                Syntax::Application,
+            ),
+            (
+                vec![&digits[..], &fnc1, &letters],
+                "12\x1dABC",
+                Syntax::Application,
+            ),
             // Part 1 of 2.
-            (vec![&part[..], &fnc1, &letters], "ABC", true),
+            (vec![&part[..], &fnc1, &letters], "ABC", Syntax::Gs1),
             (
                 vec![&part[..], &letters, &fnc1, &letters],
                 "ABC\x1dABC",
-                false,
+                Syntax::Plain,
             ),
         ] {
             let read = parse(&bits(&fields.concat())).unwrap();
             assert_eq!(
-                (&*read.text, &*read.bytes, read.gs1),
-                (text, text.as_bytes(), gs1)
+                (&*read.text, &*read.bytes, read.syntax),
+                (text, text.as_bytes(), syntax)
             );
         }
         // A part without data.

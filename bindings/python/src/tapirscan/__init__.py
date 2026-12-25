@@ -188,6 +188,7 @@ _FORMAT_NAMES: dict[int, BarcodeFormat] = {
 _TEXT, _PAYLOAD_BYTES, _EAN_ADD_ON, _STRUCTURED_APPEND_ID, _CODABAR_START_STOP = range(
     5
 )
+_SYMBOLOGY_IDENTIFIER = 5
 _CODABAR = FORMAT_BITS["Codabar"]
 
 
@@ -535,6 +536,11 @@ class Scanner:
         start_stop = field(
             _CODABAR_START_STOP, 2 if native.format == _CODABAR else _ABSENT
         )
+        # Three characters, without a length field: a failed copy means none.
+        identifier = c.create_string_buffer(4)
+        unidentified = self._lib.tapirscan_result_copy(
+            result, index, _SYMBOLOGY_IDENTIFIER, identifier, 4
+        )
         parity = native.structured_append_parity
         append = (
             StructuredAppend(
@@ -564,6 +570,7 @@ class Scanner:
             )
             if native.composite_linear_format
             else None,
+            None if unidentified else identifier.value.decode(),
         )
 
     def close(self) -> None:

@@ -73,11 +73,12 @@ export async function consumer(data: Uint8Array, imageData: ImageData) {
     const support: number | undefined = best?.support;
     const append: number | undefined = best?.structuredAppend?.index;
     const startStop: string | undefined = best?.codabarStartStop;
+    const identifier: string | undefined = best?.symbologyIdentifier;
     if (best?.structuredAppend) {
       // @ts-expect-error Metadata remains immutable.
       best.structuredAppend.index = 2;
     }
-    return { best, values, support, append, startStop };
+    return { best, values, support, append, startStop, identifier };
   } finally {
     scanner.dispose();
   }

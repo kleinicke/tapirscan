@@ -4,6 +4,9 @@
 
 The scanner's native ABI is unchanged.
 
+- Barcodes gain the optional `symbologyIdentifier` (`symbology_identifier`), and C the
+  copy field `TAPIRSCAN_FIELD_SYMBOLOGY_IDENTIFIER`. Java record patterns of `Barcode`
+  need the new last component, while its previous constructors remain.
 - High and Very High are one mode. Both names are still accepted, and results
   report High.
 - JavaScript: the package has two scanner WASM files, `low.wasm` and `medium.wasm`,

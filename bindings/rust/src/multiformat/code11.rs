@@ -58,6 +58,14 @@ pub(crate) fn text(values: &[usize]) -> Option<String> {
     checked(values).then(|| characters.collect())
 }
 
+/// Whether the check digits that end `text` are two.
+pub(crate) fn two_check_digits(text: &str) -> bool {
+    let values = text.bytes().map(|b| ALPHABET.iter().position(|&a| a == b));
+    values
+        .collect::<Option<Vec<_>>>()
+        .is_some_and(|values| checked_twice(&values))
+}
+
 /// Code 11 runs starting at bar `s`; `r[s - 1]` must be the left quiet zone.
 pub(crate) fn decode(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
     if s == 0 || s + 23 > r.len() {

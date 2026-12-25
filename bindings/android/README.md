@@ -77,7 +77,9 @@ for group membership and opt-in formats.
 Each `Barcode` has `text()`, `format()`, `polygon()`, `rect()`, `support()`,
 `payloadBytes()`, `eanAddOn()`, `gs1()`, `readerInitialization()`,
 `structuredAppend()`, `codabarStartStop()` (Codabar start and stop characters
-such as `"AB"`, which `text()` omits) and `composite()`; optional fields are
+such as `"AB"`, which `text()` omits), `composite()` and `symbologyIdentifier()` (the
+[ISO/IEC 15424 identifier](../../docs/FORMATS.md#symbology-identifiers) such as
+`"]C1"`); optional fields are
 `Optional`s, empty when unavailable. For a GS1 Composite read, `composite()` gives
 `linearFormat()` and `linearLength()`: the text starts with the linear symbol's
 element string, `linearLength` characters long, and the 2D component's element

@@ -9,6 +9,7 @@ use crate::multiformat::databar_tables::{
 use crate::multiformat::gs1::element;
 use crate::multiformat::linear::{Read, pattern_error};
 use crate::multiformat::numeric::usize_f32;
+use crate::multiformat::syntax::Syntax;
 use crate::multiformat::{Detection, databar};
 use std::fmt::Write as _;
 use std::sync::OnceLock;
@@ -370,7 +371,7 @@ pub fn decode(r: &[f32], s: usize) -> Option<Read> {
     }
     let error = err / usize_f32(symbols + blocks);
     Some(Read {
-        gs1: true,
+        syntax: Syntax::Gs1,
         linked: linked(&words),
         ..Read::new(Format::DataBarExpanded, payload(&words)?, [s, end], error)
     })
@@ -680,7 +681,7 @@ impl Stacked {
             out.push(Detection {
                 assembled_rows: true,
                 linked: linked(&words),
-                gs1: true,
+                syntax: Syntax::Gs1,
                 ..Detection::new(Format::DataBarExpanded, text, polygon, support, error)
             });
             return;

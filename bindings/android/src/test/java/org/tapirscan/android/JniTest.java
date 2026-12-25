@@ -186,7 +186,10 @@ public final class JniTest {
             for (String[] symbol : CODABAR_SYMBOLS) expected.add(symbol[1] + " " + symbol[0] + symbol[2]);
             Set<String> read = new HashSet<>();
             ScanResult result = reader.scan(codabar(), CODABAR_WIDTH, CODABAR_BAND * CODABAR_SYMBOLS.length, 1, 0);
-            for (Barcode b : result.barcodes()) read.add(b.text() + " " + b.codabarStartStop().orElse("none"));
+            for (Barcode b : result.barcodes()) {
+                read.add(b.text() + " " + b.codabarStartStop().orElse("none"));
+                check(b.symbologyIdentifier().equals(Optional.of("]F0")), "Codabar identifier");
+            }
             check(read.equals(expected), "codabar start/stop " + read);
             check(!reader.scan(pixels, width, HEIGHT, 1, 0, ScanOptions.defaults().withFormats(only(Format.EAN13)))
                     .best().get().codabarStartStop().isPresent(), "no start/stop outside Codabar");
@@ -208,6 +211,7 @@ public final class JniTest {
             Barcode postalRead = common.scan(postal, postalWidth, 64, 1, 0,
                     ScanOptions.defaults().withFormats(only(Format.RM4SCC))).best().get();
             check(postalRead.format() == Format.RM4SCC && postalRead.text().equals("W1J0TR01"), "RM4SCC read");
+            check(!postalRead.symbologyIdentifier().isPresent(), "no identifier for RM4SCC");
         }
         Scanner closed = new Scanner();
         closed.close();
@@ -243,10 +247,10 @@ public final class JniTest {
                 null, null, -1, -1, 0, 0, null, -1, null, 0, -1).rect();
         check(border.equals(new Rect(0, 0, 7, 4)), "rect at the border " + border);
         Barcode leitcode = new Barcode(digits, Format.ITF.bit(), new double[8], 1, null, null, -1, -1,
-                0, 0, null, -1, null, 0, -1);
+                0, 0, null, -1, null, 0, -1, null);
         // The constructor JNI calls: composite parts appear only with a linear format.
         Barcode parts = new Barcode(digits, Format.GS1_COMPOSITE.bit(), new double[8], 1, null, null, -1, -1,
-                0, 0, null, -1, null, Format.EAN13.bit(), 3);
+                0, 0, null, -1, null, Format.EAN13.bit(), 3, null);
         check(!leitcode.composite().isPresent() && parts.composite().get().linearFormat() == Format.EAN13
                 && parts.composite().get().linearLength() == 3, "composite");
         check(!Tapirscan.parseContent(leitcode.text()).isPresent(), "leitcode text alone");

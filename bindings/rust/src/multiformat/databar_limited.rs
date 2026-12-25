@@ -16,6 +16,7 @@ use crate::Format;
 use crate::multiformat::databar_tables::LIMITED_CHECKS as CHECKS;
 use crate::multiformat::linear::{Read, pattern_error};
 use crate::multiformat::numeric::{f32_u8, usize_f32};
+use crate::multiformat::syntax::Syntax;
 use crate::multiformat::{databar, linear};
 
 /// Value offset of a symbol linked to a GS1 Composite 2D component.
@@ -233,7 +234,7 @@ pub fn decode(r: &[f32], s: usize) -> Option<Read> {
     let text = format!("01{digits}{check}");
     let error = (left.2 + right.2 + check_error) / 3.;
     Some(Read {
-        gs1: true,
+        syntax: Syntax::Gs1,
         linked,
         ..Read::new(Format::DataBarLimited, text, [s, s + 45], error)
     })

@@ -551,6 +551,56 @@ A read of a format without a check character (Codabar, Code 39, ITF, MSI Plessey
 the 2 of 5 variants, Pharmacode, Code 11) that lies on the bars of a Code 128 or
 Code 93 read is dropped: it misreads their symbol.
 
+## Symbology identifiers
+
+Warehouse and logistics software often expects a prefix such as `]C1` that says which symbology a
+text comes from and whether it is GS1 data: the symbology identifier of ISO/IEC 15424, also called
+AIM identifier. Every barcode reports it beside the text, as `symbology_identifier` (Rust, Python,
+C++), `symbologyIdentifier` (JavaScript, Java, Swift, Dart) or
+`TAPIRSCAN_FIELD_SYMBOLOGY_IDENTIFIER` (C). `text` never contains it; send `identifier + text` where
+a receiver wants the prefix, except for UPC-A and UPC-E, whose `]E0` needs 13 digits instead of the
+text (see below).
+
+| Format                                                                        | Plain | GS1   | Other                                                                                         |
+| ----------------------------------------------------------------------------- | ----- | ----- | --------------------------------------------------------------------------------------------- |
+| `EAN13`, `UPCA`, `UPCE`                                                       | `]E0` |       |                                                                                               |
+| `EAN8`                                                                        | `]E4` |       |                                                                                               |
+| `Code128`                                                                     | `]C0` | `]C1` | `]C2` FNC1 in second position                                                                 |
+| `DataBar`, `DataBarExpanded`, `DataBarLimited`, `GS1Composite`                |       | `]e0` |                                                                                               |
+| `DataMatrix`                                                                  | `]d1` | `]d2` | `]d3` FNC1 in second position                                                                 |
+| `QRCode`, `MicroQRCode`, `RMQRCode`                                           | `]Q1` | `]Q3` | `]Q5` FNC1 in second position                                                                 |
+| `Aztec`                                                                       | `]z0` | `]z1` | `]z2` FNC1 in second position, `]zC` Rune                                                     |
+| `DotCode`                                                                     | `]J0` | `]J1` |                                                                                               |
+| `ITF`                                                                         | `]I0` |       | `]I1` 14 digits with a valid GS1 check digit                                                  |
+| `Code39`, `Code39Extended`                                                    | `]A0` |       | `]A4` `Code39Extended`                                                                        |
+| `Code93`                                                                      | `]G0` |       |                                                                                               |
+| `Codabar`                                                                     | `]F0` |       |                                                                                               |
+| `Code11`                                                                      | `]H0` |       | `]H1` two valid check digits                                                                  |
+| `MSIPlessey`                                                                  | `]M0` |       | its optional check digit is not verified                                                      |
+| `Telepen`, `TelepenNumeric`                                                   | `]B0` |       | `]B1` digits, `]B2` digits then ASCII, `]B4` ASCII then digits                                |
+| `IATA25`                                                                      | `]R0` |       |                                                                                               |
+| `Industrial25`                                                                | `]S0` |       |                                                                                               |
+| `PDF417`, `MicroPDF417`                                                       | `]L2` |       |                                                                                               |
+| `MaxiCode`                                                                    | `]U0` |       | `]U1` the text starts with an address                                                         |
+| `HanXin`                                                                      | `]h0` |       |                                                                                               |
+| `Code32`, `PZN`, `Pharmacode`, `Matrix25`, `Datalogic25` and the postal codes | none  |       | the standard has only `]X` ("other") for them, so a receiver that requires a prefix gets none |
+
+What a sender has to know:
+
+- **UPC-A and UPC-E.** `]E0` announces 13 digits. Put a `0` before the 12 digits of a UPC-A, so that
+  `036000291452` becomes `]E00036000291452`, or select `EAN13` instead of `UPCA`, which returns 13.
+  A UPC-E text is the 8 digits as printed: expand it to its UPC-A number, then put the `0` before
+  it. `01234565` stands for `012345000065` and becomes `]E00012345000065`.
+- **EAN add-ons** stay in `ean_add_on`. For one message, send `]E3`, the 13 digits and the add-on.
+  For two, send the barcode as above, then `]E1` with a two-digit or `]E2` with a five-digit add-on.
+- **FNC1 in second position** follows one letter or two digits that name an application. `text` of
+  Code 128, Data Matrix and Aztec has a `\x1d` there, which the standard does not transmit: leave
+  that first `\x1d` out after `]C2`, `]d3` and `]z2`. QR texts have none.
+- **Character sets.** `text` is Unicode, so the modifiers that announce escape sequences for
+  character sets (ECI), such as `]Q2` or `]d4`, are never reported.
+- `gs1` is the simpler test when you only want to know whether a text is GS1 data.
+  [`parse_content`](CONTENT.md) accepts `identifier + text` with every identifier.
+
 ## Effort levels
 
 All modes use the same readers. They differ in how much work a scan may take:

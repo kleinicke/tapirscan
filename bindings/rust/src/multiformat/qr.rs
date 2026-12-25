@@ -2,6 +2,7 @@
 use crate::multiformat::bit_reader::BitReader;
 use crate::multiformat::numeric::{usize_f32, usize_u16, usize_u32};
 use crate::multiformat::qr_tables::{BLOCKS, ECC};
+use crate::multiformat::syntax::Syntax;
 use crate::multiformat::{StructuredAppend, encoding, reed_solomon};
 
 /// The decoded data of a matrix or stacked symbol.
@@ -13,7 +14,7 @@ pub struct Payload {
     pub text: String,
     /// Corrected codewords.
     pub corrected: usize,
-    pub gs1: bool,
+    pub syntax: Syntax,
 }
 type Coordinates = [(usize, usize); 15];
 fn format_coordinates(n: usize) -> (Coordinates, Coordinates) {
@@ -395,7 +396,7 @@ pub(crate) fn parse(data: &[u8], version: usize, rectangular: bool) -> Option<Pa
                     id: None,
                 });
             }
-            5 => payload.gs1 = true,
+            5 => payload.syntax = Syntax::Gs1,
             7 => {
                 let first = bits.take(8)?;
                 eci = Some(match first.to_le_bytes()[0].leading_ones() {
@@ -412,7 +413,7 @@ pub(crate) fn parse(data: &[u8], version: usize, rectangular: bool) -> Option<Pa
                 }
                 let count = bits.take(count_bits(mode, version, rectangular)?)?;
                 let mut segment = segment(&mut bits, mode, count)?;
-                if (payload.gs1 || application.is_some()) && mode == 2 {
+                if (payload.syntax == Syntax::Gs1 || application.is_some()) && mode == 2 {
                     // A percent sign is the separator, a pair of them the sign itself.
                     let mut rest = segment.iter().peekable();
                     let mut separated = Vec::new();
@@ -434,6 +435,9 @@ pub(crate) fn parse(data: &[u8], version: usize, rectangular: bool) -> Option<Pa
     if let Some(indicator) = application.and_then(application_indicator) {
         payload.text.insert_str(0, &indicator);
         payload.bytes.splice(..0, indicator.bytes());
+        if payload.syntax == Syntax::Plain {
+            payload.syntax = Syntax::Application;
+        }
     }
     Some(payload)
 }
@@ -623,14 +627,20 @@ mod payload_tests {
         let read = |header: &[(usize, usize)]| {
             let read = read(&[header, &data].concat()).unwrap();
             assert_eq!(read.text.as_bytes(), read.bytes);
-            (read.text, read.gs1)
+            (read.text, read.syntax)
         };
-        assert_eq!(read(&[]), ("A%".into(), false));
-        assert_eq!(read(&[(5, 4)]), ("A\u{1d}".into(), true));
+        assert_eq!(read(&[]), ("A%".into(), Syntax::Plain));
+        assert_eq!(read(&[(5, 4)]), ("A\u{1d}".into(), Syntax::Gs1));
         // Second position: an application of two digits or one letter, or none.
-        assert_eq!(read(&[(9, 4), (7, 8)]), ("07A\u{1d}".into(), false));
-        assert_eq!(read(&[(9, 4), (165, 8)]), ("AA\u{1d}".into(), false));
-        assert_eq!(read(&[(9, 4), (255, 8)]), ("A\u{1d}".into(), false));
+        assert_eq!(
+            read(&[(9, 4), (7, 8)]),
+            ("07A\u{1d}".into(), Syntax::Application)
+        );
+        assert_eq!(
+            read(&[(9, 4), (165, 8)]),
+            ("AA\u{1d}".into(), Syntax::Application)
+        );
+        assert_eq!(read(&[(9, 4), (255, 8)]), ("A\u{1d}".into(), Syntax::Plain));
     }
 }
 

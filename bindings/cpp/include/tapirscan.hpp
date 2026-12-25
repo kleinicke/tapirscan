@@ -226,6 +226,10 @@ struct Barcode {
     std::optional<std::string> codabar_start_stop;
     /// Present for GS1 Composite reads.
     std::optional<Composite> composite;
+    /// The ISO/IEC 15424 identifier such as "]C1", which tells a receiver of `text` its
+    /// symbology and whether it is GS1 data. Absent for formats without a code of their own.
+    /// "]E0" needs 13 digits, also for UPC-A and UPC-E: see docs/FORMATS.md.
+    std::optional<std::string> symbology_identifier;
 
     /// Enclosing integer pixel bounds: floor of the minimum to ceil of the maximum,
     /// never starting below 0.
@@ -357,6 +361,12 @@ public:
             if (b.composite_linear_format != 0) {
                 barcode.composite = Composite{static_cast<Format>(b.composite_linear_format),
                                               b.composite_linear_length};
+            }
+            // Three characters, without a length field: a failed copy means none.
+            std::uint8_t identifier[4];
+            if (tapirscan_result_copy(handle_, i, TAPIRSCAN_FIELD_SYMBOLOGY_IDENTIFIER, identifier,
+                                      sizeof identifier) == TAPIRSCAN_OK) {
+                barcode.symbology_identifier.emplace(identifier, identifier + 3);
             }
             barcodes.push_back(std::move(barcode));
         }

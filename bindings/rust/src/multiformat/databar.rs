@@ -6,6 +6,7 @@ use crate::Format;
 use crate::multiformat::databar_tables::{OMNI_FINDERS as FINDERS, OMNI_WEIGHTS as WEIGHTS};
 use crate::multiformat::linear::{Read, pattern_error};
 use crate::multiformat::numeric::{f32_u8, usize_f32};
+use crate::multiformat::syntax::Syntax;
 use crate::multiformat::{Detection, linear, regions};
 use std::sync::OnceLock;
 const GROUPS: [(usize, usize, usize, usize, usize); 9] = [
@@ -299,7 +300,7 @@ pub fn decode(runs: &[f32], s: usize) -> Option<Read> {
     let text = format!("01{digits}{check}");
     let error = (le + re + chars.iter().map(|c| c.2).sum::<f32>()) / 6.;
     Some(Read {
-        gs1: true,
+        syntax: Syntax::Gs1,
         linked: value >= 10_000_000_000_000,
         ..Read::new(Format::DataBar, text, [s, s + 45], error)
     })
@@ -896,7 +897,7 @@ impl Stacked {
                 out.push(Detection {
                     assembled_rows: true,
                     linked: value >= 10_000_000_000_000,
-                    gs1: true,
+                    syntax: Syntax::Gs1,
                     ..Detection::new(Format::DataBar, text, polygon, support, error)
                 });
             }

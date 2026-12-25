@@ -92,7 +92,9 @@ int main(int argc, char** argv) {
                       << ",\"format\":" << json_string(tapirscan::to_string(b.format))
                       << ",\"support\":" << b.support << ",\"polygon\":" << polygon(b.polygon)
                       << ",\"content\":" << content(b) << ",\"codabarStartStop\":"
-                      << (b.codabar_start_stop ? json_string(*b.codabar_start_stop) : "null") << '}';
+                      << (b.codabar_start_stop ? json_string(*b.codabar_start_stop) : "null")
+                      << ",\"symbologyIdentifier\":"
+                      << (b.symbology_identifier ? json_string(*b.symbology_identifier) : "null") << '}';
         }
         std::cout << "],\"undecoded\":[";
         for (std::size_t i = 0; i < result.undecoded.size(); ++i) {
