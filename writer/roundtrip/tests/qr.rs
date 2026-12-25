@@ -188,7 +188,7 @@ fn qr_gs1() {
         let symbol = encode(Format::QrCode, input.as_bytes(), &options).unwrap();
         let found = read(&symbol, 2.5);
         assert_eq!(found.len(), 1, "{input}");
-        assert_eq!(found[0].gs1, Some(true), "{input}");
+        assert!(found[0].gs1, "{input}");
         let digits = input.replace(['(', ')'], "");
         let text = found[0].text.replace('\u{1d}', "");
         assert_eq!(text, digits, "{input}");
@@ -375,7 +375,7 @@ fn rmqr_default_size_eci_gs1() {
     let symbol = encode(Format::RmQrCode, b"(01)09501101530003(10)ABC", &gs1).unwrap();
     let found = read(&symbol, 3.0);
     assert_eq!(found.len(), 1);
-    assert_eq!(found[0].gs1, Some(true));
+    assert!(found[0].gs1);
     let mut sa = Options::default();
     sa.structured_append = Some(StructuredAppend::new(1, 2, 0));
     assert!(encode(Format::RmQrCode, b"1", &sa).is_err());

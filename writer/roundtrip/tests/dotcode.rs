@@ -496,7 +496,7 @@ fn reads_back_structured_append_and_reader_init() {
     let mut options = Options::default();
     options.reader_init = true;
     let found = read_one(b"setup", &options, 5.).expect("fits");
-    assert_eq!(found.reader_initialization, Some(true));
+    assert!(found.reader_initialization);
 }
 
 #[test]

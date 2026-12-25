@@ -97,8 +97,8 @@ would dangle; bind the result to a variable first.
 `mode`, `elapsed_ms` and `diagnostics` (JSON text with an unstable schema).
 
 `Barcode` contains `text`, `format`, `polygon` (four `Point`s in source-image
-pixels, top-left origin), `support`, and optional `payload_bytes`, `ean_add_on`,
-`gs1`, `reader_initialization`, `structured_append`, `codabar_start_stop`
+pixels, top-left origin), `support`, the booleans `gs1` and `reader_initialization`,
+and optional `payload_bytes`, `ean_add_on`, `structured_append`, `codabar_start_stop`
 (Codabar start and stop characters such as `"AB"`, which `text` omits),
 `composite` (the `linear_format` and `linear_length` of a GS1 Composite read's
 linear part, at the start of `text`) and `symbology_identifier` (the

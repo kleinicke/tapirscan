@@ -25,7 +25,7 @@ public final class Tapirscan {
      * format settles text that is ambiguous alone, such as an ITF-14 GTIN or a Leitcode.
      */
     public static Optional<Content> parseContent(Barcode barcode) {
-        return Content.parse(barcode.format().bit(), barcode.text(), barcode.gs1().orElse(false));
+        return Content.parse(barcode.format().bit(), barcode.text(), barcode.gs1());
     }
 
     static Optional<Barcode> highestSupport(List<Barcode> barcodes) {

@@ -164,6 +164,9 @@ Processor instructions for a picture, compared with 1.8.1 on 74 photos:
   languages, keep a set or a count of each read's format and text.
 - **`parallel` is a plain yes or no in every language, and on by default.** The environment variable
   `TAPIRSCAN_THREADS` is gone, as is Java's `TAPIRSCAN_LIBRARY_DIR`: use `-Dtapirscan.library=FILE`.
+- `gs1` and `reader_initialization` (`readerInitialization`) of a barcode are plain booleans in every
+  language, so that `if barcode.gs1` is all it takes. "Not reported" told nothing: it stood for
+  formats that have no such mark.
 - JavaScript: `inspect` leaves the `format` of a region out where it is not known, instead of
   `"Unknown"`, as the other languages do. The type `Image` is now `PixelImage`, and
   `diagnostics.regions`, which repeated `undecoded`, is gone. A wrong format name gets a suggestion,

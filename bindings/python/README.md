@@ -165,7 +165,7 @@ two barcodes.
 | `rect`              | The upright `Rect(left, top, width, height)` around the corners. Its `box` suits Pillow: `image.crop(barcode.rect.box)`. |
 | `content`           | The fields of a [structured text](#structured-content), or None.                                                         |
 | `payload_bytes`     | The data bytes that `text` was made from, for 2D and postal formats and Code 39 variants; otherwise None.                |
-| `gs1`               | Whether the symbol marks its data as GS1; None if its reader doesn't tell.                                               |
+| `gs1`               | Whether the symbol marks its data as GS1.                                                                                |
 | `ean_add_on`        | The digits of the [EAN/UPC supplement](#eanupc-supplements).                                                             |
 | `support`           | Evidence for the read. The barcodes are sorted by it, highest first.                                                     |
 | `as_dict()`         | Every field and `rect` as values for JSON.                                                                               |

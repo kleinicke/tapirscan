@@ -17,8 +17,8 @@ public final class Barcode {
     private final long support;
     private final byte[] payloadBytes;
     private final String eanAddOn;
-    private final Boolean gs1;
-    private final Boolean readerInitialization;
+    private final boolean gs1;
+    private final boolean readerInitialization;
     private final StructuredAppend structuredAppend;
     private final String codabarStartStop;
     private final Composite composite;
@@ -26,11 +26,11 @@ public final class Barcode {
 
     /**
      * Called from JNI with UTF-8 byte arrays (JNI strings use modified UTF-8), {@code null}
-     * for absent optional fields, tri-state flags of -1 (not reported), 0 or 1, and a
-     * structured-append count and composite linear format of 0 when absent.
+     * for absent optional fields, and a structured-append count and composite linear format
+     * of 0 when absent.
      */
     Barcode(byte[] text, long format, double[] polygon, long support, byte[] payloadBytes,
-            byte[] eanAddOn, int gs1, int readerInitialization, long appendIndex,
+            byte[] eanAddOn, boolean gs1, boolean readerInitialization, long appendIndex,
             long appendCount, byte[] appendId, int appendParity, byte[] codabarStartStop,
             long compositeLinearFormat, long compositeLinearLength, byte[] symbologyIdentifier) {
         this.text = new String(text, StandardCharsets.UTF_8);
@@ -41,8 +41,8 @@ public final class Barcode {
         this.support = support;
         this.payloadBytes = payloadBytes;
         this.eanAddOn = eanAddOn == null ? null : new String(eanAddOn, StandardCharsets.UTF_8);
-        this.gs1 = gs1 < 0 ? null : gs1 != 0;
-        this.readerInitialization = readerInitialization < 0 ? null : readerInitialization != 0;
+        this.gs1 = gs1;
+        this.readerInitialization = readerInitialization;
         this.structuredAppend = appendCount == 0 ? null
                 : new StructuredAppend(appendIndex, appendCount,
                         Optional.ofNullable(appendId).map(b -> new String(b, StandardCharsets.UTF_8)),
@@ -84,14 +84,14 @@ public final class Barcode {
         return Optional.ofNullable(eanAddOn);
     }
 
-    /** Whether the reader identified GS1 data; empty when it does not report it. */
-    public Optional<Boolean> gs1() {
-        return Optional.ofNullable(gs1);
+    /** Whether the symbol marks its data as GS1. */
+    public boolean gs1() {
+        return gs1;
     }
 
-    /** Whether the symbol programs the reader; empty when the reader does not report it. */
-    public Optional<Boolean> readerInitialization() {
-        return Optional.ofNullable(readerInitialization);
+    /** Whether the symbol is meant to program a reader. */
+    public boolean readerInitialization() {
+        return readerInitialization;
     }
 
     public Optional<StructuredAppend> structuredAppend() {
@@ -148,8 +148,8 @@ public final class Barcode {
         Barcode b = (Barcode) other;
         return support == b.support && text.equals(b.text) && format == b.format
                 && polygon.equals(b.polygon) && Arrays.equals(payloadBytes, b.payloadBytes)
-                && Objects.equals(eanAddOn, b.eanAddOn) && Objects.equals(gs1, b.gs1)
-                && Objects.equals(readerInitialization, b.readerInitialization)
+                && Objects.equals(eanAddOn, b.eanAddOn) && gs1 == b.gs1
+                && readerInitialization == b.readerInitialization
                 && Objects.equals(structuredAppend, b.structuredAppend)
                 && Objects.equals(codabarStartStop, b.codabarStartStop)
                 && Objects.equals(composite, b.composite)

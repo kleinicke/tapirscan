@@ -21,7 +21,8 @@
 //! | still none: the same seen at an angle (4), in even light (1) | x | x |
 //! | still none: inverted boxes around even light stripes (2)     | x | x |
 //! | noisy frames without a 2D read: a half-size copy             |   | x |
-//! | reduced copies above Full HD: QR (Medium two), MaxiCode      | x | x |
+//! | reduced copies above Full HD: QR (Medium two)                | x | x |
+//! | the same for MaxiCode                                        |   | x |
 //! | enlarged QR thumbnails                                       | x | x |
 //! | pending matrix regions: crop retries (up to 32)              |   | x |
 //! | from gray levels: QR between finders and in its unread       |   |   |
@@ -594,8 +595,7 @@ fn distinct(mut reads: Vec<Read>) -> Vec<Read> {
             other.text == read.text
                 && other.format == read.format
                 && other.structured_append == read.structured_append
-                && other.reader_initialization.unwrap_or(false)
-                    == read.reader_initialization.unwrap_or(false)
+                && other.reader_initialization == read.reader_initialization
                 && overlap_quads(&other.polygon, &read.polygon).0 >= 0.65
         }) {
             result.push(read);

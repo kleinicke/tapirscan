@@ -341,7 +341,7 @@ One barcode that was read.
 - `polygon` ([`tuple[Point, Point, Point, Point]`](#point)): The corners, in pixels of the scanned image; they can lie just outside it.
 - `payload_bytes` (`bytes` or `None`): The data bytes that `text` was made from, if the format's reader keeps them.
 - `content` ([`Content`](#content) or `None`): The fields of a structured text such as a Wi-Fi login or GS1 data.
-- `gs1` (`bool` or `None`): Whether the symbol marks its data as GS1; None if its format can't.
+- `gs1` (`bool`): Whether the symbol marks its data as GS1.
 - `ean_add_on` (`str` or `None`): Digits of the add-on symbol, with `ean_add_on_policy="read"` or `"require"`.
 - `structured_append` ([`StructuredAppend`](#structuredappend) or `None`): The place in a message that is split over several symbols.
 - `composite` ([`Composite`](#composite) or `None`): The parts of a GS1 Composite read.
@@ -349,7 +349,7 @@ One barcode that was read.
   receiver of `text` its symbology and whether it is GS1 data; None for formats
   without a code of their own. `"]E0"` needs 13 digits, also for UPC-A and UPC-E.
 - `codabar_start_stop` (`str` or `None`): Start and stop character of a Codabar symbol, such as `"AB"`; not in `text`.
-- `reader_initialization` (`bool` or `None`): Whether the symbol is meant to program a reader; None if its format can't.
+- `reader_initialization` (`bool`): Whether the symbol is meant to program a reader.
 - `support` (`int`): Evidence for the read, by which a result is sorted. It is no probability, and
   formats count it differently.
 - `rect` ([`Rect`](#rect)): The upright rectangle around the corners, cut at the left and top edge.

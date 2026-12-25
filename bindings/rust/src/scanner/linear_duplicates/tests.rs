@@ -424,7 +424,7 @@ mod assembled_rows {
     fn read(assembled_rows: bool, text: &str, support: u64, polygon: Quad) -> Read {
         Read {
             assembled_rows,
-            gs1: Some(true),
+            gs1: true,
             ..Read::new(Format::DataBarExpanded, text.into(), polygon, support)
         }
     }

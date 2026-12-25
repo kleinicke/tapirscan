@@ -110,8 +110,10 @@ impl Content {
     }
 }
 
+type Parser = fn(&str) -> Option<Content>;
+
 /// The prefixes that name a payload, and the readers of what follows them.
-const PREFIXES: [(&str, fn(&str) -> Option<Content>); 14] = [
+const PREFIXES: [(&str, Parser); 14] = [
     ("URLTO:", urlto),
     ("MEBKM:", mebkm),
     ("MAILTO:", mailto),
@@ -1325,13 +1327,13 @@ fn hibc_secondary(content: &mut Content, data: &str) -> Option<()> {
 /// value with another identifier or an unexpected form is kept whole.
 fn hibc_supplemental(content: &mut Content, data: &str) {
     for item in data.split('/') {
-        let date = |identifier: &str| {
-            let date = item.strip_prefix(identifier)?;
-            (date.len() == 8 && digits(date)).then_some(date)
+        let day = |identifier: &str| {
+            item.strip_prefix(identifier)
+                .filter(|day| day.len() == 8 && digits(day))
         };
-        if let Some(value) = date("16D") {
+        if let Some(value) = day("16D") {
             content.push("manufactureDate", value);
-        } else if let Some(value) = date("14D") {
+        } else if let Some(value) = day("14D") {
             push_hibc_expiry(content, value, "YYYYMMDD");
         } else if let Some(value) = item.strip_prefix('Q')
             && (1..=5).contains(&value.len())

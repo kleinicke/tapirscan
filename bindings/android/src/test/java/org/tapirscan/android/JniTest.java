@@ -242,12 +242,12 @@ public final class JniTest {
         check(!Tapirscan.parseContent("0109506000134352").isPresent(), "plain digits");
         byte[] digits = "21348075012255".getBytes(StandardCharsets.UTF_8);
         Rect border = new Barcode(digits, Format.ITF.bit(), new double[] {-3.5, -2, 6.5, -2, 6.5, 4, -3.5, 4}, 1,
-                null, null, -1, -1, 0, 0, null, -1, null, 0, -1, null).rect();
+                null, null, false, false, 0, 0, null, -1, null, 0, -1, null).rect();
         check(border.equals(new Rect(0, 0, 7, 4)), "rect at the border " + border);
-        Barcode leitcode = new Barcode(digits, Format.ITF.bit(), new double[8], 1, null, null, -1, -1,
+        Barcode leitcode = new Barcode(digits, Format.ITF.bit(), new double[8], 1, null, null, false, false,
                 0, 0, null, -1, null, 0, -1, null);
         // The constructor JNI calls: composite parts appear only with a linear format.
-        Barcode parts = new Barcode(digits, Format.GS1_COMPOSITE.bit(), new double[8], 1, null, null, -1, -1,
+        Barcode parts = new Barcode(digits, Format.GS1_COMPOSITE.bit(), new double[8], 1, null, null, false, false,
                 0, 0, null, -1, null, Format.EAN13.bit(), 3, null);
         check(!leitcode.composite().isPresent() && parts.composite().get().linearFormat() == Format.EAN13
                 && parts.composite().get().linearLength() == 3, "composite");

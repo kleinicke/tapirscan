@@ -372,8 +372,8 @@ same fields plus the ones marked _inspect_.
 | `barcode.rect`                 | `{ left: number, top: number, width: number, height: number }` | Enclosing integer rectangle.                                                |
 | `barcode.support`              | `number`                                                       | Reader-specific ranking evidence used by `best`.                            |
 | `barcode.payloadBytes`         | `readonly number[] \| undefined`                               | Decoded payload bytes, when available.                                      |
-| `barcode.gs1`                  | `boolean \| undefined`                                         | GS1 indicator, when supplied by the reader.                                 |
-| `barcode.readerInitialization` | `boolean \| undefined`                                         | Whether a 2D or Code 128 symbol programs a reader, when reported.           |
+| `barcode.gs1`                  | `boolean`                                                      | Whether the symbol marks its data as GS1.                                   |
+| `barcode.readerInitialization` | `boolean`                                                      | Whether the symbol is meant to program a reader.                            |
 | `barcode.structuredAppend`     | `StructuredAppend \| undefined`                                | Multipart metadata: one-based `index`, `count`, optional `id` and `parity`. |
 | `barcode.composite`            | `Composite \| undefined`                                       | The linear and the 2D part of a `GS1Composite` code.                        |
 | `barcode.eanAddOn`             | `string \| undefined`                                          | EAN/UPC supplement, with `eanAddOnPolicy` `"read"` or `"require"`.          |

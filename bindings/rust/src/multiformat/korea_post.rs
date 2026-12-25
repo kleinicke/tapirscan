@@ -3,7 +3,7 @@
 //! pitches) give the value; the digits are printed right to left, then the
 //! check digit, as Zint draws them.
 //!
-//! Every digit read backwards is another digit, so a symbol could read in
+//! Every digit read backwards is a digit too, so a symbol could read in
 //! both directions. The gap before each digit depends on the digit (it starts
 //! after a lead-in of 0, 4 or 7 modules), which rules out most backward reads;
 //! when a backward read still passes, the symbol is ambiguous and not read.

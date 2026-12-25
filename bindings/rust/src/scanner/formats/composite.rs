@@ -651,8 +651,7 @@ fn linear_text(barcode: &Barcode) -> Option<String> {
         barcode.format,
         Format::DataBar | Format::DataBarLimited | Format::DataBarExpanded | Format::Code128
     );
-    if flagged && !barcode.linked || barcode.format == Format::Code128 && barcode.gs1 != Some(true)
-    {
+    if flagged && !barcode.linked || barcode.format == Format::Code128 && !barcode.gs1 {
         return None;
     }
     linear_element_string(barcode.format, &barcode.text)
@@ -732,7 +731,7 @@ pub(super) fn pair(scan: &mut EngineScan, mask: u64, include_regions: bool) {
                 support: barcode.support + component.support,
                 payload_bytes: None,
                 symbology_identifier: component.symbology_identifier.clone(),
-                gs1: Some(true),
+                gs1: true,
                 ..barcode.clone()
             });
         } else if barcode.format != Format::Gs1Composite && (barcode.format as u64) & mask != 0 {
@@ -773,8 +772,8 @@ mod tests {
             ean_add_on: None,
             codabar_start_stop: None,
             symbology_identifier: None,
-            gs1: Some(format == Format::Gs1Composite),
-            reader_initialization: None,
+            gs1: format == Format::Gs1Composite,
+            reader_initialization: false,
             structured_append: None,
             composite: None,
             linked: false,
@@ -897,7 +896,7 @@ mod tests {
     fn a_databar_symbol_takes_a_component_only_when_linked() {
         let databar = |linked| Barcode {
             linked,
-            gs1: Some(true),
+            gs1: true,
             ..read(Format::DataBar, "0100012345678905", EAN)
         };
         let mut result = scan(vec![

@@ -327,13 +327,13 @@ final class TapirscanTests: XCTestCase {
         XCTAssertNil(try parseContent("0109506000134352"))
         let barcode = Barcode(
             text: "geo:47.37,8.54", format: .qrCode, polygon: [], support: 1, payloadBytes: nil,
-            eanAddOn: nil, gs1: nil, readerInitialization: nil, structuredAppend: nil,
+            eanAddOn: nil, gs1: false, readerInitialization: false, structuredAppend: nil,
             codabarStartStop: nil, composite: nil, symbologyIdentifier: nil)
         XCTAssertEqual(try barcode.content?.kind, .geo)
         XCTAssertEqual(try parseContent(barcode)?["latitude"], "47.37")
         let leitcode = Barcode(
             text: "21348075012255", format: .itf, polygon: [], support: 1, payloadBytes: nil,
-            eanAddOn: nil, gs1: nil, readerInitialization: nil, structuredAppend: nil,
+            eanAddOn: nil, gs1: false, readerInitialization: false, structuredAppend: nil,
             codabarStartStop: nil, composite: nil, symbologyIdentifier: nil)
         XCTAssertNil(try parseContent(leitcode.text))
         XCTAssertEqual(try parseContent(leitcode)?.kind, .leitcode)
@@ -344,7 +344,7 @@ final class TapirscanTests: XCTestCase {
         let barcode = Barcode(
             text: "", format: .qrCode,
             polygon: [Point(x: -3.5, y: -2), Point(x: 6.5, y: -2), Point(x: 6.5, y: 4), Point(x: -3.5, y: 4)],
-            support: 1, payloadBytes: nil, eanAddOn: nil, gs1: nil, readerInitialization: nil,
+            support: 1, payloadBytes: nil, eanAddOn: nil, gs1: false, readerInitialization: false,
             structuredAppend: nil, codabarStartStop: nil, composite: nil, symbologyIdentifier: nil)
         XCTAssertEqual(barcode.rect, Rect(left: 0, top: 0, width: 7, height: 4))
     }

@@ -1,8 +1,8 @@
 //! The typed evidence of a read that all readers share.
 use crate::Format;
 use crate::multiformat::formats::{
-    AZTEC, CODABAR, CODE39, CODE93, CODE128, DATA_BAR, DATA_BAR_EXPANDED, DATA_MATRIX, EAN8, EAN13,
-    ITF, MAXI_CODE, MICRO_PDF417, PDF417, RETAIL_MASK, UPCA,
+    CODABAR, CODE39, CODE93, CODE128, DATA_BAR, DATA_BAR_EXPANDED, EAN8, EAN13, ITF, MICRO_PDF417,
+    PDF417, RETAIL_MASK, UPCA,
 };
 use crate::multiformat::syntax::Syntax;
 use crate::multiformat::{Detection, StructuredAppend, linear, regions};
@@ -10,6 +10,10 @@ use crate::scanner::Quad;
 use serde::Serialize;
 
 #[derive(Clone, Debug, Serialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Independent facts about a symbol are not states of one thing."
+)]
 pub(crate) struct Read {
     /// The retained outline combines rows and cannot seed a single-profile ownership proof.
     #[serde(skip)]
@@ -27,13 +31,9 @@ pub(crate) struct Read {
         rename = "symbologyIdentifier"
     )]
     pub symbology_identifier: Option<&'static str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub gs1: Option<bool>,
-    #[serde(
-        skip_serializing_if = "Option::is_none",
-        rename = "readerInitialization"
-    )]
-    pub reader_initialization: Option<bool>,
+    pub gs1: bool,
+    #[serde(rename = "readerInitialization")]
+    pub reader_initialization: bool,
     /// The GS1 Composite linkage flag of a linear read.
     #[serde(skip)]
     pub linked: bool,
@@ -74,8 +74,8 @@ impl Read {
             support,
             payload_bytes: None,
             codabar_start_stop: None,
-            gs1: None,
-            reader_initialization: None,
+            gs1: false,
+            reader_initialization: false,
             linked: false,
             structured_append: None,
             error: None,
@@ -109,10 +109,6 @@ impl Read {
     }
 
     pub fn additional(value: Detection) -> Self {
-        // These readers determine the flag; for the others false only means "not reported".
-        const DETERMINED: u64 = DATA_MATRIX | PDF417 | MICRO_PDF417 | AZTEC | MAXI_CODE;
-        let flag = value.reader_initialization;
-        let reported = flag || value.format as u64 & DETERMINED != 0;
         let mut polygon = value.polygon.map(|point| point.map(f64::from));
         if regions::area(&value.polygon) < 0. {
             // Corners run clockwise: the rows of a stacked symbol were found from the last one up,
@@ -128,8 +124,8 @@ impl Read {
             payload_bytes: value.bytes,
             codabar_start_stop: value.codabar_start_stop,
             symbology_identifier: value.syntax.identifier(value.format, &value.text),
-            gs1: Some(value.syntax == Syntax::Gs1),
-            reader_initialization: reported.then_some(flag),
+            gs1: value.syntax == Syntax::Gs1,
+            reader_initialization: value.reader_initialization,
             linked: value.linked,
             structured_append: value.structured_append,
             error: Some(f64::from(value.error)),

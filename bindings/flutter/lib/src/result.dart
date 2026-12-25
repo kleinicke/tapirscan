@@ -79,8 +79,8 @@ final class Barcode {
     required this.support,
     this.payloadBytes,
     this.eanAddOn,
-    this.gs1,
-    this.readerInitialization,
+    this.gs1 = false,
+    this.readerInitialization = false,
     this.structuredAppend,
     this.codabarStartStop,
     this.composite,
@@ -103,11 +103,11 @@ final class Barcode {
   /// The adjacent EAN/UPC supplement, when read.
   final String? eanAddOn;
 
-  /// Whether the reader identified GS1 data; null when it does not report it.
-  final bool? gs1;
+  /// Whether the symbol marks its data as GS1.
+  final bool gs1;
 
-  /// Whether the symbol programs the reader; null when the reader does not report it.
-  final bool? readerInitialization;
+  /// Whether the symbol is meant to program a reader.
+  final bool readerInitialization;
 
   final StructuredAppend? structuredAppend;
 

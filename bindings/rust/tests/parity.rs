@@ -64,11 +64,8 @@ fn native_parity() {
             .zip(case.expected["scan"]["barcodes"].as_array().unwrap())
         {
             assert_eq!(barcode.text, raw["text"]);
-            assert_eq!(barcode.gs1, raw["gs1"].as_bool());
-            assert_eq!(
-                barcode.reader_initialization,
-                raw["readerInitialization"].as_bool()
-            );
+            assert_eq!(barcode.gs1, raw["gs1"]);
+            assert_eq!(barcode.reader_initialization, raw["readerInitialization"]);
             assert_eq!(
                 barcode.payload_bytes,
                 serde_json::from_value::<Option<Vec<u8>>>(raw["bytes"].clone()).unwrap()

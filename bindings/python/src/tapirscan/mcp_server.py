@@ -128,7 +128,7 @@ def _barcode_json(barcode: tapirscan.Barcode) -> dict[str, Any]:
         "content",
         "composite",
     ):
-        if d.get(key) is not None:
+        if d.get(key):
             out[key] = d[key]
     return out
 

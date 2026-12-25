@@ -107,8 +107,8 @@ def _barcode(library: c.CDLL, result: int, index: int) -> Barcode:
         form,
         polygon=_corners(found.polygon),
         payload_bytes=data(_PAYLOAD_BYTES, found.payload_bytes_length),
-        content=read_content(library, text, found.format, gs1=found.gs1 > 0),
-        gs1=_flag(found.gs1),
+        content=read_content(library, text, found.format, gs1=bool(found.gs1)),
+        gs1=bool(found.gs1),
         ean_add_on=string(_EAN_ADD_ON, found.ean_add_on_length),
         structured_append=append,
         composite=composite,
@@ -116,13 +116,9 @@ def _barcode(library: c.CDLL, result: int, index: int) -> Barcode:
         codabar_start_stop=(
             string(_CODABAR_START_STOP, 2) if form == "Codabar" else None
         ),
-        reader_initialization=_flag(found.reader_initialization),
+        reader_initialization=bool(found.reader_initialization),
         support=found.support,
     )
-
-
-def _flag(value: int) -> bool | None:
-    return None if value < 0 else bool(value)
 
 
 def _corners(points: c.Array[native.Point]) -> Corners:

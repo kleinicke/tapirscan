@@ -42,8 +42,8 @@ interface RawDiagnosticBarcode {
   polygon: Quad;
   support: number;
   bytes?: number[];
-  gs1?: boolean;
-  readerInitialization?: boolean;
+  gs1: boolean;
+  readerInitialization: boolean;
   structuredAppend?: StructuredAppend;
   eanAddOn?: string;
   codabarStartStop?: string;
@@ -94,8 +94,10 @@ export interface Barcode {
   readonly format: Format;
   /** Reader-specific ranking evidence, not a probability or cross-reader confidence. */
   readonly support: number;
-  readonly gs1?: boolean;
-  readonly readerInitialization?: boolean;
+  /** Whether the symbol marks its data as GS1. */
+  readonly gs1: boolean;
+  /** Whether the symbol is meant to program a reader. */
+  readonly readerInitialization: boolean;
   readonly structuredAppend?: StructuredAppend;
   readonly eanAddOn?: string;
   /** Codabar start and stop characters (A to D) in reading order, such as "AB"; `text` omits them. Absent for other formats. */

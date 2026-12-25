@@ -120,8 +120,9 @@ static jobject barcode_object(JNIEnv *env, jclass type, jmethodID init, tapirsca
     if (!polygon) goto cleanup;
     (*env)->SetDoubleArrayRegion(env, polygon, 0, 8, corners);
     value = (*env)->NewObject(env, type, init, text, (jlong)barcode.format, polygon,
-                              (jlong)barcode.support, payload, add_on, (jint)barcode.gs1,
-                              (jint)barcode.reader_initialization,
+                              (jlong)barcode.support, payload, add_on,
+                              (jboolean)(barcode.gs1 != 0),
+                              (jboolean)(barcode.reader_initialization != 0),
                               (jlong)barcode.structured_append_index,
                               (jlong)barcode.structured_append_count, append_id,
                               (jint)barcode.structured_append_parity, start_stop,
@@ -150,7 +151,7 @@ static jobjectArray barcode_array(JNIEnv *env, tapirscan_result result) {
     jmethodID init = NULL;
     jclass type = (*env)->FindClass(env, "org/tapirscan/android/Barcode");
     if (!type) goto cleanup;
-    init = (*env)->GetMethodID(env, type, "<init>", "([BJ[DJ[B[BIIJJ[BI[BJJ[B)V");
+    init = (*env)->GetMethodID(env, type, "<init>", "([BJ[DJ[B[BZZJJ[BI[BJJ[B)V");
     if (!init) goto cleanup;
     out = (*env)->NewObjectArray(env, (jsize)count, type, NULL);
     for (uint64_t i = 0; out && i < count; i++)

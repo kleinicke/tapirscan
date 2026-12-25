@@ -218,16 +218,12 @@ pub struct Barcode {
         skip_serializing_if = "Option::is_none"
     )]
     pub symbology_identifier: Option<String>,
-    /// Whether the reader identified GS1 semantics; None means unavailable metadata.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub gs1: Option<bool>,
-    /// Whether the symbol marks reader initialization; None when unreported.
-    #[serde(
-        default,
-        rename = "readerInitialization",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub reader_initialization: Option<bool>,
+    /// Whether the symbol marks its data as GS1.
+    #[serde(default)]
+    pub gs1: bool,
+    /// Whether the symbol is meant to program a reader.
+    #[serde(default, rename = "readerInitialization")]
+    pub reader_initialization: bool,
     /// Multipart sequence metadata where supported; no automatic assembly is performed.
     #[serde(
         default,
@@ -295,13 +291,9 @@ impl Serialize for Barcode {
                 skip_serializing_if = "Option::is_none"
             )]
             symbology_identifier: Option<&'a str>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            gs1: Option<bool>,
-            #[serde(
-                rename = "readerInitialization",
-                skip_serializing_if = "Option::is_none"
-            )]
-            reader_initialization: Option<bool>,
+            gs1: bool,
+            #[serde(rename = "readerInitialization")]
+            reader_initialization: bool,
             #[serde(rename = "structuredAppend", skip_serializing_if = "Option::is_none")]
             structured_append: Option<&'a StructuredAppend>,
             #[serde(skip_serializing_if = "Option::is_none")]
@@ -333,7 +325,7 @@ impl Barcode {
     /// See [`parse_barcode_content`](crate::parse_barcode_content).
     #[must_use]
     pub fn content(&self) -> Option<crate::Content> {
-        crate::parse_barcode_content(self.format, &self.text, self.gs1 == Some(true))
+        crate::parse_barcode_content(self.format, &self.text, self.gs1)
     }
     /// Enclosing integer pixel bounds: floor of the minimum to ceil of the maximum. A polygon can
     /// reach over the image border; the bounds never start below 0. Values outside the

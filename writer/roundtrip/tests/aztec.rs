@@ -189,7 +189,7 @@ fn eci_and_gs1() {
     )
     .unwrap();
     let found = read(&symbol, 2.5);
-    assert_eq!(found[0].gs1, Some(true));
+    assert!(found[0].gs1);
     assert_eq!(
         found[0].payload_bytes.clone().unwrap(),
         b"010950110153000310AB12\x1d1725010121XYZ\x1d10Q"
@@ -240,15 +240,15 @@ fn reader_init() {
             payload(&mut rng, 10 * usize::from(layers))
         };
         let b = check(&d, &o, 3.0);
-        assert_eq!(b.reader_initialization, Some(true), "{o:?}");
+        assert!(b.reader_initialization, "{o:?}");
     }
     let b = check(b"plain", &Options::default(), 3.0);
-    assert_ne!(b.reader_initialization, Some(true));
+    assert!(!b.reader_initialization);
     // Automatic size skips layers that cannot flag.
     let mut o = Options::default();
     o.reader_init = true;
     let b = check(&payload(&mut rng, 60), &o, 3.0);
-    assert_eq!(b.reader_initialization, Some(true));
+    assert!(b.reader_initialization);
 }
 
 #[test]

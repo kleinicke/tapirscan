@@ -137,7 +137,7 @@ field with `tapirscan_result_copy` into a buffer larger than its length; the cop
 is NUL-terminated and preserves embedded NUL bytes. Optional fields
 (`TAPIRSCAN_FIELD_PAYLOAD_BYTES`, `_EAN_ADD_ON`, `_STRUCTURED_APPEND_ID`) report
 `TAPIRSCAN_ABSENT` as their length when unavailable. `gs1` and
-`reader_initialization` are -1 when the reader does not report them. A
+`reader_initialization` are 0 or 1. A
 `GS1Composite` read sets `composite_linear_format` to the format bit of its
 linear symbol and `composite_linear_length` to the length of the linear element
 string at the start of the text; other reads have 0 and `TAPIRSCAN_ABSENT`.

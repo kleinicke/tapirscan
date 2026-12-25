@@ -247,7 +247,7 @@ fn gs1() {
         let symbol = dm(input.as_bytes(), &options);
         let found = read(&symbol, 3.0);
         assert_eq!(found.len(), 1, "case {i}");
-        assert_eq!(found[0].gs1, Some(true), "case {i}");
+        assert!(found[0].gs1, "case {i}");
         let got = found[0]
             .payload_bytes
             .clone()
@@ -295,7 +295,7 @@ fn reader_init_and_structured_append() {
             o
         });
         let b = expect(&symbol, &data, 3.0);
-        assert_eq!(b.reader_initialization, Some(true));
+        assert!(b.reader_initialization);
         assert!(b.structured_append.is_none());
     }
     for (index, count, id) in [
@@ -319,7 +319,7 @@ fn reader_init_and_structured_append() {
         );
         let (id1, id2) = (id / 254 + 1, id % 254 + 1);
         assert_eq!(sa.id.as_deref(), Some(format!("{id1:03}{id2:03}").as_str()));
-        assert_ne!(b.reader_initialization, Some(true));
+        assert!(!b.reader_initialization);
     }
 }
 

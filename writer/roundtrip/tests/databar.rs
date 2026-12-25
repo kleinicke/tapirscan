@@ -209,7 +209,7 @@ fn round_trip(format: Format, data: &str, options: &Options, module: f32) {
         found[0].text, symbol.text,
         "{format} {data} {options:?} at {module}"
     );
-    assert_eq!(found[0].gs1, Some(true), "{format} {data}: gs1 flag");
+    assert!(found[0].gs1, "{format} {data}: gs1 flag");
 }
 
 const MODULES: [f32; 4] = [1.5, 2.0, 2.5, 3.0];

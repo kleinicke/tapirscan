@@ -90,7 +90,7 @@ def results(scanner: tapirscan.Scanner, image: PixelImage, several: bool) -> Non
         assert_type(read.rect.box, tuple[int, int, int, int])
         assert_type(read.center, tapirscan.Point)
         assert_type(read.payload_bytes, bytes | None)
-        assert_type(read.gs1, bool | None)
+        assert_type(read.gs1, bool)
         assert_type(read.symbology_identifier, str | None)
         assert_type(read.structured_append, tapirscan.StructuredAppend | None)
         if read.content is not None:

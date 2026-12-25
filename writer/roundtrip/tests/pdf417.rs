@@ -170,7 +170,7 @@ fn pdf417_eci_macro_init() {
     let mut options = Options::default();
     options.reader_init = true;
     let found = round(Format::Pdf417, b"init 42", &options, 2.0);
-    assert_eq!(found.reader_initialization, Some(true));
+    assert!(found.reader_initialization);
     let mut bad = Options::default();
     bad.structured_append = Some(StructuredAppend::new(3, 2, 0));
     assert!(encode(Format::Pdf417, b"x", &bad).is_err());

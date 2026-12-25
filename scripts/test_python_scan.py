@@ -237,8 +237,8 @@ class Results(unittest.TestCase):
         """Absent and empty fields stay distinct; embedded NUL bytes survive."""
         # text, payload, add-on, append ID; gs1, initialization, parity
         for fields, flags in (
-            ((b"a\x00b", None, b"", None), (-1, 0, -1)),
-            ((b"", b"\x00\xff", None, b"group"), (1, -1, 7)),
+            ((b"a\x00b", None, b"", None), (0, 1, -1)),
+            ((b"", b"\x00\xff", None, b"group"), (1, 0, 7)),
         ):
             library = typing.cast("ctypes.CDLL", _OneBarcode(fields, flags))
             barcode = _barcode(library, 1, 0)
@@ -248,11 +248,9 @@ class Results(unittest.TestCase):
                 self.assertEqual(barcode.text, (text or b"").decode())
                 self.assertEqual(barcode.payload_bytes, payload)
                 self.assertEqual(barcode.ean_add_on, None if add_on is None else "")
-                self.assertEqual(barcode.gs1, None if gs1 < 0 else True)
+                self.assertIs(barcode.gs1, bool(gs1))
                 self.assertIsNone(barcode.symbology_identifier)
-                self.assertEqual(
-                    barcode.reader_initialization, None if initialization < 0 else False
-                )
+                self.assertIs(barcode.reader_initialization, bool(initialization))
                 self.assertEqual(
                     barcode.structured_append,
                     StructuredAppend(

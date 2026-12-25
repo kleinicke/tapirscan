@@ -289,7 +289,7 @@ fn eci_append_and_init() {
     })
     .unwrap();
     let found = read(&symbol, 4.0);
-    assert_eq!(found[0].reader_initialization, Some(true));
+    assert!(found[0].reader_initialization);
 }
 
 #[test]

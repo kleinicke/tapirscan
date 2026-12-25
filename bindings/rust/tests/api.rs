@@ -461,8 +461,7 @@ fn metadata_absence_and_enclosing_pixel_bounds() {
         "polygon": [[1.2, 2.7], [5.8, 2.7], [5.8, 9.1], [1.2, 9.1]]
     }))
     .unwrap();
-    assert_eq!(barcode.gs1, None);
-    assert_eq!(barcode.reader_initialization, None);
+    assert!(!barcode.gs1 && !barcode.reader_initialization);
     assert_eq!(
         barcode.rect(),
         tapirscan::Rect {
@@ -478,8 +477,7 @@ fn metadata_absence_and_enclosing_pixel_bounds() {
         "polygon": [[1.0, 2.0], [5.0, 2.0], [5.0, 9.0], [1.0, 9.0]]
     }))
     .unwrap();
-    assert_eq!(known.gs1, Some(false));
-    assert_eq!(known.reader_initialization, Some(true));
+    assert!(!known.gs1 && known.reader_initialization);
 }
 
 #[test]
@@ -510,7 +508,7 @@ fn barcode_serialization_round_trips_and_omits_absent_metadata() {
     let json = serde_json::json!({
         "text": "example", "format": "QRCode", "support": 1,
         "polygon": [[1.0, 2.0], [5.0, 2.0], [5.0, 9.0], [1.0, 9.0]],
-        "bytes": [0, 255], "gs1": false,
+        "bytes": [0, 255], "gs1": false, "readerInitialization": false,
         "structuredAppend": {"index": 1, "count": 2, "id": null, "parity": 7}
     });
     let barcode: tapirscan::Barcode = serde_json::from_value(json.clone()).unwrap();
@@ -556,7 +554,7 @@ fn barcode_serialization_carries_content_in_payload_order() {
     let mut gs1 = barcode;
     gs1.text = "0109506000134352".into();
     assert!(serde_json::to_value(&gs1).unwrap().get("content").is_none());
-    gs1.gs1 = Some(true);
+    gs1.gs1 = true;
     assert_eq!(
         serde_json::to_value(&gs1).unwrap()["content"]["kind"],
         "GS1"

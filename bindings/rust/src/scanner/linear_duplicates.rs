@@ -239,9 +239,8 @@ impl Read {
     fn same_symbol(&self, other: &Self) -> bool {
         self.text == other.text
             && self.format == other.format
-            && self.gs1.unwrap_or(false) == other.gs1.unwrap_or(false)
-            && self.reader_initialization.unwrap_or(false)
-                == other.reader_initialization.unwrap_or(false)
+            && self.gs1 == other.gs1
+            && self.reader_initialization == other.reader_initialization
     }
 }
 

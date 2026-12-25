@@ -101,7 +101,7 @@ fn symbols_with_options() {
     ] {
         let read = scan(format, data, options);
         assert_eq!(read.symbology_identifier.as_deref(), Some(identifier));
-        assert_eq!(read.gs1, Some(false), "{format}");
+        assert!(!read.gs1, "{format}");
     }
 }
 

@@ -286,7 +286,6 @@ ScanResult _read(int result, Arena arena) {
       return status == 0 ? ascii.decode(buffer.asTypedList(3)) : null;
     }
 
-    bool? flag(int value) => value < 0 ? null : value == 1;
     final format = formatFromBit(b.format);
     barcodes.add(
       Barcode(
@@ -305,8 +304,8 @@ ScanResult _read(int result, Arena arena) {
           tapirscan_field.TAPIRSCAN_FIELD_EAN_ADD_ON,
           b.ean_add_on_length,
         ),
-        gs1: flag(b.gs1),
-        readerInitialization: flag(b.reader_initialization),
+        gs1: b.gs1 != 0,
+        readerInitialization: b.reader_initialization != 0,
         structuredAppend: b.structured_append_count == 0
             ? null
             : StructuredAppend(

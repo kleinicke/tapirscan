@@ -364,9 +364,6 @@ fn index(value: u64) -> Result<usize, i32> {
 fn polygon(points: &[[f64; 2]; 4]) -> [PointC; 4] {
     points.map(|[x, y]| PointC { x, y })
 }
-fn tristate(value: Option<bool>) -> i32 {
-    value.map_or(-1, i32::from)
-}
 fn length(value: Option<usize>) -> u64 {
     value.map_or(ABSENT, |n| n as u64)
 }
@@ -648,11 +645,11 @@ fn barcode_c(b: &Barcode) -> BarcodeC {
     let append = b.structured_append.as_ref();
     BarcodeC {
         struct_size: 0,
-        gs1: tristate(b.gs1),
+        gs1: b.gs1.into(),
         polygon: polygon(&b.polygon),
         support: b.support,
         format: b.format as u64,
-        reader_initialization: tristate(b.reader_initialization),
+        reader_initialization: b.reader_initialization.into(),
         structured_append_parity: append.and_then(|a| a.parity).map_or(-1, i32::from),
         structured_append_index: append.map_or(0, |a| a.index as u64),
         structured_append_count: append.map_or(0, |a| a.count as u64),
@@ -811,8 +808,8 @@ pub extern "C" fn tapirscan_content_kind_name(kind: u32) -> *const c_char {
 }
 
 /// Parse decoded UTF-8 text into structured content. `gs1` is the barcode's
-/// tri-state GS1 flag; only 1 selects GS1 element-string parsing. Text with no
-/// recognized structure succeeds with `*out = 0`.
+/// flag: 1 selects GS1 element-string parsing. Text with no recognized structure
+/// succeeds with `*out = 0`.
 /// # Safety
 /// `text` must be readable for `length` bytes (it may be null when `length` is 0);
 /// `out` must be null or writable for one `u64`; `error` as for scanner creation.

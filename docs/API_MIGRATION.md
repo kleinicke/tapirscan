@@ -65,6 +65,7 @@ old names are gone. The error for a missing attribute, such as `result.best` or
 | `ScannerError.code`                                                                             | `ScannerError.status`                                                                                              |
 | An `OSError` or `RuntimeError` for a missing or unsuitable native library                       | `ImportError`                                                                                                      |
 | `mode="very-high"`                                                                              | `mode="high"`                                                                                                      |
+| `barcode.gs1 is None`, `barcode.reader_initialization is None`                                  | Never; both are plain booleans, false where the format has no such mark                                            |
 | `ContentField`, `Diagnostics`, `Layout`, `ValueRange` (types)                                   | Removed                                                                                                            |
 | `from tapirscan.results import ...`, `.formats`, `.content`, `.inputs`                          | `from tapirscan import ...`                                                                                        |
 | `write.VerifyOptions` (type)                                                                    | `write.RenderOptions`                                                                                              |
@@ -93,18 +94,21 @@ TypeScript reports every use of an old name. Plain JavaScript doesn't, so search
 | `tapirscan/browser/very-high`, `tapirscan/wasm/very-high.wasm`                            | `tapirscan/browser/high`, `tapirscan/wasm/medium.wasm`                                                   |
 | `Image`, `RegionEvidence` (types)                                                         | `PixelImage`; `RegionEvidence` is gone                                                                   |
 | The error codes `"abi_mode"`, `"abi_turbo"`                                               | `"abi_version"` for every WASM file of another version                                                   |
+| `barcode.gs1 === undefined`, `barcode.readerInitialization === undefined`                 | Never; both are always `true` or `false`                                                                 |
 | `experimentalTurbo: 2`                                                                    | `mode: "low"`                                                                                            |
 
 ### Rust, C, C++, Java, Android, Swift and Dart
 
-| In 1.8.1                                                                    | Now                                                                                                  |
-| --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `VeryHigh`, `VERY_HIGH`, `veryHigh`                                         | `High`, `HIGH`, `high`. A C program that still passes 3 gets the error "unknown scanner mode"        |
-| `parallel` left unset or null in C++, Java, Android, Swift and Dart         | It is a plain boolean, `true` by default. In C, zero still means the default                         |
-| Rust: the features `mode-low`, `mode-medium`, `mode-high`, `mode-very-high` | Delete them; every build has all modes                                                               |
-| Rust: a `match` on `Mode` or `EanAddOnPolicy`                               | Add a `_` arm: later versions can add values                                                         |
-| Rust: `Error::Engine`                                                       | Removed, as no function returned it. `Error` is `#[non_exhaustive]`: a `match` on it needs a `_` arm |
-| Java: the environment variable `TAPIRSCAN_LIBRARY_DIR`                      | `-Dtapirscan.library=FILE`, or the library search path of the system                                 |
+| In 1.8.1                                                                            | Now                                                                                                  |
+| ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `VeryHigh`, `VERY_HIGH`, `veryHigh`                                                 | `High`, `HIGH`, `high`. A C program that still passes 3 gets the error "unknown scanner mode"        |
+| `parallel` left unset or null in C++, Java, Android, Swift and Dart                 | It is a plain boolean, `true` by default. In C, zero still means the default                         |
+| The type of `gs1` and `reader_initialization` (`readerInitialization`) of a barcode | They are plain booleans, not optional ones. In C they are 0 or 1, never -1                           |
+| Java: the constructors of `Barcode` with fewer arguments                            | Pass all of them                                                                                     |
+| Rust: the features `mode-low`, `mode-medium`, `mode-high`, `mode-very-high`         | Delete them; every build has all modes                                                               |
+| Rust: a `match` on `Mode` or `EanAddOnPolicy`                                       | Add a `_` arm: later versions can add values                                                         |
+| Rust: `Error::Engine`                                                               | Removed, as no function returned it. `Error` is `#[non_exhaustive]`: a `match` on it needs a `_` arm |
+| Java: the environment variable `TAPIRSCAN_LIBRARY_DIR`                              | `-Dtapirscan.library=FILE`, or the library search path of the system                                 |
 
 ## Upgrading from 1.7.0
 

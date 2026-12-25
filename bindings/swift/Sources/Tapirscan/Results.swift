@@ -40,10 +40,10 @@ public struct Barcode: Equatable, Sendable {
     public let payloadBytes: [UInt8]?
     /// The adjacent EAN/UPC supplement, when read.
     public let eanAddOn: String?
-    /// Whether the reader identified GS1 data; `nil` when it does not report it.
-    public let gs1: Bool?
-    /// Whether the symbol programs the reader; `nil` when the reader does not report it.
-    public let readerInitialization: Bool?
+    /// Whether the symbol marks its data as GS1.
+    public let gs1: Bool
+    /// Whether the symbol is meant to program a reader.
+    public let readerInitialization: Bool
     public let structuredAppend: StructuredAppend?
     /// Codabar start and stop characters (A to D) in reading order, such as `"AB"`;
     /// `text` omits them. `nil` for other formats.

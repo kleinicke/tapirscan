@@ -133,13 +133,13 @@ Per-call options never change the scanner's configuration.
 `image_size` (`[width, height]`), `mode`, `elapsed` (`Duration`) and
 `diagnostics` (`Option<Diagnostics>`, unstable JSON in `raw`).
 
-`Barcode` contains `text`, `format`, `polygon`, `support` and optional metadata
-(original payload bytes, supplement text, structured append, GS1 and
-reader-initialization flags, `codabar_start_stop`: Codabar start and stop
+`Barcode` contains `text`, `format`, `polygon`, `support`, the flags `gs1` and
+`reader_initialization`, and optional metadata (original payload bytes, supplement
+text, structured append, `codabar_start_stop`: Codabar start and stop
 characters such as `"AB"`, which `text` omits, and `symbology_identifier`: the
 [ISO/IEC 15424 identifier](../../docs/FORMATS.md#symbology-identifiers) such as
 `"]C1"`). `rect()` returns a
-`Rect { left, top, width, height }` of `i32` pixel bounds. `None` flags mean unavailable, not false.
+`Rect { left, top, width, height }` of `i32` pixel bounds.
 Structured append indices are one-based; the caller assembles messages. Main
 geometry excludes supplements.
 

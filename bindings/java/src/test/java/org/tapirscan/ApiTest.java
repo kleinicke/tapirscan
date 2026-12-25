@@ -12,7 +12,7 @@ public final class ApiTest {
     private static Barcode barcode(byte[] bytes, long support) {
         return new Barcode("value", Format.QR_CODE,
                 List.of(new Point(1, 2), new Point(3, 2), new Point(3, 4), new Point(1, 4)),
-                support, Optional.of(bytes), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
+                support, Optional.of(bytes), Optional.empty(), false, false, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
     }
 
     public static void main(String[] args) throws InterruptedException {
@@ -25,7 +25,7 @@ public final class ApiTest {
         check(!a.equals(barcode(new byte[]{1}, 5)));
         Barcode border = new Barcode("value", Format.QR_CODE,
                 List.of(new Point(-3.5, -2), new Point(6.5, -2), new Point(6.5, 4), new Point(-3.5, 4)),
-                1, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
+                1, Optional.empty(), Optional.empty(), false, false, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
         check(border.rect().equals(new Rect(0, 0, 7, 4)));
         var source = new java.util.ArrayList<>(List.of(a, b));
         var compact = new ScanResult(source);
@@ -56,11 +56,11 @@ public final class ApiTest {
         check(wifi.get("ssid").equals(Optional.of("Café")) && wifi.get("hidden").isEmpty());
         check(wifi.fields().size() == 3 && wifi.getAll("password").equals(List.of("secret")));
         Barcode gs1 = new Barcode("0109506000134352", Format.CODE128, a.polygon(), 1, Optional.empty(),
-                Optional.empty(), Optional.of(true), Optional.empty(), Optional.empty());
+                Optional.empty(), true, false, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
         check(Tapirscan.parseContent(gs1).orElseThrow().get("01").equals(Optional.of("09506000134352")));
         check(Tapirscan.parseContent(gs1.text(), false).isEmpty());
         Barcode leitcode = new Barcode("21348075012255", Format.ITF, a.polygon(), 1, Optional.empty(),
-                Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
+                Optional.empty(), false, false, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
         check(Tapirscan.parseContent(leitcode.text()).isEmpty());
         Content post = Tapirscan.parseContent(leitcode).orElseThrow();
         check(post.kind() == ContentKind.LEITCODE && post.get("postalCode").equals(Optional.of("21348")));
@@ -92,7 +92,7 @@ public final class ApiTest {
         check(a.composite().isEmpty());
         Barcode parts = new Barcode(a.text(), a.format(), a.polygon(), a.support(), a.payloadBytes(),
                 a.eanAddOn(), a.gs1(), a.readerInitialization(), a.structuredAppend(), a.codabarStartStop(),
-                Optional.of(new Composite(Format.EAN13, 3)));
+                Optional.of(new Composite(Format.EAN13, 3)), Optional.empty());
         check(!a.equals(parts) && parts.composite().orElseThrow().linearLength() == 3);
         check(a.symbologyIdentifier().isEmpty());
         Barcode identified = new Barcode(a.text(), a.format(), a.polygon(), a.support(), a.payloadBytes(),

@@ -160,8 +160,8 @@ public final class Scanner implements AutoCloseable {
                     value.get(JAVA_LONG, offset(Native.BARCODE, "support")),
                     bytes(arena, result, i, PAYLOAD_BYTES, value.get(JAVA_LONG, offset(Native.BARCODE, "payloadLength"))),
                     text(arena, result, i, EAN_ADD_ON, value.get(JAVA_LONG, offset(Native.BARCODE, "addonLength"))),
-                    tristate(value.get(JAVA_INT, offset(Native.BARCODE, "gs1"))),
-                    tristate(value.get(JAVA_INT, offset(Native.BARCODE, "readerInitialization"))),
+                    value.get(JAVA_INT, offset(Native.BARCODE, "gs1")) != 0,
+                    value.get(JAVA_INT, offset(Native.BARCODE, "readerInitialization")) != 0,
                     append,
                     text(arena, result, i, CODABAR_START_STOP, format == Format.CODABAR ? 2 : Native.ABSENT),
                     composite,
@@ -224,10 +224,6 @@ public final class Scanner implements AutoCloseable {
             points.add(new Point(value.get(JAVA_DOUBLE, point + x), value.get(JAVA_DOUBLE, point + y)));
         }
         return points;
-    }
-
-    private static Optional<Boolean> tristate(int value) {
-        return value < 0 ? Optional.empty() : Optional.of(value != 0);
     }
 
     /** Release the native scanner; repeated calls are safe. */

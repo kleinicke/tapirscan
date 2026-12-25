@@ -218,8 +218,10 @@ struct Barcode {
     /// Original decoded bytes where the reader reports them.
     std::optional<std::vector<std::uint8_t>> payload_bytes;
     std::optional<std::string> ean_add_on;
-    std::optional<bool> gs1;
-    std::optional<bool> reader_initialization;
+    /// Whether the symbol marks its data as GS1.
+    bool gs1 = false;
+    /// Whether the symbol is meant to program a reader.
+    bool reader_initialization = false;
     std::optional<StructuredAppend> structured_append;
     /// Codabar start and stop characters (A to D) in reading order, such as "AB";
     /// `text` omits them. Absent for other formats.
@@ -295,9 +297,6 @@ inline Quad quad(const tapirscan_point (&points)[4]) {
     return {Point{points[0].x, points[0].y}, Point{points[1].x, points[1].y},
             Point{points[2].x, points[2].y}, Point{points[3].x, points[3].y}};
 }
-inline std::optional<bool> tristate(std::int32_t value) {
-    return value < 0 ? std::nullopt : std::optional<bool>(value != 0);
-}
 inline std::string copy(tapirscan_result result, std::uint64_t index, tapirscan_field field,
                         std::uint64_t length) {
     std::string value(static_cast<std::size_t>(length) + 1, '\0');
@@ -341,8 +340,8 @@ public:
             }
             barcode.ean_add_on =
                 optional_copy(handle_, i, TAPIRSCAN_FIELD_EAN_ADD_ON, b.ean_add_on_length);
-            barcode.gs1 = tristate(b.gs1);
-            barcode.reader_initialization = tristate(b.reader_initialization);
+            barcode.gs1 = b.gs1 != 0;
+            barcode.reader_initialization = b.reader_initialization != 0;
             if (b.structured_append_count > 0) {
                 StructuredAppend append;
                 append.index = b.structured_append_index;
@@ -585,6 +584,6 @@ inline std::optional<Content> parse_content(std::string_view text, bool gs1 = fa
 /// GTIN or a Deutsche Post Leitcode.
 inline std::optional<Content> parse_content(const Barcode& barcode) {
     return detail::parse_content(static_cast<std::uint64_t>(barcode.format), barcode.text,
-                                 barcode.gs1.value_or(false));
+                                 barcode.gs1);
 }
 }  // namespace tapirscan

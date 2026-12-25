@@ -124,8 +124,8 @@ typedef struct tapirscan_summary {
     double elapsed_ms;
 } tapirscan_summary;
 
-/* Lengths of absent optional fields are TAPIRSCAN_ABSENT. Tri-state flags are
-   -1 (not reported), 0 or 1. structured_append_count is 0 when absent.
+/* Lengths of absent optional fields are TAPIRSCAN_ABSENT. gs1 and
+   reader_initialization are 0 or 1. structured_append_count is 0 when absent.
    A GS1 Composite read sets composite_linear_format to the format bit of its
    linear symbol and composite_linear_length to the byte length of the linear
    element string at the start of the text; otherwise they are 0 and
@@ -227,8 +227,7 @@ typedef struct tapirscan_content_lengths {
 
 /* Static NUL-terminated name such as "WiFi", or NULL for an unknown kind. */
 const char *tapirscan_content_kind_name(uint32_t kind);
-/* gs1 is the barcode's tri-state flag; only 1 parses the text as a GS1 element
-   string. Text without recognized structure succeeds with *out == 0, which
+/* gs1 is the barcode's flag: 1 parses the text as a GS1 element string. Text without recognized structure succeeds with *out == 0, which
    needs no destroy. Invalid UTF-8 returns INVALID_ARGUMENT. */
 int32_t tapirscan_parse_content(const uint8_t *text, uint64_t length, int32_t gs1,
     tapirscan_content *out, tapirscan_error *error);

@@ -65,5 +65,5 @@ private func parseContent(format: UInt64, _ text: String, gs1: Bool) throws -> C
 /// The format settles text that is ambiguous alone, such as an ITF-14 GTIN or a
 /// Deutsche Post Leitcode.
 public func parseContent(_ barcode: Barcode) throws -> Content? {
-    try parseContent(format: barcode.format.rawValue, barcode.text, gs1: barcode.gs1 ?? false)
+    try parseContent(format: barcode.format.rawValue, barcode.text, gs1: barcode.gs1)
 }

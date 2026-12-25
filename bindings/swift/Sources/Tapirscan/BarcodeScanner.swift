@@ -347,7 +347,6 @@ private func symbologyIdentifier(_ result: tapirscan_result, _ index: UInt64) ->
     return status == 0 ? String(decoding: buffer.dropLast(), as: UTF8.self) : nil
 }
 
-private func tristate(_ value: Int32) -> Bool? { value < 0 ? nil : value != 0 }
 
 private func nativeFormat(_ bit: UInt64) throws -> Format {
     guard let format = Format(rawValue: bit) else { throw TapirscanError.unknown("format", bit) }
@@ -387,8 +386,8 @@ private func readBarcodes(_ result: tapirscan_result) throws -> [Barcode] {
             support: barcode.support,
             payloadBytes: try copyField(result, index, TAPIRSCAN_FIELD_PAYLOAD_BYTES, barcode.payload_bytes_length),
             eanAddOn: try copyText(result, index, TAPIRSCAN_FIELD_EAN_ADD_ON, barcode.ean_add_on_length),
-            gs1: tristate(barcode.gs1),
-            readerInitialization: tristate(barcode.reader_initialization),
+            gs1: barcode.gs1 != 0,
+            readerInitialization: barcode.reader_initialization != 0,
             structuredAppend: append,
             codabarStartStop: try copyText(
                 result, index, TAPIRSCAN_FIELD_CODABAR_START_STOP, format == .codabar ? 2 : UInt64.max),

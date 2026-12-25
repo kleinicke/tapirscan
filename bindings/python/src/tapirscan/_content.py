@@ -87,7 +87,7 @@ def parse_content(source: str | Barcode, *, gs1: bool | None = None) -> Content 
         native.scanner_library(),
         source.text,
         FORMAT_BITS[source.format],
-        gs1=bool(source.gs1 if gs1 is None else gs1),
+        gs1=source.gs1 if gs1 is None else gs1,
     )
 
 

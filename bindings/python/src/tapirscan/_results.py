@@ -120,8 +120,8 @@ class Barcode:
     """The data bytes that `text` was made from, if the format's reader keeps them."""
     content: Content | None = None
     """The fields of a structured text such as a Wi-Fi login or GS1 data."""
-    gs1: bool | None = None
-    """Whether the symbol marks its data as GS1; None if its format can't."""
+    gs1: bool = False
+    """Whether the symbol marks its data as GS1."""
     ean_add_on: str | None = None
     """Digits of the add-on symbol, with `ean_add_on_policy="read"` or `"require"`."""
     structured_append: StructuredAppend | None = None
@@ -134,8 +134,8 @@ class Barcode:
     without a code of their own. `"]E0"` needs 13 digits, also for UPC-A and UPC-E."""
     codabar_start_stop: str | None = None
     """Start and stop character of a Codabar symbol, such as `"AB"`; not in `text`."""
-    reader_initialization: bool | None = None
-    """Whether the symbol is meant to program a reader; None if its format can't."""
+    reader_initialization: bool = False
+    """Whether the symbol is meant to program a reader."""
     support: int = 0
     """Evidence for the read, by which a result is sorted. It is no probability, and
     formats count it differently."""

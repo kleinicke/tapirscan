@@ -117,6 +117,5 @@ fn gs1_128() {
         &options,
         2.0,
     );
-    println!("{:?} {:?}", found[0].text, found[0].gs1);
-    assert!(found[0].gs1.is_some() || found[0].text.contains("0109501101530003"));
+    assert!(found[0].gs1 && found[0].text.starts_with("0109501101530003"));
 }

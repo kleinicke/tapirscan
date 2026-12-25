@@ -104,8 +104,8 @@ ties), empty when nothing was decoded.
 unstable schema).
 
 `Barcode` contains `text()`, `format()`, `polygon()` (four `Point`s in
-source-image pixels, top-left origin), `support()`, and optional
-`payloadBytes()`, `eanAddOn()`, `gs1()`, `readerInitialization()`,
+source-image pixels, top-left origin), `support()`, the booleans `gs1()` and
+`readerInitialization()`, and optional `payloadBytes()`, `eanAddOn()`,
 `structuredAppend()`, `codabarStartStop()` (Codabar start and stop
 characters such as `"AB"`, which `text()` omits), `composite()` and
 `symbologyIdentifier()` (the
