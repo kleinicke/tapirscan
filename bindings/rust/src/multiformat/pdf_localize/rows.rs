@@ -25,6 +25,10 @@ const LEAST_MODULES: f32 = 50.;
 /// Longest symbol, 30 columns with both guards and indicators, and some slack.
 const MOST_MODULES: f32 = 620.;
 
+/// Lines without a left row indicator that show other print beside a guard, if they are an
+/// evenly spread quarter of all.
+const LEAST_LINES: usize = 16;
+
 /// The rows of a symbol in the axes of its start guard: `along` them from the guard's
 /// outer edge and `across` them, in pixels.
 pub(super) struct GuardRows<'a, F> {
@@ -245,7 +249,12 @@ impl<'a, F: Fn(f32, f32) -> [f32; 2]> GuardRows<'a, F> {
         let mut votes = [[0usize; 30]; 3];
         let mut modules = Vec::new();
         let samples = f32_usize(((bottom - top) / module.max(1.)).ceil().clamp(3., 270.));
-        for i in 0..samples {
+        let quarter = samples.div_ceil(4);
+        let spread = (0..4).flat_map(|first| (first..samples).step_by(4));
+        for (read, i) in spread.enumerate() {
+            if read == quarter && read >= LEAST_LINES && modules.is_empty() {
+                return None;
+            }
             let across = top + (usize_f32(i) + 0.5) * (bottom - top) / usize_f32(samples);
             let row: Vec<u8> = (0..width)
                 .map(|x| {
@@ -284,5 +293,49 @@ impl<'a, F: Fn(f32, f32) -> [f32; 2]> GuardRows<'a, F> {
             ]
         };
         Some([quad((columns + 2) * 17), quad((columns + 3) * 17 + 18)])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::collections::BTreeSet;
+
+    use super::GuardRows;
+    use crate::multiformat::numeric::{f32_usize, usize_f32};
+    use crate::multiformat::pdf_localize::Fit;
+
+    #[test]
+    fn a_quarter_of_the_lines_tells_a_guard_without_row_indicators() {
+        // Start guards of two pixels per module in 200 rows, with nothing beside them.
+        let (w, h) = (120, 200);
+        let modules = b"11111111010101000";
+        let line = |x: usize| match x.checked_sub(20).and_then(|x| modules.get(x / 2)) {
+            Some(b'1') => 0,
+            _ => 255,
+        };
+        let gray: Vec<u8> = (0..w * h).map(|at| line(at % w)).collect();
+        // One line is read for each module that the guard is high: every fourth, spread over
+        // all of it, or each one of a guard so low that a quarter would be fewer than 16.
+        for (height, step) in [(100, 4), (64, 4), (60, 1)] {
+            let fit = Fit {
+                start: true,
+                reversed: false,
+                module: 2.,
+                slope: 0.,
+                intercept: 20.,
+                top: 0.,
+                bottom: usize_f32(height * 2),
+                support: height * 2,
+            };
+            let lines = RefCell::new(BTreeSet::new());
+            let place = |x, y| {
+                lines.borrow_mut().insert(f32_usize(y) / 2);
+                [x, y]
+            };
+            let rows = GuardRows::new(&gray, (w, h), &fit, place);
+            assert!(rows.counted(0.).is_none());
+            assert!(lines.into_inner().into_iter().eq((0..height).step_by(step)));
+        }
     }
 }
