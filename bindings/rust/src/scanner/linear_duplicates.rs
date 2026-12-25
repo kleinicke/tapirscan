@@ -347,6 +347,17 @@ fn merge_areas(mut reads: Vec<Read>, evidence: &mut Evidence<'_>, geometry: bool
         }
         owners.push((i, grown));
     }
+    // An area may have grown over the rows that a stacked reader read the same symbol from.
+    for i in (0..reads.len()).filter(|&i| reads[i].assembled_rows) {
+        let mut owners = owners.iter();
+        let same = |(j, area): &&(usize, area::Area)| {
+            reads[*j].same_symbol(&reads[i]) && area.owns(reads[i].polygon)
+        };
+        if let Some(&(j, _)) = owners.find(same) {
+            absorbed.push((j, i));
+            keep[i] = false;
+        }
+    }
     for (owner, read) in absorbed {
         let sources = std::mem::take(&mut reads[read].sources);
         reads[owner].sources.extend(sources);

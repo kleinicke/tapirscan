@@ -312,8 +312,8 @@ fn text(blocks: &[Block]) -> Option<(String, bool)> {
 
 /// The single-row symbol whose first guard is the run `s`.
 #[inline]
-pub fn decode(r: &[f32], s: usize) -> Option<Read> {
-    let r = r.get(s + 1..).filter(|r| r.len() > 13)?;
+pub fn decode(runs: &[f32], s: usize) -> Option<Read> {
+    let r = runs.get(s + 1..).filter(|r| r.len() > 13)?;
     if pattern_error(&r[8..], &FINDERS[0]) > 0.15 {
         return None;
     }
@@ -356,10 +356,14 @@ pub fn decode(r: &[f32], s: usize) -> Option<Read> {
     }
     let (text, linked) = text(&blocks)?;
     let error = error / usize_f32(symbols + blocks.len());
+    // In a shadow the margin joins the outer bar, which then says nothing about the place.
+    let module = r[8..13].iter().sum::<f32>() / 15.;
+    let joined = |run: f32| usize::from(run > 3. * module);
+    let ends = [s + joined(runs[s]), s + 1 + end - joined(r[end - 1])];
     Some(Read {
         syntax: Syntax::Gs1,
         linked,
-        ..Read::new(Format::DataBarExpanded, text, [s, s + 1 + end], error)
+        ..Read::new(Format::DataBarExpanded, text, ends, error)
     })
 }
 
@@ -723,9 +727,14 @@ pub(crate) mod tests {
                 runs.extend(right.map(|width| f32::from(width) * 2.));
             }
             runs.extend([2., 2.]);
+            let end = runs.len() - blocks.len() % 2;
             let read = decode(&runs, 1).unwrap();
             assert_eq!(read.text, text(&blocks).unwrap().0);
-            assert_eq!([read.start, read.end], [1, runs.len() - blocks.len() % 2]);
+            assert_eq!([read.start, read.end], [1, end]);
+            // Margins in a shadow lie outside of the place.
+            (runs[1], runs[end - 1]) = (40., 40.);
+            let read = decode(&runs, 1).unwrap();
+            assert_eq!([read.start, read.end], [2, end - 1]);
         }
     }
 

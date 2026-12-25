@@ -475,6 +475,26 @@ mod assembled_rows {
     }
 
     #[test]
+    fn a_direct_read_takes_the_assembled_one_on_its_bars() {
+        let quad = |top| [[60., top], [252., top], [252., top + 4.], [60., top + 4.]];
+        for (gap, count) in [(false, 1), (true, 2)] {
+            let mut pixels = pixels(20, 240);
+            if gap {
+                pixels[100 * 320..110 * 320].fill(240);
+            }
+            for assembled in [3, 10] {
+                let reads = vec![
+                    read(true, "a", assembled, quad(148.)),
+                    read(false, "a", 5, quad(58.)),
+                ];
+                let reads = consolidate(reads, image(&pixels), true);
+                assert_eq!(reads.len(), count);
+                assert!(reads.iter().any(|read| !read.assembled_rows));
+            }
+        }
+    }
+
+    #[test]
     fn polygon_overlap_keeps_ranked_winner_provenance() {
         let pixels = pixels(20, 240);
         let quad = [[60., 58.], [252., 58.], [252., 62.], [60., 62.]];
