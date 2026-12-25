@@ -736,6 +736,45 @@ fn code_11_with_a_covered_stop_reads_nothing() {
 }
 
 #[test]
+fn symbols_that_fade_or_are_covered_are_not_read_short() {
+    /// The gray level of the paper, and that of a cover.
+    const PAPER: f32 = 220.;
+    const COVER: f32 = 150.;
+    for (symbology, text, ratio, pitch, blur, shown, modules, level) in [
+        // The print fades within twelve modules.
+        (Symbology::Itf, "643717", 2.5, 1.8, 0.5, 0.65, 12., PAPER),
+        (Symbology::Msi, "3555351943", 3., 2.6, 0.9, 0.6, 12., PAPER),
+        (Symbology::Codabar, "457030", 2.5, 3.4, 0.9, 0.7, 12., PAPER),
+        (
+            Symbology::Iata25,
+            "20158617",
+            2.5,
+            1.8,
+            0.7,
+            0.55,
+            12.,
+            PAPER,
+        ),
+        (Symbology::Matrix25, "0954", 2.5, 2.6, 0.7, 0.7, 12., PAPER),
+        // Something gray lies on the rest.
+        (Symbology::Iata25, "968711", 3., 1.8, 0.7, 0.7, 0.5, COVER),
+        (Symbology::Itf, "4343597668", 3., 2.6, 0.9, 0.45, 0.5, COVER),
+    ] {
+        let widths = printed(symbology, text, ratio, 0);
+        let (mut gray, ends) = row(&widths, pitch, blur);
+        check(symbology, &gray, ends, pitch, text);
+        let shown = ends[0] + 3. + shown * pitch * widths.iter().sum::<f32>();
+        for (i, v) in gray.iter_mut().enumerate() {
+            let share = (usize_f32(i) - shown) / (modules * pitch) + 0.5;
+            *v += share.clamp(0., 1.) * (level - *v);
+        }
+        let found = read([symbology], &gray, ends, 1.);
+        let found = found.map(|found| found.read.text);
+        assert_eq!(found, None, "{symbology:?} {text}");
+    }
+}
+
+#[test]
 fn short_symbols_without_a_check_must_be_clear() {
     for (symbology, text) in [
         (Symbology::Code39, "TAP"),

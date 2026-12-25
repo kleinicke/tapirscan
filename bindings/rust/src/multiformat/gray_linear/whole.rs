@@ -251,15 +251,15 @@ impl<'a> Whole<'a> {
         // the whole hardly shows.
         if doubtful || !symbology.has_check() {
             let ends = self.ends();
-            let (most, least) = if weak {
-                (0.12, 0.5)
+            let most = if weak {
+                0.12
             } else {
-                ((2.5 * self.light.residual).max(uneven), 0.4)
+                (2.5 * self.light.residual).max(uneven)
             };
-            // A dash is the start of the stop pattern of Code 11, and goes for one where the
-            // rest would lie on blank paper or a cover.
-            let hidden = symbology == Symbology::Code11 && ends.contrast < least;
-            if ends.residual > most || hidden {
+            // Many characters, as a dash of Code 11, begin like the stop pattern, and go for it
+            // where its last bar would lie on blank paper, a cover or a fading print.
+            let single = symbology == Symbology::Code11 || !symbology.has_check();
+            if ends.residual > most || single && ends.contrast < 0.5 {
                 return false;
             }
         }
