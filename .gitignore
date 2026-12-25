@@ -6,6 +6,8 @@
 # Copied from bindings/rust/ by scripts/build_wasm.py and bindings/python/setup.py.
 /bindings/javascript/THIRD_PARTY_NOTICES.md
 /bindings/python/src/tapirscan/THIRD_PARTY_NOTICES.md
+# Copied by scripts/build_native.py and scripts/build_writer.py for source checkouts.
+/bindings/python/src/tapirscan/_native/
 __pycache__/
 *.pyc
 .DS_Store

@@ -16,10 +16,10 @@ from decimal import Decimal, InvalidOperation
 from numbers import Real
 from typing import TYPE_CHECKING, Literal, NoReturn, TypedDict, cast
 
-from typing_extensions import NotRequired
-
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
+
+    from typing_extensions import NotRequired
 
     from ._write_registry import WriteErrorCode
 

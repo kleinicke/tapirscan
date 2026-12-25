@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """The Tapirscan barcode MCP server: tools, file roots and a stdio round trip.
 
-Needs ``pip install "mcp>=1.2,<2" pillow`` and the native libraries (``build/native``).
+Needs ``pip install "mcp>=1.2,<2" pillow`` and the native libraries, which
+``scripts/build_native.py`` and ``scripts/build_writer.py --native`` build.
 """
 
 import asyncio
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -20,10 +22,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(
     0, os.environ.get("BARCODE_PYTHON_PACKAGE", str(ROOT / "bindings/python/src"))
 )
-os.environ.setdefault("TAPIRSCAN_LIBRARY_DIR", str(ROOT / "build/native"))
-
-from tapirscan import write  # noqa: E402
-from tapirscan.mcp_server import build_server  # noqa: E402
+from tapirscan import FORMAT_GROUPS, write
+from tapirscan.mcp_server import build_server
 
 
 def call(server: Any, name: str, args: dict[str, Any]) -> Any:  # noqa: ANN401
@@ -81,6 +81,33 @@ class McpServerTest(unittest.TestCase):
         found = scan(self.server, path="q.png")
         self.assertEqual([b["text"] for b in found], ["hello"])
 
+    def test_documented_options(self) -> None:
+        """The options in the description of the tool work, also with a check."""
+        tools = asyncio.run(self.server.list_tools())
+        text = next(
+            tool.description for tool in tools if tool.name == "generate_barcode"
+        )
+        options = json.loads(re.findall(r"\{.*?\}", text, re.DOTALL)[0])
+        self.assertIn("module_size", options)
+        width = {key: options[key] for key in options if key != "module_size"}
+        for chosen in (options, {**width, "width": 400}):
+            for check in (False, True):
+                arguments = {"format": "QRCode", "data": "x", "check_readable": check}
+                blocks = call(
+                    self.server, "generate_barcode", {**arguments, "options": chosen}
+                )
+                self.assertEqual(meta(blocks)["text"], "x")
+
+    def test_unreadable_image(self) -> None:
+        """What is no image is explained without the names of Python objects."""
+        with self.assertRaisesRegex(Exception, "the data as an image: unknown file"):
+            scan(self.server, image_base64="bm8gaW1hZ2U=")
+
+    def test_incomplete_code(self) -> None:
+        """A code of a scene without data gets an error that names what is missing."""
+        with self.assertRaisesRegex(Exception, "needs format and data"):
+            call(self.server, "render_barcode_scene", {"codes": [{"format": "EAN8"}]})
+
     def test_base64_without_roots(self) -> None:
         """Images pass as base64 when no file root is set."""
         bare = build_server()
@@ -100,6 +127,30 @@ class McpServerTest(unittest.TestCase):
         ink.save(self.root / "clear.png")
         found = scan(self.server, path="clear.png")
         self.assertEqual([b["text"] for b in found], ["clear"])
+
+    def test_photo_is_turned_upright(self) -> None:
+        """The size and the places are those of the upright image."""
+        code = write.image("EAN13", "400638133393").to_pil()
+        exif = Image.Exif()
+        exif[0x0112] = 6
+        code.save(self.root / "phone.jpg", exif=exif, quality=95)
+        result = call(self.server, "scan_barcode_image", {"path": "phone.jpg"})[1]
+        size = {"width": code.height, "height": code.width}
+        self.assertEqual(result["image"], size)
+        self.assertEqual([b["text"] for b in result["barcodes"]], ["4006381333931"])
+        rect = result["barcodes"][0]["rect"]
+        self.assertGreater(rect["height"], rect["width"])
+
+    def test_formats(self) -> None:
+        """Every group is a keyword, and keywords mix with names."""
+        listed = call(self.server, "list_barcode_formats", {})[1]
+        self.assertEqual(set(listed["scan_keywords"]), set(FORMAT_GROUPS))
+        write.image("QRCode", "mix").save(self.root / "mix.png")
+        found = scan(self.server, path="mix.png", formats="retail, QRCode")
+        self.assertEqual([b["text"] for b in found], ["mix"])
+        self.assertEqual(scan(self.server, path="mix.png", formats="retail,1D"), [])
+        with self.assertRaisesRegex(Exception, "Did you mean 'QRCode'"):
+            scan(self.server, path="mix.png", formats="qrcode")
 
     def test_svg_output(self) -> None:
         """SVG output is returned as text."""

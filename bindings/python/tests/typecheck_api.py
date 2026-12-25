@@ -1,7 +1,18 @@
 """Static consumer contract, including expected errors checked by mypy strict."""
 
-import tapirscan as barcode
-from tapirscan import Barcode, ImageInput, InspectionResult, PixelImage, ScanResult
+from collections.abc import Iterator
+from pathlib import Path
+
+import numpy as np
+import PIL.Image
+import tapirscan
+from tapirscan import (
+    Barcode,
+    BarcodeFormat,
+    InspectionResult,
+    PixelImage,
+    ScanResult,
+)
 from tapirscan.write import (
     Code,
     CodeTruth,
@@ -17,58 +28,82 @@ from tapirscan.write import (
 from typing_extensions import assert_type
 
 
-def consumer(image: ImageInput, scanner: barcode.Scanner) -> None:
-    """Verify accepted API types and intentional static error cases."""
+def inputs() -> None:
+    """Every kind of image is accepted, and what is no image is not."""
+    tapirscan.scan("label.png")
+    tapirscan.scan(Path("label.png"))
+    tapirscan.scan(b"data of a file")
+    with Path("label.png").open("rb") as file:
+        tapirscan.scan(file)
+    tapirscan.scan(PIL.Image.new("L", (9, 9)))
+    tapirscan.scan(np.zeros((9, 9), np.uint16), value_range=(0, 4095))
+    tapirscan.scan(memoryview(bytes(81)).cast("B", (9, 9)))
+    tapirscan.scan(PixelImage(bytes(81), width=9, height=9))
+    tapirscan.scan(WrittenImage(1, 1, 4, bytes(4)))
+    tapirscan.scan(None)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+    tapirscan.scan(object())  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+
+
+def options(scanner: tapirscan.Scanner, image: PixelImage) -> None:
+    """Mix names, members and groups; misspelled options are errors."""
+    qr = BarcodeFormat.QR_CODE
+    scanner.scan(image, formats=qr)
+    scanner.scan(image, formats="1D")
+    scanner.scan(image, formats=[qr, "EAN13", "retail"])
+    scanner.scan(image, formats=(qr, "EAN13"))
+    chosen = [BarcodeFormat.EAN13]
+    scanner.scan(image, formats=chosen)
+    tapirscan.Scanner(formats={"QRCode"})
+    tapirscan.Scanner(formats=tapirscan.FORMAT_GROUPS["2D"])
+    assert_type(scanner.mode, tapirscan.Mode)
+    assert_type(scanner.formats, tuple[BarcodeFormat, ...])
+    assert_type(scanner.ean_add_on_policy, tapirscan.EanAddOnPolicy)
+    assert_type(scanner.parallel, bool)
+    tapirscan.scan(image, mode="typo")  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+    tapirscan.scan(image, formats="QR")  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+    tapirscan.scan(image, layout="CHW")  # type: ignore[call-arg]  # ty: ignore[unknown-argument]
+
+
+def results(scanner: tapirscan.Scanner, image: PixelImage, several: bool) -> None:  # noqa: FBT001
+    """Types of results."""
+    result = tapirscan.scan(image)
+    assert_type(result, ScanResult)
     assert_type(scanner.scan(image), ScanResult)
-    assert_type(barcode.scan(image), ScanResult)
-    assert_type(barcode.scan_many([image, image], workers=2), list[ScanResult])
-    result = barcode.inspect(image, ean_add_on_policy="read")
-    assert_type(scanner.ean_add_on_policy, barcode.EanAddOnPolicy)
-    assert_type(scanner.parallel, bool | None)
-    assert_type(result, InspectionResult)
-    assert_type(result.values, list[str])
-    assert_type(result.best, Barcode | None)
-    assert_type(result.undecoded, tuple[barcode.UndecodedRegion, ...])
-    assert_type(scanner.inspect(image, color_order="BGR"), InspectionResult)
-    assert_type(result.barcodes[0].payload_bytes, bytes | None)
-    result.as_dict()
-    raw = PixelImage(bytes(30), width=5, height=6)
-    assert_type(scanner.inspect(raw, formats="1D"), InspectionResult)
-    qr = barcode.BarcodeFormat.QR_CODE
-    scanner.scan(raw, formats=qr)
-    scanner.scan(raw, formats=[qr, barcode.BarcodeFormat.EAN13])
-    scanner.scan(raw, formats=[qr, "EAN13"])
-    scanner.scan(raw, formats=(qr, "EAN13"))
-    scanner.scan(raw, formats=[*barcode.gs1_formats, "Aztec"])
-    scanner.scan(raw, formats="gs1")
-    chosen = [barcode.BarcodeFormat.EAN13]
-    scanner.scan(raw, formats=chosen)
-    barcode.Scanner(formats=chosen)
-    for read in result.barcodes:
+    assert_type(tapirscan.scan_first(image), Barcode | None)
+    assert_type(scanner.scan_first(image), Barcode | None)
+    assert_type(tapirscan.scan_many([image]), Iterator[ScanResult])
+    assert_type(
+        tapirscan.scan_many(["a.png", image], return_exceptions=several),
+        Iterator[ScanResult | Exception],
+    )
+    assert_type(result.texts, list[str])
+    assert_type(result.image_size.width, int)
+    assert_type(result[0], Barcode)
+    assert_type(result[1:], tuple[Barcode, ...])
+    for read in result:
+        assert_type(read, Barcode)
         assert_type(read.text, str)
         assert_type(read.support, int)
-        assert_type(read.format, barcode.BarcodeFormat)
-        _ = read.format == barcode.BarcodeFormat.QR_CODE
+        assert_type(read.format, BarcodeFormat)
         _ = read.format == "QRCode"
+        assert_type(read.rect.box, tuple[int, int, int, int])
+        assert_type(read.center, tapirscan.Point)
+        assert_type(read.payload_bytes, bytes | None)
         assert_type(read.gs1, bool | None)
         assert_type(read.symbology_identifier, str | None)
-        assert_type(read.structured_append, barcode.StructuredAppend | None)
-        assert_type(read.content, barcode.Content | None)
+        assert_type(read.structured_append, tapirscan.StructuredAppend | None)
         if read.content is not None:
+            assert_type(read.content["ssid"], str)
             assert_type(read.content.get("ssid"), str | None)
-    if result.diagnostics.regions is not None:
-        for region in result.diagnostics.regions.undecoded:
-            assert_type(region, barcode.UndecodedRegion)
-            assert_type(region.polygon[0], barcode.Point)
-            region.text = "decoded"  # type: ignore[attr-defined]  # ty: ignore[invalid-assignment]
-        for candidate in result.diagnostics.regions.candidates:
-            assert_type(candidate.unfinished, bool)
-            assert_type(candidate.polygon[0].x, float)
-    barcode.inspect(image, mode="typo")  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
-    barcode.inspect(image, debug="yes")  # type: ignore[call-arg]  # ty: ignore[unknown-argument]
-    barcode.inspect(object())  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
-    result[0]  # type: ignore[index]  # ty: ignore[not-subscriptable]
-    result.barcodes[0].text = "overwrite"  # type: ignore[misc]  # ty: ignore[invalid-assignment]
+            assert_type(read.content.get_all("ssid"), list[str])
+            assert_type(read.content.fields, tuple[tuple[str, str], ...])
+        read.text = "overwrite"  # type: ignore[misc]  # ty: ignore[invalid-assignment]
+    inspection = scanner.inspect(image, color_order="BGR")
+    assert_type(inspection, InspectionResult)
+    assert_type(inspection.elapsed_ms, float)
+    for region in inspection.undecoded:
+        assert_type(region.format, BarcodeFormat | None)
+        assert_type(region.polygon[0], tapirscan.Point)
 
 
 def scene_consumer(truth: CodeTruth) -> None:
@@ -105,9 +140,9 @@ def scene_consumer(truth: CodeTruth) -> None:
 
 def style_consumer() -> None:
     """Styled QR options and verify."""
-    svg(barcode.BarcodeFormat.QR_CODE, "x")
-    verify(barcode.BarcodeFormat.QR_CODE, "x")
-    Code(barcode.BarcodeFormat.EAN13, "x")
+    svg(BarcodeFormat.QR_CODE, "x")
+    verify(BarcodeFormat.QR_CODE, "x")
+    Code(BarcodeFormat.EAN13, "x")
     logo = Logo(2, 2, bytes(16), size=0.2, round=True)
     assert_type(
         svg("QRCode", "x", module_shape="dots", eye_shape="circle", logo=logo), str
@@ -122,7 +157,6 @@ def style_consumer() -> None:
     assert_type(verify("QRCode", "x").failures[0]["module_size"], float)
     assert_type(Logo.from_image(WrittenImage(1, 1, 4, bytes(4))), Logo)
     svg("QRCode", "x", module_shape="hexagon")  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
-    verify("QRCode", "x", module_size=3)  # type: ignore[call-arg]
 
 
 def payload_consumer() -> None:

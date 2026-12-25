@@ -22,11 +22,14 @@ from PIL import __version__ as pillow_version
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bindings/python/src"))
-from tapirscan import PixelImage, Scanner  # noqa: E402 - choose the source facade
+from tapirscan import (  # noqa: E402 - choose the source facade
+    PixelImage,
+    Scanner,
+    _library,
+)
 
 if TYPE_CHECKING:
-    from tapirscan import EanAddOnPolicy, Mode
-    from tapirscan.formats import FormatSelection
+    from tapirscan import EanAddOnPolicy, FormatSelection, Mode
 
 MODES = ("low", "medium", "high")
 TIMING_KEYS = frozenset(
@@ -193,7 +196,7 @@ def scan_native(
         return elapsed, clean(
             {
                 "public": report.as_dict(),
-                "diagnostics": report.diagnostics.to_raw_dict(),
+                "diagnostics": report.diagnostics,
             }
         )
     barcodes = scanner.scan(
@@ -202,7 +205,7 @@ def scan_native(
     )
     elapsed = (time.perf_counter_ns() - start) / 1e6
     return elapsed, clean(
-        {"public": [b.as_dict() for b in barcodes.barcodes], "diagnostics": None}
+        {"public": [b.as_dict() for b in barcodes], "diagnostics": None}
     )
 
 
@@ -228,18 +231,18 @@ class NativeComparison:
         """Lazily create the selected mode and supplement-policy sessions."""
         key = mode, addon
         if key not in self.scanners:
-            instances = [
-                self.stack.enter_context(
-                    Scanner(
-                        cast("Mode", mode),
-                        library_dir=self.config[label + "Native"],
-                        ean_add_on_policy=cast("EanAddOnPolicy", addon),
-                    )
-                )
-                for label in ("baseline", "candidate")
-            ]
-            self.scanners[key] = instances[0], instances[1]
+            self.scanners[key] = (
+                self.scanner("baseline", mode, addon),
+                self.scanner("candidate", mode, addon),
+            )
         return self.scanners[key]
+
+    def scanner(self, label: str, mode: str, addon: str) -> Scanner:
+        """Create a scanner of one of the two builds."""
+        _library.directory = Path(self.config[label + "Native"])
+        return self.stack.enter_context(
+            Scanner(cast("Mode", mode), ean_add_on_policy=cast("EanAddOnPolicy", addon))
+        )
 
     def compare(
         self, before: object, after: object, context: dict[str, object]

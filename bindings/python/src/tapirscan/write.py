@@ -1,14 +1,14 @@
-"""Barcode generation and synthetic test images.
+"""Make barcodes, and test images that contain them.
 
-The writer is a separate native library (``libtapirscan_write``) next to the
-scanner's; importing this module never loads the scanner. Every
-rejected payload or option raises `WriteError`, whose ``code`` is one of
-`WriteErrorCode`.
+`image` and `svg` draw one barcode, `payload` has the texts of Wi-Fi logins, contacts
+and payments, and `scene` draws barcodes as a camera would see them. A rejected payload
+or option raises `WriteError`.
 
->>> from tapirscan.write import svg, image, scene, Code
->>> svg("QRCode", "https://example.com")  # doctest: +SKIP
->>> img = image("EAN13", "400638133393", module_size=3)  # doctest: +SKIP
->>> s = scene(640, 480, [Code("QRCode", "hi", at=(320, 240))])  # doctest: +SKIP
+Example:
+    >>> from tapirscan.write import image, payload
+    >>> login = payload.wifi(ssid="Cafe", password="correct horse")
+    >>> image("QRCode", login, module_size=8).save("wifi.png")
+
 """
 
 from __future__ import annotations
@@ -16,20 +16,20 @@ from __future__ import annotations
 import ctypes as c
 import json
 import math
-import os
+import os  # noqa: TC003 - typing.get_type_hints() resolves these annotations.
 import re
 import sys
-import threading
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, fields
+from functools import cache
 from numbers import Integral, Real
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypedDict, cast
 
-from typing_extensions import NotRequired, Unpack
-
+from . import _library
 from . import _write_payload as payload
-from ._library import open_library
+from ._format_registry import BarcodeFormat  # noqa: TC001 - like `os`.
+from ._inputs import PixelImage
 from ._write_registry import (
     WRITE_ABI_VERSION,
     WRITE_FORMATS,
@@ -37,21 +37,31 @@ from ._write_registry import (
     WriteFormat,
 )
 
-if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+if sys.version_info >= (3, 11):
+    from typing import NotRequired, Unpack
+elif TYPE_CHECKING:
+    from typing_extensions import NotRequired, Unpack
 
-    from .formats import BarcodeFormat
-    from .inputs import PixelImage
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from ._results import Mode
 
 
 class WriteError(ValueError):
-    """A payload or option the writer rejects, from the library or this binding."""
+    """The writer rejects a payload or an option."""
 
     def __init__(self, code: WriteErrorCode, message: str) -> None:
         """Keep the stable `code` beside the message."""
-        super().__init__(message)
+        super().__init__(code, message)
         self.code: WriteErrorCode = code
-        """Stable error code shared with JavaScript."""
+        """The cause, which is the same in every language."""
+        self.message = message
+        """What was rejected."""
+
+    def __str__(self) -> str:
+        """Return the message."""
+        return self.message
 
 
 def _invalid(message: str) -> WriteError:
@@ -60,18 +70,19 @@ def _invalid(message: str) -> WriteError:
 
 
 Payload = str | bytes | bytearray | memoryview
+"""The data of a barcode, as text or as bytes."""
 ModuleShape = Literal["square", "rounded", "dots"]
-"""Data module shape of a QR Code; ``"square"`` is the plain code."""
+"""The shape of the data modules of a QR Code; `"square"` is the plain code."""
 EyeShape = Literal["square", "rounded", "circle"]
-"""Finder pattern (eye) shape of a QR Code."""
+"""The shape of the finder patterns (eyes) of a QR Code."""
 QuietZone = int | tuple[int, int, int, int]
+"""The free space around a code in modules.
+
+It is one whole number, or `(left, right, top, bottom)`."""
 Padding = int | tuple[int, int, int, int]
-# Application variant of a base format (case-insensitive; "NVE18" = "SSCC18").
-# The symbol keeps the base format: ITF14, Leitcode, Identcode over ITF; LOGMARS,
-# VIN over Code39; UPUS10, DPD, SSCC18, EAN14 over Code128; HIBC over Code39,
-# Code128, DataMatrix, QRCode, PDF417, MicroPDF417, Aztec; UPNQR, SwissQR, EPCQR
-# over QRCode; Mailmark2D over DataMatrix; Truncated, Stacked, StackedOmni over
-# DataBar; Rune over Aztec.
+"""The space around the finished image in pixels.
+
+It is one whole number, or `(left, right, top, bottom)`."""
 Variant = Literal[
     "ITF14",
     "Leitcode",
@@ -92,13 +103,20 @@ Variant = Literal[
     "StackedOmni",
     "Rune",
 ]
+"""An application of a format, with its own rules for the data.
 
-
+The symbol keeps its format: ITF for ITF14, Leitcode and Identcode; Code39 for LOGMARS
+and VIN; Code128 for UPUS10, DPD, SSCC18 and EAN14; QRCode for UPNQR, SwissQR and EPCQR;
+DataMatrix for Mailmark2D; DataBar for Truncated, Stacked and StackedOmni; Aztec for
+Rune. HIBC works with Code39, Code128, DataMatrix, QRCode, PDF417, MicroPDF417 and
+Aztec."""
 DamageKind = Literal[
     "mixed", "scratches", "scuffs", "voids", "blots", "dropout", "tears", "cells"
 ]
-"""What print damage looks like; ``"mixed"`` (default) is a worn label with
-rare tears, ``"cells"`` flips independent module cells."""
+"""What print damage looks like.
+
+`"mixed"`, the default, is a worn label with rare tears, and `"cells"` flips single
+modules."""
 OccluderKind = Literal["sticker", "tape", "finger", "dirt"]
 """What covers a code."""
 
@@ -106,22 +124,8 @@ OccluderKind = Literal["sticker", "tape", "finger", "dirt"]
 class SymbolOptions(TypedDict, total=False):
     """Encoder options.
 
-    Ranges, and for ``ecc``, ``rows`` and ``columns`` the unit, depend on the
-    format; an option the format (or variant) does not use raises
-    `WriteError` instead of being ignored.
-
-    ``ecc``: QR 0-3 (L, M, Q, H), Micro QR 0-2, rMQR 1 (M) or 3 (H), PDF417 0-8,
-    Aztec minimum check-word percentage, Han Xin 1-4. ``version``: QR 1-40,
-    Micro QR 1-4, Han Xin 1-84. ``layers``: Aztec 1-4 compact, 1-32 full.
-    ``rows``/``columns``: PDF417 3-90 x 1-30 and MicroPDF417 4-44 x 1-4 codewords,
-    Data Matrix and rMQR in modules; ``columns`` is also DotCode width in dots
-    and DataBar Expanded segments per row. ``mask``: QR 0-7, Micro QR 0-3,
-    Han Xin 0-3, DotCode 0-7. ``mode``: MaxiCode 2-6. ``check_digits``: Code 39,
-    ITF, Codabar, Industrial/IATA/Matrix/Datalogic 2 of 5 take 0 or 1,
-    Code 11 0-2.
-    ``structured_append``: (index from 1, count, file id); the id is the QR
-    parity 0-255 or the Data Matrix/PDF417/Aztec file id, 0 for MaxiCode and
-    DotCode.
+    Their ranges depend on the format. An option that the format or variant does not use
+    raises `WriteError` instead of being ignored.
     """
 
     ecc: int
@@ -179,40 +183,41 @@ class SymbolOptions(TypedDict, total=False):
 
 
 class RenderOptions(SymbolOptions, total=False):
-    """Encoder options plus drawing: colors are hex ``RRGGBB`` or ``RRGGBBAA``.
+    """Encoder and drawing options.
 
-    Gray images use the luma of the color and ignore alpha.
+    Colors are hex, `RRGGBB` or `RRGGBBAA`. Gray images use the luma of the color and
+    ignore alpha.
     """
 
     module_size: float
     """Pixels per module, above 0 (default 4); fractional sizes are anti-aliased."""
     module_mm: float
-    """Physical size of a module in millimetres; needs ``dpi`` and gives a module
-    of ``module_mm / 25.4 * dpi`` pixels. An error together with ``module_size``,
-    ``width`` or ``height``. The SVG then also gets its physical width and height
-    in millimetres (the ``viewBox`` stays in pixels)."""
+    """Physical size of a module in millimetres; needs `dpi` and gives a module
+    of `module_mm / 25.4 * dpi` pixels. An error together with `module_size`,
+    `width` or `height`. The SVG then also gets its physical width and height
+    in millimetres (the `viewBox` stays in pixels)."""
     dpi: float
-    """Pixels per inch for ``module_mm``; an error without it."""
+    """Pixels per inch for `module_mm`; an error without it."""
     width: int
-    """Exact width in pixels of the final image, after ``rotate``. With only one
-    of ``width`` and ``height`` the other follows the symbol's aspect ratio. With
+    """Exact width in pixels of the final image, after `rotate`. With only one
+    of `width` and `height` the other follows the symbol's aspect ratio. With
     both, a linear code at a quarter-turn rotation gets the module size from
-    ``width`` and bars that fill the remaining height (less text and guard bar
+    `width` and bars that fill the remaining height (less text and guard bar
     extension); any other symbol or angle is drawn as large as fits with square
-    modules and centred, and the rest of the image is ``background``. ``padding``
-    counts towards it. An error together with ``module_size``, ``module_mm`` or
-    ``bar_height``, and when the module size would be under 1 pixel (turn a
-    tall, narrow request with ``rotate``)."""
+    modules and centred, and the rest of the image is `background`. `padding`
+    counts towards it. An error together with `module_size`, `module_mm` or
+    `bar_height`, and when the module size would be under 1 pixel (turn a
+    tall, narrow request with `rotate`)."""
     height: int
-    """Exact height in pixels of the final image; see ``width``."""
+    """Exact height in pixels of the final image; see `width`."""
     snap: bool
-    """With ``width`` or ``height``: use a whole number of pixels per module
+    """With `width` or `height`: use a whole number of pixels per module
     (rounded down, from 1)."""
     padding: Padding
     """Pixels of background colour around the finished image, one whole number or
-    ``(left, right, top, bottom)``: outside the quiet zone, which is in modules,
-    and after ``rotate``, so left is the left of the image. ``width`` and
-    ``height`` include it."""
+    `(left, right, top, bottom)`: outside the quiet zone, which is in modules,
+    and after `rotate`, so left is the left of the image. `width` and
+    `height` include it."""
     quiet_zone: QuietZone
     """Quiet zone in modules, one whole number or `(left, right, top, bottom)`."""
     bar_height: float
@@ -226,39 +231,37 @@ class RenderOptions(SymbolOptions, total=False):
     asterisks: bool
     """Print Code 39 (and Code 32) text between its start and stop asterisks."""
     rotate: float
-    """Clockwise degrees; the canvas grows to fit, corners use ``background``."""
+    """Clockwise degrees; the canvas grows to fit, corners use `background`."""
     foreground: str
     """Color of the dark modules, `RRGGBB` or `RRGGBBAA` (default `000000`)."""
     background: str
     """Color of the light areas, `RRGGBB` or `RRGGBBAA` (default `ffffff`)."""
     module_shape: ModuleShape
-    """QR Code only: shape of the data modules (default ``"square"``). A style
+    """QR Code only: shape of the data modules (default `"square"`). A style
     other than the default needs a foreground/background contrast of at least
     3:1."""
     eye_shape: EyeShape
-    """QR Code only: shape of the finder patterns (default ``"square"``).
-    ``"square"`` is the only shape every reader handles. ``"rounded"`` and
-    ``"circle"`` are read by Tapirscan, zxing-cpp and zbar but not by OpenCV's
+    """QR Code only: shape of the finder patterns (default `"square"`).
+    `"square"` is the only shape every reader handles. `"rounded"` and
+    `"circle"` are read by Tapirscan, zxing-cpp and zbar but not by OpenCV's
     detectors: use them only when you know the readers."""
     swiss_cross: bool
-    """Variant ``"SwissQR"`` only: draw the Swiss cross (7/46 of the code's side) in
-    the middle; not with a ``logo``."""
+    """Variant `"SwissQR"` only: draw the Swiss cross (7/46 of the code's side) in
+    the middle; not with a `logo`."""
     eye_color: str
-    """QR Code only: hex color of the finder patterns (default ``foreground``);
-    at least 3:1 against ``background``."""
+    """QR Code only: hex color of the finder patterns (default `foreground`);
+    at least 3:1 against `background`."""
     logo: Logo | Mapping[str, Any]
     """QR Code only: a picture in the middle, as `Logo` or a dict with the same
-    keys. Makes the error correction level H unless ``ecc`` is given."""
+    keys. Makes the error correction level H unless `ecc` is given."""
 
 
 @dataclass(frozen=True)
 class Logo:
-    """A picture drawn over the middle of a QR Code, as raw RGBA pixels.
+    """A picture for the middle of a QR Code, as raw RGBA pixels.
 
-    ``size`` is the share of the symbol's width it covers (default 0.2) and
-    ``margin`` the clear space around it in modules (default 1); ``round``
-    cuts it to a circle. The writer rejects a logo that would hide function
-    patterns or too much of the error correction.
+    A logo that would hide function patterns or too much of the error correction raises
+    `WriteError` when the code is drawn.
     """
 
     width: int
@@ -276,7 +279,7 @@ class Logo:
 
     @classmethod
     def from_image(cls, img: WrittenImage, **options: Any) -> Logo:  # noqa: ANN401
-        """Use an RGBA `WrittenImage` (``channels=4``) as the logo."""
+        """Use an RGBA `WrittenImage` (`channels=4`) as the logo."""
         if img.channels != 4:  # noqa: PLR2004
             msg = "a logo needs an RGBA image (channels=4)"
             raise _invalid(msg)
@@ -285,13 +288,7 @@ class Logo:
 
 @dataclass(frozen=True)
 class EncodedSymbol:
-    """Module grid without the quiet zone; ``modules`` holds one byte per module.
-
-    ``text`` is what a reader returns. ``printed`` is the human-readable text
-    drawn with ``human_readable``, which can differ: GS1 application identifiers
-    in parentheses, groups separated by spaces; empty for symbols without a
-    printed line. ``quiet_zone`` is the format's, without printed text.
-    """
+    """The grid of a symbol's modules, without the quiet zone."""
 
     format: WriteFormat
     """Format of the symbol."""
@@ -299,7 +296,8 @@ class EncodedSymbol:
     """Text a reader returns."""
     printed: str
     """Human-readable text drawn with `human_readable`; empty for symbols without a
-    printed line."""
+    printed line. It can differ from `text`, with GS1 application identifiers in
+    parentheses and groups separated by spaces."""
     kind: Literal["matrix", "linear", "four_state", "hexagonal", "dots"]
     """Symbol family."""
     grid_width: int
@@ -318,18 +316,18 @@ class EncodedSymbol:
     """Application variant that was set, or None."""
 
     def grid(self) -> list[bytes]:
-        """Split the grid into rows of ``grid_width`` bytes; 1 is dark."""
+        """Split the grid into rows of `grid_width` bytes; 1 is dark."""
         w = self.grid_width
         return [self.modules[y * w : (y + 1) * w] for y in range(self.grid_height)]
 
 
 @dataclass(frozen=True)
 class WrittenImage:
-    """Gray (1 channel) or RGBA (4 channels) pixels, row by row.
+    """A drawn image, gray or RGBA.
 
-    ``img.save("code.png")`` writes a PNG; Jupyter shows the image inline.
-    ``img.to_numpy()`` and ``img.to_pil()`` convert when NumPy or Pillow is
-    installed (other formats such as JPEG go through Pillow).
+    `img.save("code.png")` writes a PNG, `img.to_pil().save("code.jpg")` any other type,
+    and Jupyter shows the image inline. NumPy takes it as an array, and `tapirscan.scan`
+    reads it with its transparent parts on white.
     """
 
     width: int
@@ -341,8 +339,19 @@ class WrittenImage:
     data: bytes = field(repr=False)
     """Pixel bytes, row by row."""
 
+    @property
+    def __array_interface__(self) -> dict[str, Any]:
+        """The pixels for NumPy: (height, width) or (height, width, 4) bytes."""
+        shape = (self.height, self.width)
+        return {
+            "version": 3,
+            "typestr": "|u1",
+            "shape": shape if self.channels == 1 else (*shape, self.channels),
+            "data": self.data,
+        }
+
     def png(self) -> bytes:
-        """Lossless PNG file bytes."""
+        """Return the bytes of a PNG file."""
         lines = [
             "op=png",
             f"width={self.width}",
@@ -352,19 +361,26 @@ class WrittenImage:
         return _run(lines, self.data)[1]
 
     def save(self, path: str | os.PathLike[str]) -> None:
-        """Write a PNG file (any extension). Use ``to_pil().save`` for JPEG etc."""
-        Path(path).write_bytes(self.png())
+        """Write a PNG file. Use `to_pil().save` for JPEG and other types.
+
+        Raises:
+            ValueError: The name doesn't end in `.png`.
+
+        """
+        path = Path(path)
+        if path.suffix.lower() != ".png":
+            msg = f"save() writes PNG files; use to_pil().save({path.name!r})"
+            raise ValueError(msg)
+        path.write_bytes(self.png())
 
     def to_numpy(self) -> Any:  # noqa: ANN401
-        """``uint8`` array of shape (height, width) or (height, width, 4)."""
+        """Return a `uint8` array of shape (height, width) or (height, width, 4)."""
         import numpy as np  # noqa: PLC0415
 
-        a = np.frombuffer(self.data, np.uint8)
-        shape = (self.height, self.width)
-        return a.reshape(shape if self.channels == 1 else (*shape, 4))
+        return np.asarray(self)
 
     def to_pil(self) -> Any:  # noqa: ANN401
-        """Pillow image in mode ``L`` or ``RGBA``."""
+        """Return a Pillow image in mode `L` or `RGBA`."""
         from PIL import Image  # noqa: PLC0415
 
         mode = "L" if self.channels == 1 else "RGBA"
@@ -374,11 +390,8 @@ class WrittenImage:
         return self.png()
 
     def flatten(self, background: str = "ffffff") -> WrittenImage:
-        """Composite over an opaque ``background`` (``RRGGBB``), with alpha 255.
+        """Lay the image on an opaque `background` (`RRGGBB`).
 
-        The scanner ignores alpha, except of Pillow images, so flatten a
-        transparent render (a transparent scene, or a ``background`` with alpha)
-        before reading it.
         Gray and fully opaque images are returned as they are.
         """
         value = _color(background)
@@ -399,13 +412,10 @@ class WrittenImage:
         return WrittenImage(self.width, self.height, self.channels, bytes(out))
 
     def pixel_image(self) -> PixelImage:
-        """Scanner input: ``tapirscan.scan(img.pixel_image())``.
+        """Return the pixels as `tapirscan.scan` reads them, on white.
 
-        Transparent pixels are composited over white; use `flatten` first for
-        another color.
+        Use `flatten` first for another color.
         """
-        from .inputs import PixelImage  # noqa: PLC0415
-
         return PixelImage(
             self.flatten().data,
             width=self.width,
@@ -435,11 +445,11 @@ class Specular(TypedDict):
     position: float
     """-1 to 1: where it sits across the label, as a share of the half label
     width from the middle (-1 left edge, 1 right edge). On a flat label it is a
-    straight band; on a curved label (``curve``) the same share of the surface
-    angle ``curve``, so the stripe runs along the bottle that far round."""
+    straight band; on a curved label (`curve`) the same share of the surface
+    angle `curve`, so the stripe runs along the bottle that far round."""
     width: float
     """0.01-2: half width where the stripe has fallen to 1/e, in the units of
-    ``position``."""
+    `position`."""
 
 
 class Glare(TypedDict):
@@ -457,12 +467,12 @@ class Glare(TypedDict):
 
 
 class Bottle(TypedDict):
-    """An opaque bottle around a curved label; only ``color`` is required."""
+    """An opaque bottle around a curved label; only `color` is required."""
 
     color: str
-    """Opaque body color ``RRGGBB``."""
+    """Opaque body color `RRGGBB`."""
     cap: NotRequired[str]
-    """Cap color (default ``ebebe6``)."""
+    """Cap color (default `ebebe6`)."""
     top: NotRequired[float]
     """0-3: body above the label's top edge, in label heights (default 0.4)."""
     bottom: NotRequired[float]
@@ -518,9 +528,9 @@ class Code:
     invert: bool = False
     """Draw the code light on dark."""
     foreground: str | None = None
-    """Ink color, ``RRGGBB`` or ``RRGGBBAA`` (alpha makes the ink translucent)."""
+    """Ink color, `RRGGBB` or `RRGGBBAA` (alpha makes the ink translucent)."""
     background: str | None = None
-    """Label color (``RRGGBB`` or ``RRGGBBAA``), or ``"transparent"`` for bare ink."""
+    """Label color (`RRGGBB` or `RRGGBBAA`), or `"transparent"` for bare ink."""
     contrast: float | None = None
     """0-1: contrast between ink and label (default 1, the colors as given)."""
     print_growth: float | None = None
@@ -536,13 +546,13 @@ class Code:
     asterisks: bool = False
     """Print Code 39 (and Code 32) text between its start and stop asterisks."""
     damage: float | None = None
-    """Share (0-1) of the symbol area damaged; for ``"cells"``, of cells flipped."""
+    """Share (0-1) of the symbol area damaged; for `"cells"`, of cells flipped."""
     damage_kind: DamageKind | None = None
-    """What the damage looks like; ``"dropout"`` gives thermal printhead streaks."""
+    """What the damage looks like; `"dropout"` gives thermal printhead streaks."""
     damage_mix: tuple[float, float, float, float, float, float] | None = None
-    """Weights of the kinds of ``"mixed"`` damage, six numbers >= 0, not all zero:
+    """Weights of the kinds of `"mixed"` damage, six numbers >= 0, not all zero:
     scratches, scuffs, voids, blots, dropout, tears (default 3, 2, 2.6, 1.4, 0.7,
-    0.3; tears only appear with ``damage`` of 0.08 and more)."""
+    0.3; tears only appear with `damage` of 0.08 and more)."""
     occluders: Sequence[Occluder] | None = None
     """Exactly these occluders."""
     halftone: float | None = None
@@ -565,20 +575,20 @@ class Code:
     fade: float | None = None
     """0-1: faded, uneven ink in soft patches and mottles."""
     bottle: str | Bottle | None = None
-    """Opaque bottle color ``RRGGBB``, or a `Bottle` with its proportions, drawn
-    around the label; needs a ``curve`` of at least 1."""
+    """Opaque bottle color `RRGGBB`, or a `Bottle` with its proportions, drawn
+    around the label; needs a `curve` of at least 1."""
     options: SymbolOptions = field(default_factory=SymbolOptions)
     """Encoder options (`SymbolOptions`)."""
 
 
 Draw = float | Literal["auto"] | tuple[float, float]
-"""An open option of a random scene: a number is used as it is; ``"auto"`` (the
+"""An open option of a random scene: a number is used as it is; `"auto"` (the
 default) draws it at the code's strength from the option's usual range; a
-``(lo, hi)`` pair draws uniformly from that range at any strength."""
+`(lo, hi)` pair draws uniformly from that range at any strength."""
 
 
 class RandomSpecular(TypedDict, total=False):
-    """A glossy stripe whose fields are `Draw` values (``"auto"`` when omitted)."""
+    """A glossy stripe whose fields are `Draw` values (`"auto"` when omitted)."""
 
     strength: Draw
     """Strength of the stripe; see `Specular.strength`."""
@@ -592,10 +602,10 @@ class RandomSpecular(TypedDict, total=False):
 class RandomCode(Code):
     """A code whose open options `random_scene` draws from the seed.
 
-    Fields left unset are drawn as ``"auto"`` at ``random`` strength (each is
+    Fields left unset are drawn as `"auto"` at `random` strength (each is
     only used some of the time, see `docs/GENERATING_BARCODES.md`); a number
-    pins an option and a ``(lo, hi)`` range draws from it. The drawn values come
-    back as an exact `Code` in `RandomScene`; ``rotate`` is never drawn.
+    pins an option and a `(lo, hi)` range draws from it. The drawn values come
+    back as an exact `Code` in `RandomScene`; `rotate` is never drawn.
     """
 
     tilt: tuple[Draw, Draw] | None = None  # type: ignore[assignment]
@@ -617,7 +627,7 @@ class RandomCode(Code):
     width 0.16 to 0.4; each field can be pinned or ranged."""
     occluders: Draw | Sequence[Occluder] | None = None  # type: ignore[assignment]
     """A list places exactly those occluders (nothing more is drawn); a number or
-    range of 0-20 draws that many (kind ``occluder_kind``); auto draws one with 15 %."""
+    range of 0-20 draws that many (kind `occluder_kind`); auto draws one with 15 %."""
     occluder_kind: OccluderKind | None = None
     """Kind of the drawn occluders; mixed when unset."""
     occluder_size: float | None = None
@@ -631,25 +641,12 @@ class RandomCode(Code):
 
 @dataclass(frozen=True)
 class CodeTruth:
-    """Ground truth of one code in a scene; corners are TL, TR, BR, BL in pixels.
+    """The ground truth of one code in a scene.
 
-    ``corners`` and ``outline`` bound the bars or modules at their nominal size:
-    printed text and longer guard bars lie outside them. ``printed`` is the
-    printed line as `EncodedSymbol.printed`, empty without ``human_readable``.
-
-    ``margin`` is the readability margin of the weakest intact module, sampled
-    on the final image at the module centre (1 clean, 0 on the threshold,
-    negative wrong; linear codes: best of five scan lines; -1 when nothing is
-    visible), ``margin_p5`` its 5th percentile, ``errors`` the share of module
-    centres on the wrong side (damage and occlusion included), ``contrast``
-    the mean light minus mean dark level in 8-bit levels and ``visible`` the
-    share (0-1) of module centres on the canvas and facing the camera.
-
-    ``outline`` follows curve, warp and crumple: 64 points clockwise from the
-    top-left corner, 16 per edge (corners are points 0, 16, 32 and 48).
-    ``covered`` is the share (0-1) of the symbol under occluders where they are
-    at least half opaque (stickers, fingers, dirt, dense parts of tape); it is
-    set even when a linear code keeps a clean scan line and ``errors`` is 0.
+    `corners` and `outline` bound the bars or modules at their nominal size; printed
+    text and longer guard bars lie outside them. `margin`, `margin_p5`, `errors`,
+    `contrast` and `visible` are measured on the finished image at the centre of every
+    module.
     """
 
     format: WriteFormat
@@ -662,10 +659,11 @@ class CodeTruth:
     """Symbol corners in output pixels: top-left, top-right, bottom-right,
     bottom-left."""
     outline: tuple[tuple[float, float], ...]
-    """64 points in pixels, clockwise from the top-left corner, following curve,
-    warp and crumple."""
+    """64 points in pixels, clockwise from the top-left corner and 16 per edge; they
+    follow curve, warp and crumple."""
     covered: float
-    """Share (0-1) of the symbol under occluders that are at least half opaque."""
+    """Share (0-1) of the symbol under occluders that are at least half opaque. A linear
+    code can still have a clean scan line, and `errors` 0."""
     module_size: float
     """Smallest module size in pixels after distortion."""
     element_px: float
@@ -676,7 +674,8 @@ class CodeTruth:
     """Whether the code was drawn light on dark."""
     margin: float
     """Readability margin of the weakest intact module: 1 clean, 0 on the threshold,
-    negative wrong, -1 when nothing is visible."""
+    negative wrong, -1 when nothing is visible. Of a linear code, the best of five scan
+    lines."""
     margin_p5: float
     """5th percentile of the readability margin."""
     errors: float
@@ -692,7 +691,7 @@ class Scene:
     """A synthetic image and the codes in it."""
 
     image: WrittenImage
-    """RGBA with a real alpha channel on a transparent background; see `flatten`."""
+    """The picture, gray or RGBA; its alpha is real on a transparent background."""
     codes: tuple[CodeTruth, ...]
     """Ground truth of each code in the scene."""
     decoys: tuple[tuple[tuple[float, float], ...], ...] = ()
@@ -719,7 +718,7 @@ class SceneEffects(TypedDict, total=False):
     90 the bottom (default 0)."""
     shadow_offset: float
     """-0.5 to 0.5: the shadow's edge from the canvas centre along
-    ``shadow_angle``, as a share of the shorter side (default 0)."""
+    `shadow_angle`, as a share of the shorter side (default 0)."""
     shadow_softness: float
     """0.001-1: width of the shadow's edge as a share of the shorter side
     (default 0.08)."""
@@ -756,7 +755,7 @@ class SceneEffects(TypedDict, total=False):
 
 
 class SolidBackground(TypedDict):
-    """One color, ``RRGGBB`` or ``RRGGBBAA``."""
+    """One color, `RRGGBB` or `RRGGBBAA`."""
 
     type: Literal["solid"]
     """Discriminator; always "solid"."""
@@ -770,7 +769,7 @@ GradientBackground = TypedDict(
     {"type": Literal["gradient"], "from": str, "to": str, "angle": float},
     total=False,
 )
-"""A linear blend from ``from`` to ``to`` along ``angle`` degrees (0 towards the
+"""A linear blend from `from` to `to` along `angle` degrees (0 towards the
 right, 90 towards the bottom; default 0)."""
 
 
@@ -793,7 +792,7 @@ class ClutterBackground(TypedDict):
 
 
 class TransparentBackground(TypedDict):
-    """No background: an RGBA image with a real alpha channel, also for gray scenes."""
+    """No background, only a real alpha channel; the scene needs `channels=4`."""
 
     type: Literal["transparent"]
     """Discriminator; always "transparent"."""
@@ -805,7 +804,7 @@ class ImageBackground(TypedDict):
     type: Literal["image"]
     """Discriminator; always "image"."""
     image: Any
-    """A `WrittenImage`, a ``uint8`` NumPy array (H x W, H x W x 3 or 4) or a
+    """A `WrittenImage`, a `uint8` NumPy array (H x W, H x W x 3 or 4) or a
     Pillow image, scaled to cover."""
 
 
@@ -817,8 +816,8 @@ SceneBackground = (
     | TransparentBackground
     | ImageBackground
 )
-"""Scene background, as in JavaScript; colors are ``RRGGBB`` or ``RRGGBBAA``
-(an alpha below ``ff`` needs ``channels=4``)."""
+"""Scene background, as in JavaScript; colors are `RRGGBB` or `RRGGBBAA`
+(an alpha below `ff` needs `channels=4`)."""
 
 _BACKGROUNDS: dict[str, frozenset[str]] = {
     "solid": frozenset({"type", "color"}),
@@ -835,7 +834,25 @@ def encode(
     data: Payload,
     **options: Unpack[SymbolOptions],
 ) -> EncodedSymbol:
-    """Encode ``data`` (text as UTF-8, or bytes) into a module grid."""
+    """Encode text or bytes into the grid of a symbol's modules.
+
+    `image` and `svg` draw it.
+
+    Args:
+        format: A name in `WRITE_FORMATS`, such as `"QRCode"`.
+        data: What to encode; `payload` builds the texts of logins and contacts.
+        options: The `SymbolOptions`, such as `ecc=2` for more error correction.
+
+    Raises:
+        WriteError: The format can't encode the data, or an option is unknown, out of
+            range or not one of the format. It is a `ValueError`.
+
+    Example:
+        >>> symbol = encode("QRCode", "https://example.com", ecc=2)
+        >>> symbol.grid_width, symbol.quiet_zone
+        (25, (4, 4, 4, 4))
+
+    """
     _known(options, SymbolOptions.__optional_keys__)
     meta, out = _run(["op=encode", *_symbol(format, data, options)])
     qz = meta["quiet_zone"]
@@ -861,7 +878,22 @@ def image(
     channels: Literal[1, 4] = 1,
     **options: Unpack[RenderOptions],
 ) -> WrittenImage:
-    """Encode and draw at ``module_size`` pixels per module (fractional is fine)."""
+    """Draw a barcode as an image.
+
+    Args:
+        format: A name in `WRITE_FORMATS`, such as `"EAN13"`.
+        data: What to encode; `payload` builds the texts of logins and contacts.
+        channels: 1 for a gray image or 4 for RGBA, with colors and transparency.
+        options: The `RenderOptions`, such as `module_size=3` pixels per module.
+
+    Raises:
+        WriteError: The format can't encode the data, or an option is unknown, out of
+            range or not one of the format. It is a `ValueError`.
+
+    Example:
+        >>> image("EAN13", "400638133393", module_size=3).save("label.png")
+
+    """
     _known(options, RenderOptions.__optional_keys__)
     if isinstance(channels, bool) or channels not in (1, 4):
         msg = f"channels must be 1 or 4, got {channels!r}"
@@ -879,47 +911,29 @@ def svg(
     data: Payload,
     **options: Unpack[RenderOptions],
 ) -> str:
-    """Encode to an SVG document; ``module_size`` is a module's size in user units."""
+    """Draw a barcode as an SVG document.
+
+    Args:
+        format: A name in `WRITE_FORMATS`, such as `"QRCode"`.
+        data: What to encode; `payload` builds the texts of logins and contacts.
+        options: The `RenderOptions`; pixels are the user units of the SVG.
+
+    Raises:
+        WriteError: The format can't encode the data, or an option is unknown, out of
+            range or not one of the format. It is a `ValueError`.
+
+    Example:
+        >>> page = svg("QRCode", "https://example.com", module_shape="rounded")
+        >>> page.startswith("<svg")
+        True
+
+    """
     _known(options, RenderOptions.__optional_keys__)
     style, pixels = _style(options)
     _, out = _run(
         ["op=svg", *_symbol(format, data, options), *_render(options), *style], pixels
     )
     return out.decode()
-
-
-class VerifyOptions(SymbolOptions, total=False):
-    """Encoder and drawing options for `verify`.
-
-    The ones that set the scale (``module_size``, ``module_mm``, ``dpi``,
-    ``width``, ``height``, ``snap`` and ``rotate``) are chosen by `verify`.
-    """
-
-    padding: Padding
-    """Pixels of background colour around the image, one whole number or
-    `(left, right, top, bottom)`."""
-    quiet_zone: QuietZone
-    """Quiet zone in modules, one whole number or `(left, right, top, bottom)`."""
-    bar_height: float
-    """Bar height in modules for linear codes."""
-    human_readable: bool
-    """Draw the human-readable text."""
-    guard_bars: bool | None
-    """Longer guard bars on EAN and UPC codes; unset means on."""
-    asterisks: bool
-    """Print Code 39 (and Code 32) text between its start and stop asterisks."""
-    foreground: str
-    """Color of the dark modules, `RRGGBB` or `RRGGBBAA` (default `000000`)."""
-    background: str
-    """Color of the light areas, `RRGGBB` or `RRGGBBAA` (default `ffffff`)."""
-    module_shape: ModuleShape
-    """QR Code only: shape of the data modules."""
-    eye_shape: EyeShape
-    """QR Code only: shape of the finder patterns."""
-    eye_color: str
-    """QR Code only: hex color of the finder patterns (default `foreground`)."""
-    logo: Logo | Mapping[str, Any]
-    """QR Code only: a picture in the middle, as `Logo` or a dict with the same keys."""
 
 
 class VerifyFailure(TypedDict):
@@ -932,7 +946,7 @@ class VerifyFailure(TypedDict):
     blur: bool
     """Whether the failed render was blurred."""
     reason: str
-    """``"not decoded"``, or ``read '<text>'`` when it read something else."""
+    """`"not decoded"`, or `read '<text>'` when it read something else."""
 
 
 @dataclass(frozen=True)
@@ -947,7 +961,7 @@ class VerifyContrast:
 
 @dataclass(frozen=True)
 class VerifyResult:
-    """What `verify` found: ``ok`` when every try decoded to the encoded text."""
+    """What `verify` found."""
 
     ok: bool
     """True when every try decoded to the encoded text."""
@@ -961,7 +975,7 @@ class VerifyResult:
     """Contrast ratios of the foreground and the finder patterns."""
     warnings: list[str]
     """Things a pass does not prove, e.g. rounded or circle eyes that OpenCV-based
-    readers do not read (``verify`` only tries the Tapirscan scanner)."""
+    readers do not read (`verify` only tries the Tapirscan scanner)."""
 
 
 _VERIFY_SIZES = (2.5, 3.0, 4.0)
@@ -981,22 +995,32 @@ def verify(
     format: WriteFormat | BarcodeFormat,  # noqa: A002
     data: Payload,
     *,
-    scanner_mode: Literal["low", "medium", "high", "very-high"] = "medium",
-    **options: Unpack[VerifyOptions],
+    scanner_mode: Mode = "medium",
+    **options: Unpack[RenderOptions],
 ) -> VerifyResult:
-    """Self-check: draw the code small, tilted and softened, and read it back.
+    """Draw a barcode small, tilted and blurred, and check that Tapirscan reads it.
 
-    Renders at module sizes 2.5, 3 and 4 px, upright and rotated 15 degrees,
-    each with and without a mild 3x3 box blur (12 tries), and decodes each with
-    the Tapirscan scanner restricted to ``format``. The scanner is loaded here,
-    never when this module is imported. This is a check of the artwork, not a
-    replacement for testing the printed or displayed code on the phones and
-    scanners it is meant for.
+    There are 12 tries: 2.5, 3 and 4 pixels per module, upright and turned by 15
+    degrees, sharp and blurred. This checks the artwork. It does not replace a test of
+    the printed or displayed code with the phones and scanners that it is meant for.
 
-    Raises `WriteError` for options the writer rejects, as `image` does (a styled
-    code with too little contrast never gets drawn).
+    Args:
+        format: As in `image`.
+        data: As in `image`.
+        scanner_mode: The effort of the scans.
+        options: As in `image`, without those that set the scale: `module_size`,
+            `module_mm`, `dpi`, `width`, `height`, `snap` and `rotate`.
+
+    Raises:
+        WriteError: As in `image`, and for an option that sets the scale.
+
+    Example:
+        >>> result = verify("QRCode", "https://example.com/menu", module_shape="dots")
+        >>> if not result.ok:
+        ...     print(result.failures)
+
     """
-    _known(options, VerifyOptions.__optional_keys__)
+    _known(options, RenderOptions.__optional_keys__)
     for key in _FIXED_BY_VERIFY:
         if key in options:
             msg = f"`{key}` is set by verify"
@@ -1017,10 +1041,10 @@ def verify(
         drawn.append(_gray(img, blur=blur))
     from . import Scanner  # noqa: PLC0415
 
-    scanner = Scanner(mode=scanner_mode, formats=[cast("Any", format)])
+    scanner = Scanner(mode=scanner_mode, formats=cast("Any", format))
     failures: list[VerifyFailure] = []
     for (size, rotate, blur), pixels in zip(tries, drawn, strict=True):
-        texts = [b.text for b in scanner.scan(pixels).barcodes]
+        texts = scanner.scan(pixels).texts
         if expected in texts:
             continue
         reason = f"read {texts[0]!r}" if texts else "not decoded"
@@ -1051,8 +1075,6 @@ def verify(
 
 def _gray(img: WrittenImage, *, blur: bool) -> PixelImage:
     """Opaque RGBA to gray pixels, optionally blurred by a 3x3 box (edges repeat)."""
-    from .inputs import PixelImage  # noqa: PLC0415
-
     w, h, d = img.width, img.height, img.data
     luma = [
         (299 * d[i] + 587 * d[i + 1] + 114 * d[i + 2] + 500) // 1000
@@ -1071,7 +1093,7 @@ def _gray(img: WrittenImage, *, blur: bool) -> PixelImage:
 
 
 def _over(color: object, base: tuple[float, ...]) -> tuple[float, ...]:
-    """Composite a hex color over ``base`` (RGB 0-255)."""
+    """Composite a hex color over `base` (RGB 0-255)."""
     raw = bytes.fromhex(_color(color).ljust(8, "f"))
     a = raw[3] / 255
     return tuple(v * a + b * (1 - a) for v, b in zip(raw[:3], base, strict=True))
@@ -1102,24 +1124,34 @@ def scene(  # noqa: PLR0913
     effects: SceneEffects | None = None,
     decoys: int = 0,
 ) -> Scene:
-    """Draw codes exactly as given onto a canvas; nothing is drawn at random.
+    """Draw barcodes exactly as given, with the distortions of a photo.
 
-    The same arguments give the same image with the same writer library
-    (``seed`` only drives textures: noise, grain, warp waves, creases).
-    Every code needs ``at``. ``random_scene`` draws the open options from a
-    seed and returns such an exact scene.
+    Nothing is drawn at random: the same arguments give the same image with the same
+    writer library. `random_scene` draws the open options from a seed instead.
 
-    ``channels`` is 1 (gray, default) or 4 (RGBA; a transparent background or a
-    color with alpha below 255 needs it). ``background`` is
-    ``{"type": "solid", "color": "RRGGBB"}`` (``RRGGBBAA`` also works),
-    ``{"type": "gradient", "from": ..., "to": ...}``,
-    ``{"type": "texture", "color": ..., "amount": 0.3}``, ``{"type": "clutter"}``,
-    ``{"type": "transparent"}`` (an RGBA image with a real alpha channel)
-    or ``{"type": "image", "image": photo}`` to draw on a photo (see
-    `ImageBackground`); pass the photo's size to keep it unscaled. ``effects``
-    are the whole-image effects. ``decoys`` (0-255) adds up to that many
-    barcode-like patches that are not codes, away from the codes: only as many
-    as find room, listed in `Scene.decoys`.
+    Args:
+        width: Width of the image in pixels.
+        height: Height of the image in pixels.
+        codes: The barcodes, each with its place `at`.
+        seed: Seed of the textures (noise, grain, warp waves, creases), up to 2**64 - 1.
+        channels: 1 for a gray image or 4 for RGBA, which a transparent background or
+            color needs.
+        background: Such as `{"type": "solid", "color": "f4f1ea"}` or, to draw on a
+            photo, `{"type": "image", "image": photo}`. None means white.
+        effects: Effects on the whole image, such as `{"blur": 1.2, "noise": 6}`.
+        decoys: Up to this many patches (0-255) that look like barcodes but are none, as
+            many as find room away from the codes.
+
+    Raises:
+        WriteError: A code can't be encoded, or a value is unknown or out of range.
+
+    Example:
+        >>> code = Code("QRCode", "hello", at=(320, 240), module_size=5, tilt=(20, 0))
+        >>> photo = scene(640, 480, [code], effects={"blur": 1.2, "noise": 6})
+        >>> photo.image.save("scene.png")
+        >>> photo.codes[0].text
+        'hello'
+
     """
     lines, pixels = _scene_head("scene", width, height, seed, channels, decoys)
     lines, pixels = _scene_parts(lines, pixels, background, effects, random=False)
@@ -1155,10 +1187,10 @@ def scene(  # noqa: PLR0913
 
 @dataclass(frozen=True)
 class RandomScene:
-    """The exact scene `random_scene` drew: what it drew is all in these fields.
+    """An exact scene with everything that `random_scene` drew.
 
-    `render` (or `scene` with the same fields) gives the same image every time,
-    on any binding.
+    `render`, or `scene` with the same fields, gives the same image every time and in
+    every language.
     """
 
     width: int
@@ -1205,15 +1237,35 @@ def random_scene(  # noqa: PLR0913
     random_effects: float | None = None,
     decoys: int = 0,
 ) -> RandomScene:
-    """Draw the open options of a scene from ``seed`` and return it exactly.
+    """Choose places, distortions and effects of a scene at random from a seed.
 
-    The same seed, spec and writer library give the same `RandomScene` (and
-    image) on every binding. A code without ``at`` is placed where it fits and
-    overlaps no other code. ``random`` (0-1, default 0.5) is the strength of the
-    codes' ``"auto"`` draws (0 draws nothing), ``random_effects`` that of the
-    whole-image effects (default ``random``); an effect you give, as a number
-    or a ``(lo, hi)`` range, wins. A bare bottle color gets random proportions.
-    Render the result with `RandomScene.render`.
+    The same arguments and writer library give the same scene in every language.
+    `RandomScene.render` draws it.
+
+    Args:
+        width: As in `scene`.
+        height: As in `scene`.
+        codes: The barcodes. One without `at` is placed where it overlaps no other, and
+            the open options of a `RandomCode` are drawn.
+        seed: The seed, up to 2**64 - 1.
+        channels: As in `scene`.
+        background: As in `scene`.
+        effects: Effects to use as given, or to draw from a range such as
+            `{"blur": (0.5, 2)}`.
+        random: How strong the drawn distortions of the codes are, 0 (none) to 1.
+        random_effects: How strong the drawn effects are, 0 (none) to 1. None means as
+            `random`.
+        decoys: As in `scene`.
+
+    Raises:
+        WriteError: As in `scene`, or a code finds no place.
+
+    Example:
+        >>> codes = [RandomCode("EAN13", "400638133393"), RandomCode("QRCode", "hello")]
+        >>> for seed in range(3):
+        ...     drawn = random_scene(640, 480, codes, seed=seed)
+        ...     drawn.render().image.save(f"scene-{seed}.png")
+
     """
     lines, pixels = _scene_head("random_scene", width, height, seed, channels, decoys)
     lines, pixels = _scene_parts(lines, pixels, background, effects, random=True)
@@ -1603,7 +1655,7 @@ def _seed(value: object) -> str:
 
 
 def _draw(value: object) -> str:
-    """Spell an open option: a number, ``"auto"`` or a ``(lo, hi)`` range."""
+    """Spell an open option: a number, `"auto"` or a `(lo, hi)` range."""
     if isinstance(value, str):
         if value != "auto":
             msg = f'expected a number, "auto" or a (lo, hi) range, got {value!r}'
@@ -1802,48 +1854,18 @@ def _image(meta: dict[str, Any], data: bytes) -> WrittenImage:
     return WrittenImage(meta["width"], meta["height"], meta["channels"], data)
 
 
-_lock = threading.Lock()
-_lib: c.CDLL | None = None
-
-
-def library_path(library_dir: str | os.PathLike[str] | None = None) -> Path:
-    """Locate the writer in ``library_dir``, ``TAPIRSCAN_LIBRARY_DIR`` or the wheel."""
-    directory = library_dir or os.environ.get("TAPIRSCAN_LIBRARY_DIR")
-    folder = (
-        Path(directory) if directory else Path(__file__).resolve().parent / "_native"
-    )
-    name = (
-        "tapirscan_write.dll"
-        if sys.platform == "win32"
-        else "libtapirscan_write.dylib"
-        if sys.platform == "darwin"
-        else "libtapirscan_write.so"
-    )
-    return folder.expanduser().resolve() / name
-
-
-def _library() -> c.CDLL:
-    global _lib  # noqa: PLW0603
-    with _lock:
-        if _lib is None:
-            path = library_path()
-            lib = open_library(path)
-            lib.tw_abi_version.restype = c.c_uint32
-            if (abi := lib.tw_abi_version()) != WRITE_ABI_VERSION:
-                msg = f"Writer ABI {abi} from {path}; expected {WRITE_ABI_VERSION}"
-                raise RuntimeError(msg)
-            lib.tw_run.argtypes = [c.c_char_p, c.c_size_t, c.c_char_p, c.c_size_t]
-            lib.tw_run.restype = c.c_int32
-            for name in ("tw_meta_ptr", "tw_data_ptr"):
-                getattr(lib, name).restype = c.c_void_p
-            for name in ("tw_meta_len", "tw_data_len"):
-                getattr(lib, name).restype = c.c_size_t
-            _lib = lib
-        return _lib
+@cache
+def _writer() -> c.CDLL:
+    abi = ("tw_abi_version", WRITE_ABI_VERSION)
+    library = _library.open_library(_library.directory, "tapirscan_write", abi)
+    library.tw_run.argtypes = [c.c_char_p, c.c_size_t, c.c_char_p, c.c_size_t]
+    library.tw_meta_ptr.restype = library.tw_data_ptr.restype = c.c_void_p
+    library.tw_meta_len.restype = library.tw_data_len.restype = c.c_size_t
+    return library
 
 
 def _run(lines: list[str], pixels: bytes = b"") -> tuple[dict[str, Any], bytes]:
-    lib = _library()
+    lib = _writer()
     request = "\n".join(lines).encode()
     # Results live in thread-local storage, so each thread reads its own.
     status = lib.tw_run(request, len(request), pixels, len(pixels))
@@ -1872,6 +1894,9 @@ __all__ = [
     "ModuleShape",
     "Occluder",
     "OccluderKind",
+    "Padding",
+    "Payload",
+    "QuietZone",
     "RandomCode",
     "RandomScene",
     "RandomSpecular",
@@ -1887,7 +1912,6 @@ __all__ = [
     "Variant",
     "VerifyContrast",
     "VerifyFailure",
-    "VerifyOptions",
     "VerifyResult",
     "WriteError",
     "WriteErrorCode",
@@ -1895,7 +1919,6 @@ __all__ = [
     "WrittenImage",
     "encode",
     "image",
-    "library_path",
     "payload",
     "random_scene",
     "scene",

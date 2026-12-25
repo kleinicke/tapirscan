@@ -13,7 +13,7 @@ from typing import cast
 
 from native_identity import build_metadata, cargo_artifact, record, source_identity
 
-from build import ROOT
+from build import PYTHON_NATIVE, ROOT
 
 # The C ABI crate over the public Rust crate.
 NATIVE = ROOT / "bindings/c"
@@ -149,8 +149,9 @@ def build(destination: Path) -> None:
         env=env,
         check=True,
     )
-    destination.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(artifact, destination / name)
+    for folder in (destination, PYTHON_NATIVE):
+        folder.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(artifact, folder / name)
     if sys.platform == "win32":
         shutil.copy2(
             artifact.with_name("tapirscan.dll.lib"), destination / "tapirscan.dll.lib"

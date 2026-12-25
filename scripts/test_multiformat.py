@@ -59,14 +59,14 @@ class Formats(unittest.TestCase):
             for mode in MODES:
                 with (
                     self.subTest(mode=mode),
-                    Scanner(mode, library_dir=LIBS) as scanner,
+                    Scanner(mode) as scanner,
                 ):
                     result = scanner.inspect(
                         PixelImage(pixels, width=1000, height=700),
                         formats=["EAN13", "Code128", "QRCode"],
                     )
                     self.assertCountEqual(
-                        result.values, ["TAPIR123", "TAPIR123", "Tapir matrix"]
+                        result.texts, ["TAPIR123", "TAPIR123", "Tapir matrix"]
                     )
                     js = run(
                         "node",
@@ -87,11 +87,10 @@ class Formats(unittest.TestCase):
                             for b in js["debug"]["scan"]["barcodes"]
                         ],
                     )
-                    self.assertEqual(result.best, result.barcodes[0])
                     linear_only = scanner.inspect(
                         PixelImage(pixels, width=1000, height=700), formats=["Code128"]
                     )
-                    self.assertEqual(linear_only.values, ["TAPIR123", "TAPIR123"])
+                    self.assertEqual(linear_only.texts, ["TAPIR123", "TAPIR123"])
 
     def test_qr_pixel_layout_parity(self) -> None:
         """Direct WASM RGBA upload preserves conversion, alpha and padded layouts."""
@@ -129,7 +128,7 @@ class Formats(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="tapirscan-qr-layout-") as tmp:
             path = Path(tmp) / "pixels.raw"
             for mode in MODES:
-                with Scanner(mode, formats="QRCode", library_dir=LIBS) as scanner:
+                with Scanner(mode, formats="QRCode") as scanner:
                     expected = None
                     for pixels, channels, stride in layouts:
                         with self.subTest(mode=mode, channels=channels, stride=stride):
@@ -142,7 +141,7 @@ class Formats(unittest.TestCase):
                                     stride=stride,
                                 )
                             )
-                            self.assertEqual(result.values, [text])
+                            self.assertEqual(result.texts, [text])
                             observed = [
                                 (b.text, b.support, b.polygon) for b in result.barcodes
                             ]
@@ -202,13 +201,13 @@ class Formats(unittest.TestCase):
                 for mode in MODES:
                     with (
                         self.subTest(format=fmt, mode=mode),
-                        Scanner(mode, library_dir=LIBS) as scanner,
+                        Scanner(mode) as scanner,
                     ):
                         result = scanner.inspect(
                             PixelImage(pixels, width=width, height=height),
                             formats=[fmt],
                         )
-                        self.assertEqual(result.values, [text])
+                        self.assertEqual(result.texts, [text])
                         self.assertEqual(result.barcodes[0].format, fmt)
                         self.assertEqual(
                             result.barcodes[0].text.encode(), text.encode()
@@ -270,18 +269,16 @@ class Formats(unittest.TestCase):
                         )
                         self.assertEqual(
                             rust["debug"]["scan"]["barcodes"],
-                            result.diagnostics.to_raw_dict()["scan"]["barcodes"],
+                            result.diagnostics["scan"]["barcodes"],
                         )
                         for foreign in (cpp, java):
                             self.assertEqual(foreign["barcodes"][0]["text"], text)
                             self.assertEqual(
                                 foreign["debug"]["scan"]["barcodes"],
-                                result.diagnostics.to_raw_dict()["scan"]["barcodes"],
+                                result.diagnostics["scan"]["barcodes"],
                             )
-                        if result.diagnostics is None:
-                            self.fail("Diagnostics were requested")
                         self.assertEqual(
-                            [b.support for b in result.diagnostics.barcodes],
+                            [b.support for b in result],
                             [b["support"] for b in js["debug"]["scan"]["barcodes"]],
                         )
                         for b, other in zip(

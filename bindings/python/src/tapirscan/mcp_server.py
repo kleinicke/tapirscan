@@ -1,8 +1,8 @@
 """MCP server that scans and generates barcodes and QR codes.
 
 Install with ``pip install "tapirscan[mcp]"`` and run ``tapirscan-barcode-mcp``.
-The ``mcp`` and Pillow packages are imported only when the server is built, so
-importing this module never needs them.
+The ``mcp`` package is imported only when the server is built, so importing this
+module never needs it.
 """
 
 from __future__ import annotations
@@ -13,15 +13,13 @@ import binascii
 import importlib
 import io
 import json
+from contextlib import suppress
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import Any, Literal
 
 import tapirscan
 from tapirscan import write
-from tapirscan._write_registry import WRITE_FORMATS
-
-if TYPE_CHECKING:
-    from PIL.Image import Image as PilImage
+from tapirscan.write import _FIXED_BY_VERIFY
 
 MAX_IMAGE_BYTES = 64 * 1024 * 1024
 MAX_PIXELS = 64_000_000
@@ -82,8 +80,9 @@ class Files:
         raise ValueError(msg)
 
 
-def _load_image(files: Files, path: str | None, image_base64: str | None) -> PilImage:
-    from PIL import Image  # noqa: PLC0415
+def _read_image(files: Files, path: str | None, image_base64: str | None) -> bytes:
+    """Return the bytes of an image file that is not too large."""
+    from PIL import Image, UnidentifiedImageError  # noqa: PLC0415
 
     if bool(path) == bool(image_base64):
         msg = "Give exactly one of path or image_base64."
@@ -104,14 +103,12 @@ def _load_image(files: Files, path: str | None, image_base64: str | None) -> Pil
         if len(data) > MAX_IMAGE_BYTES:
             msg = "Image is larger than 64 MiB."
             raise ValueError(msg)
-    img = Image.open(io.BytesIO(data))
-    if img.width * img.height > MAX_PIXELS:
-        msg = "Image has more than 64 megapixels."
-        raise ValueError(msg)
-    img.load()
-    # The scanner lays transparent images on white; convert() would drop their alpha.
-    direct = {"L", "RGB", "RGBA", "LA", "PA", "P"}
-    return img if img.mode in direct else img.convert("RGB")
+    # The scan explains why it can't read an unknown file.
+    with suppress(UnidentifiedImageError), Image.open(io.BytesIO(data)) as image:
+        if image.width * image.height > MAX_PIXELS:
+            msg = "Image has more than 64 megapixels."
+            raise ValueError(msg)
+    return data
 
 
 def _barcode_json(barcode: tapirscan.Barcode) -> dict[str, Any]:
@@ -153,9 +150,8 @@ def build_server(  # noqa: C901, PLR0915
     """Create the MCP server; file access is limited to ``roots``."""
     try:
         fastmcp = importlib.import_module("mcp.server.fastmcp")
-        importlib.import_module("PIL.Image")
     except ImportError as e:
-        msg = 'The MCP server needs extra packages: pip install "tapirscan[mcp]"'
+        msg = 'The MCP server needs an extra package: pip install "tapirscan[mcp]"'
         raise ImportError(msg) from e
     files = Files(roots or [])
     server = fastmcp.FastMCP("tapirscan-barcode", instructions=INSTRUCTIONS)
@@ -170,24 +166,23 @@ def build_server(  # noqa: C901, PLR0915
         """Scan an image and decode every barcode and QR code in it.
 
         Give a file `path` (inside the allowed folder) or `image_base64`
-        (PNG/JPEG/WebP/TIFF...). `formats` is a keyword (common, retail, 1D, 2D,
-        gs1, all) or comma-separated names such as "QRCode,EAN13"; "common" is EAN/UPC,
+        (PNG/JPEG/WebP/TIFF...). `formats` is comma-separated keywords (common,
+        retail, 1D, 2D, gs1, all) and names such as "QRCode,EAN13"; "common" is EAN/UPC,
         Code 128/39, ITF, QR and Data Matrix, "all" adds PDF417, Aztec, MaxiCode,
         DataBar and more (see list_barcode_formats), "gs1" is GS1's formats with
-        GS1 Composite. Other opt-in formats (postal, DotCode,
-        Han Xin, MicroPDF417...) must be named. `mode` trades speed for reads:
+        GS1 Composite. Other opt-in formats (postal, DotCode, Han Xin,
+        MicroPDF417...) must be named. `mode` trades speed for reads:
         medium is the default; use high for blurry or tiny codes.
-        Returns each code's text, format and position (polygon, rect in pixels).
+        Returns each code's text, format and position (polygon, rect in pixels of the
+        image turned upright).
         """
-        img = _load_image(files, path, image_base64)
-        selection: Any = (
-            [f.strip() for f in formats.split(",")] if "," in formats else formats
-        )
-        result = tapirscan.scan(img, mode=mode, formats=selection)
+        image = _read_image(files, path, image_base64)
+        selection: Any = [name.strip() for name in formats.split(",")]
+        result = tapirscan.scan(image, mode=mode, formats=selection)
         return {
-            "count": len(result.barcodes),
-            "image": {"width": img.width, "height": img.height},
-            "barcodes": [_barcode_json(b) for b in result.barcodes],
+            "count": len(result),
+            "image": result.image_size._asdict(),
+            "barcodes": [_barcode_json(barcode) for barcode in result],
         }
 
     # MCP derives each tool's schema from its parameters, so they stay separate.
@@ -205,15 +200,17 @@ def build_server(  # noqa: C901, PLR0915
         DataMatrix, PDF417, Aztec...). `data` is the text to encode (EAN/UPC need
         digits). `options` takes encoder and drawing options such as
         {"ecc": 2, "module_size": 6, "foreground": "112233", "background":
-        "ffffff", "human_readable": true, "padding": 8, "width": 400}. `save_to`
-        writes the file inside the allowed folder. With check_readable the code is
-        also scanned back at small sizes, slight rotation and blur.
+        "ffffff", "human_readable": true, "padding": 8}, or "width": 400 instead of
+        "module_size". `save_to` writes the file inside the allowed folder. With
+        check_readable the code is also scanned back at small sizes, slight rotation
+        and blur, whatever its size here.
         """
         fmt: Any = format
         opts: Any = dict(options or {})
         verification: dict[str, Any] | None = None
         if check_readable:
-            v = write.verify(fmt, data, **opts)
+            style = {k: v for k, v in opts.items() if k not in _FIXED_BY_VERIFY}
+            v = write.verify(fmt, data, **style)
             verification = {
                 "ok": v.ok,
                 "passed": v.passed,
@@ -270,6 +267,9 @@ def build_server(  # noqa: C901, PLR0915
         specs = []
         for entry in codes:
             spec: Any = dict(entry)
+            if not {"format", "data"} <= spec.keys():
+                msg = f"Each code needs format and data, not only {sorted(spec)}."
+                raise ValueError(msg)
             fmt, data = spec.pop("format"), spec.pop("data")
             at = spec.pop("at", None)
             specs.append(write.Code(fmt, data, at=tuple(at) if at else None, **spec))
@@ -304,16 +304,10 @@ def build_server(  # noqa: C901, PLR0915
     def list_barcode_formats() -> dict[str, Any]:
         """List the barcode formats that can be generated and scanned, and keywords."""
         return {
-            "generate_and_scan": list(WRITE_FORMATS),
+            "generate_and_scan": list(write.WRITE_FORMATS),
             "scan_keywords": {
-                "common": (
-                    "EAN13, UPCA, EAN8, UPCE, Code128, Code39, ITF, QRCode, "
-                    "DataMatrix (default)"
-                ),
-                "retail": "EAN13, UPCA, EAN8, UPCE",
-                "1D": "all linear formats except opt-in ones",
-                "2D": "all matrix formats except opt-in ones",
-                "all": "every format except opt-in ones (postal, Han Xin, ...)",
+                name: ", ".join(formats)
+                for name, formats in tapirscan.FORMAT_GROUPS.items()
             },
         }
 

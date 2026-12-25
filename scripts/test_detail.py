@@ -9,7 +9,7 @@ from typing import Any
 
 from fixture_data import fixtures
 from PIL import Image
-from test_bindings import LIBS, ROOT, PixelImage, Scanner, run
+from test_bindings import ROOT, PixelImage, Scanner, run
 
 PAIR_ANGLE = 43
 FIXTURE_ARG_COUNT = 3
@@ -62,7 +62,7 @@ class Detail(unittest.TestCase):
             destination = Path(temp)
             manifest = make_fixtures(destination)
             for mode in ("medium", "high"):
-                with Scanner(mode, library_dir=LIBS) as scanner:
+                with Scanner(mode) as scanner:
                     for fixture in manifest:
                         with self.subTest(mode=mode, image=fixture["name"]):
                             width, height = fixture["width"], fixture["height"]
@@ -75,7 +75,7 @@ class Detail(unittest.TestCase):
                                     channels=4,
                                     stride=width * 4,
                                 ),
-                            ).diagnostics.to_raw_dict()
+                            ).diagnostics
                             wasm = run(
                                 "node",
                                 ROOT / "bindings/javascript/test/native_parity.mjs",

@@ -43,10 +43,9 @@ def main() -> None:
     parser.add_argument(
         "--output", type=Path, default=ROOT / "build/supplement-fixtures"
     )
-    parser.add_argument("--library-dir")
     args = parser.parse_args()
     manifest = generate(args.output, args.encoder)
-    native = check(manifest, args.library_dir)
+    native = check(manifest)
     wasm = json.loads(
         subprocess.check_output(
             [

@@ -30,7 +30,7 @@ from build import ROOT
 sys.path.insert(
     0, os.environ.get("BARCODE_PYTHON_PACKAGE", str(ROOT / "bindings/python/src"))
 )
-from tapirscan import Content, ContentField, InspectionResult, PixelImage, Scanner
+from tapirscan import Content, InspectionResult, PixelImage, Scanner
 
 LIBS = ROOT / "build/native"
 MODES = ("low", "medium", "high")
@@ -114,14 +114,9 @@ def harnesses(
 
 def typed(result: InspectionResult) -> dict[str, Any]:
     """Project a Python result onto the harnesses' typed JSON shape."""
-    best = (
-        None
-        if result.best is None
-        else next(i for i, b in enumerate(result.barcodes) if b is result.best)
-    )
     return {
         "mode": result.mode,
-        "best": best,
+        "best": 0 if result else None,
         "barcodes": [
             {
                 "text": b.text,
@@ -135,7 +130,10 @@ def typed(result: InspectionResult) -> dict[str, Any]:
             for b in result.barcodes
         ],
         "undecoded": [
-            {"format": r.format, "polygon": [[p.x, p.y] for p in r.polygon]}
+            {
+                "format": r.format or "Unknown",
+                "polygon": [[p.x, p.y] for p in r.polygon],
+            }
             for r in result.undecoded
         ],
     }
@@ -149,7 +147,7 @@ class Bindings(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="tapirscan-bindings-") as temp:
             path = Path(temp) / "pixels.raw"
             for mode in MODES:
-                with Scanner(mode, formats="EAN13", library_dir=LIBS) as scanner:
+                with Scanner(mode, formats="EAN13") as scanner:
                     for name, pixels, w, h, c, stride, expected in fixtures():
                         path.write_bytes(pixels)
                         image = PixelImage(
@@ -161,9 +159,9 @@ class Bindings(unittest.TestCase):
                                 self.assertEqual(
                                     scanner.scan(image).barcodes, result.barcodes
                                 )
-                                self.assertEqual(result.values, [TEXT] * expected)
+                                self.assertEqual(result.texts, [TEXT] * expected)
                                 reference = typed(result)
-                                raw = result.diagnostics.to_raw_dict()
+                                raw = result.diagnostics
                                 for language, other in harnesses(
                                     mode, (w, h, c, stride, path), debug=debug
                                 ).items():
@@ -211,7 +209,7 @@ class Bindings(unittest.TestCase):
         code128 = (16, "Code128")
         with (
             tempfile.TemporaryDirectory(prefix="tapirscan-content-") as temp,
-            Scanner("medium", formats="Code128", library_dir=LIBS) as scanner,
+            Scanner("medium", formats="Code128") as scanner,
         ):
             path = Path(temp) / "pixels.raw"
             path.write_bytes(bytes(pixels))
@@ -223,7 +221,7 @@ class Bindings(unittest.TestCase):
             self.assertEqual([b.symbology_identifier for b in result.barcodes], ["]C1"])
             self.assertEqual(
                 [b.content for b in scanner.scan(image).barcodes],
-                [Content("GS1", (ContentField("01", "09506000134352"),))],
+                [Content("GS1", (("01", "09506000134352"),))],
             )
             reference = typed(result)
             for language, other in harnesses(
@@ -246,7 +244,7 @@ class Bindings(unittest.TestCase):
             for mode in MODES:
                 with (
                     self.subTest(mode=mode),
-                    Scanner(mode, formats="Codabar", library_dir=LIBS) as scanner,
+                    Scanner(mode, formats="Codabar") as scanner,
                 ):
                     result = scanner.inspect(
                         PixelImage(pixels, width=width, height=height)
@@ -280,8 +278,8 @@ class Bindings(unittest.TestCase):
             for mode in MODES:
                 with (
                     self.subTest(mode=mode),
-                    Scanner(mode, formats="RM4SCC", library_dir=LIBS) as scanner,
-                    Scanner(mode, library_dir=LIBS) as common,
+                    Scanner(mode, formats="RM4SCC") as scanner,
+                    Scanner(mode) as common,
                 ):
                     result = scanner.inspect(image)
                     self.assertEqual(
@@ -309,11 +307,9 @@ class Bindings(unittest.TestCase):
     def test_python_validation_and_lifetime(self) -> None:
         """Invalid input is rejected and results outlive their scanner."""
         for mode in MODES:
-            scanner = Scanner(mode, library_dir=LIBS)
+            scanner = Scanner(mode)
             _, pixels, w, h, _c, _stride, _ = next(fixtures())
-            first = scanner.inspect(
-                PixelImage(pixels, width=w, height=h)
-            ).diagnostics.to_raw_dict()
+            first = scanner.inspect(PixelImage(pixels, width=w, height=h)).diagnostics
             frozen = json.dumps(first)
             for options, data in [
                 ({"width": -1, "height": h}, pixels),
@@ -329,7 +325,7 @@ class Bindings(unittest.TestCase):
             self.assertEqual(
                 scanner.inspect(
                     PixelImage(bytes([255]) * len(pixels), width=w, height=h)
-                ).values,
+                ).texts,
                 [],
             )
             scanner.close()
@@ -338,14 +334,14 @@ class Bindings(unittest.TestCase):
                 scanner.inspect(PixelImage(pixels, width=w, height=h))
             self.assertEqual(json.dumps(first), frozen)
         with self.assertRaises(ValueError):
-            Scanner("typo", library_dir=LIBS)  # ty: ignore[invalid-argument-type]
+            Scanner("typo")  # ty: ignore[invalid-argument-type]
 
     def test_concurrent_modes(self) -> None:
         """Scanners in different modes share one library and run concurrently."""
         _, pixels, w, h, _, _, _ = next(fixtures())
         with (
-            Scanner("medium", library_dir=LIBS) as medium,
-            Scanner("high", library_dir=LIBS) as high,
+            Scanner("medium") as medium,
+            Scanner("high") as high,
             ThreadPoolExecutor(max_workers=4) as pool,
         ):
             results = list(
@@ -359,10 +355,10 @@ class Bindings(unittest.TestCase):
         self.assertEqual(
             [r.mode for r in results], ["medium", "high", "medium", "high"]
         )
-        with Scanner("very-high", library_dir=LIBS) as former_fourth_mode:
+        with Scanner("very-high") as former_fourth_mode:  # ty: ignore[invalid-argument-type]
             image = PixelImage(pixels, width=w, height=h)
             self.assertEqual(former_fourth_mode.inspect(image).mode, "high")
-        self.assertTrue(all(r.values == [TEXT] for r in results))
+        self.assertTrue(all(r.texts == [TEXT] for r in results))
 
 
 class WasmParityComparison(unittest.TestCase):

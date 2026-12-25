@@ -58,7 +58,7 @@ def check_geometry(result: tapirscan.InspectionResult, case: dict[str, Any]) -> 
         )
 
 
-def check(manifest_path: Path, library_dir: str | None = None) -> list[dict[str, Any]]:
+def check(manifest_path: Path) -> list[dict[str, Any]]:
     """Check real metadata, geometry, lifetime and single-format selection."""
     checks = unittest.TestCase()
     fixtures = json.loads(manifest_path.read_text())
@@ -73,19 +73,20 @@ def check(manifest_path: Path, library_dir: str | None = None) -> list[dict[str,
             with tapirscan.Scanner(
                 mode,
                 formats=case["formats"],
-                library_dir=library_dir,
                 ean_add_on_policy=case.get("eanAddOnPolicy", "ignore"),
             ) as scanner:
                 result = scanner.inspect(pixels)
                 check_geometry(result, case)
                 checks.assertCountEqual(
-                    result.values,
+                    result.texts,
                     [b["text"] for b in case["expected"]],
                     (mode, case["name"]),
                 )
                 exported = result.as_dict()
                 checks.assertEqual(json.loads(json.dumps(exported)), exported)
-                checks.assertEqual(exported["values"], result.values)
+                checks.assertEqual(
+                    [b["text"] for b in exported["barcodes"]], result.texts
+                )
                 actual = []
                 for read in result.barcodes:
                     actual.append(metadata(read, case))
@@ -106,24 +107,13 @@ def check(manifest_path: Path, library_dir: str | None = None) -> list[dict[str,
                         )
                     )
                 checks.assertCountEqual(actual, case["expected"], case["name"])
-                checks.assertIsNotNone(result.diagnostics)
+                checks.assertTrue(result.diagnostics)
                 checks.assertEqual(
                     scanner.scan(pixels).barcodes,
                     result.barcodes,
                 )
                 if case.get("expectUnread"):
                     checks.assertTrue(result.undecoded, case["name"])
-                if case.get("expectUnread"):
-                    checks.assertIsNotNone(result.diagnostics)
-                    if (
-                        result.diagnostics is not None
-                        and result.diagnostics.regions is not None
-                    ):
-                        checks.assertTrue(
-                            result.diagnostics.regions.undecoded, case["name"]
-                        )
-                    else:
-                        checks.fail("Missing undecoded evidence")
                 observations.append(
                     {
                         "mode": mode,
@@ -140,22 +130,19 @@ def check(manifest_path: Path, library_dir: str | None = None) -> list[dict[str,
                         ],
                     }
                 )
-            checks.assertCountEqual(
-                result.values, [b["text"] for b in case["expected"]]
-            )
+            checks.assertCountEqual(result.texts, [b["text"] for b in case["expected"]])
     return observations
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
-    parser.add_argument("--library-dir")
     args = parser.parse_args()
     print(
         json.dumps(
             {
                 "package": tapirscan.__file__,
-                "observations": check(args.manifest, args.library_dir),
+                "observations": check(args.manifest),
             }
         )
     )

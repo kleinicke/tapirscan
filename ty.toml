@@ -6,6 +6,12 @@ include = ["bindings/python/src", "bindings/python/tests", "scripts"]
 [rules]
 all = "error"
 
+# typing.override needs Python 3.12, and the package doesn't depend on typing_extensions.
+[[overrides]]
+include = ["bindings/python/src"]
+[overrides.rules]
+missing-override-decorator = "ignore"
+
 # The writer tests pass invalid and unpacked options on purpose.
 [[overrides]]
 include = ["scripts/test_python_write.py"]

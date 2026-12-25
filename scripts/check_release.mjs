@@ -11,6 +11,7 @@ const mcp = JSON.parse(read("server.json"));
 const lock = JSON.parse(read("bindings/javascript/package-lock.json"));
 const versions = [
   ["Python", field(project, "version")],
+  ["Python __version__", field(read("bindings/python/src/tapirscan/__init__.py"), "__version__")],
   ["Rust", field(read("bindings/rust/Cargo.toml"), "version")],
   ["C facade", field(read("bindings/c/Cargo.toml"), "version")],
   ["WASM adapter", field(read("bindings/wasm/Cargo.toml"), "version")],

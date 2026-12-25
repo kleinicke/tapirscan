@@ -28,6 +28,7 @@ ContentKind: TypeAlias = Literal[
     "UPNQR",
     "Mailmark2D",
 ]
+"""What a structured text is; the value of `Content.kind`."""
 CONTENT_KINDS: dict[int, ContentKind] = {
     1: "GS1",
     2: "URL",

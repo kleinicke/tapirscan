@@ -48,6 +48,7 @@ WriteFormat: TypeAlias = Literal[
     "POSTNET",
     "PLANET",
 ]
+"""A format the writer encodes, named as in the reader."""
 WRITE_FORMATS: tuple[WriteFormat, ...] = (
     "EAN13",
     "UPCA",
@@ -94,6 +95,7 @@ WRITE_FORMATS: tuple[WriteFormat, ...] = (
     "POSTNET",
     "PLANET",
 )
+"""Every `WriteFormat`."""
 WriteErrorCode: TypeAlias = Literal[
     # The payload has characters or a length the format cannot encode.
     "invalid_data",
@@ -107,4 +109,5 @@ WriteErrorCode: TypeAlias = Literal[
     # A bug in the writer.
     "internal",
 ]
+"""The cause of a `WriteError`."""
 WRITE_ABI_VERSION = 11

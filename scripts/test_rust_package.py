@@ -87,7 +87,6 @@ def check() -> None:
                 mode,
                 formats=image["formats"],
                 ean_add_on_policy=policy,
-                library_dir=ROOT / "build/native",
             ) as scanner:
                 result = scanner.inspect(
                     PixelImage(
@@ -98,11 +97,8 @@ def check() -> None:
                         stride=stride,
                     ),
                 )
-            expected = result.diagnostics.to_raw_dict()
+            expected = result.diagnostics
             del expected["elapsedMs"]
-            if result.diagnostics is None or result.diagnostics.regions is None:
-                message = "Requested diagnostics missing"
-                raise AssertionError(message)
             cases.append(
                 {
                     "mode": mode_index,
@@ -114,7 +110,7 @@ def check() -> None:
                     "formats": mask,
                     "addons": policies.index(policy),
                     "expected": expected,
-                    "undecoded": len(result.diagnostics.regions.undecoded),
+                    "undecoded": len(result.undecoded),
                 }
             )
     path = destination / "cases.json"

@@ -6,23 +6,23 @@ Build the writer first: ``python3 scripts/build_writer.py --native``.
 
 import hashlib
 import os
+import subprocess
 import sys
+import tempfile
 import threading
 import unittest
 from collections.abc import Callable
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, Literal, cast, get_args
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(
     0, os.environ.get("BARCODE_PYTHON_PACKAGE", str(ROOT / "bindings/python/src"))
 )
-os.environ.setdefault("TAPIRSCAN_LIBRARY_DIR", str(ROOT / "build/native"))
-
 import tapirscan
-from tapirscan import Format
+from tapirscan import FormatName, _library
 from tapirscan.write import (
     Code,
     CodeTruth,
@@ -43,18 +43,13 @@ from tapirscan.write import (
     verify,
 )
 
-HAS_READER = (
-    Path(os.environ["TAPIRSCAN_LIBRARY_DIR"])
-    / Path(
-        tapirscan._library.library_path(None)  # noqa: SLF001
-    ).name
-).is_file()
+HAS_READER = any(_library.directory.glob("*tapirscan.*"))
 
 # Written formats the reader names the same way.
 ReadBack = Literal["QRCode", "DataMatrix", "Code128", "PDF417"]
 
 
-def read(img: WrittenImage, formats: list[Format]) -> list[str]:
+def read(img: WrittenImage, formats: list[FormatName]) -> list[str]:
     """Scan a written image in Medium mode and return the sorted texts."""
     result = tapirscan.scan(
         img.pixel_image(),
@@ -147,7 +142,8 @@ class WriteTest(unittest.TestCase):
         self.assertEqual(str(qr), "QRCode")
         self.assertEqual(f"{qr}", "QRCode")
         self.assertEqual(
-            {m.value for m in tapirscan.BarcodeFormat}, set(tapirscan.FORMAT_BITS)
+            {str(name) for name in tapirscan.BarcodeFormat},
+            set(get_args(FormatName)),
         )
         img = image("QRCode", "enum").pixel_image()
         selections: list[tapirscan.FormatSelection] = [qr, [qr], (qr, "QRCode")]
@@ -863,6 +859,8 @@ class StyledQrTest(unittest.TestCase):
             with self.subTest(style=style), self.assertRaises(WriteError) as caught:
                 verify("QRCode", "x", **style)  # type: ignore[arg-type]
             self.assertEqual(caught.exception.code, "invalid_option")
+        with self.assertRaisesRegex(WriteError, "`module_size` is set by verify"):
+            verify("QRCode", "x", module_size=3)
         with self.assertRaisesRegex(WriteError, "unknown option"):
             verify("QRCode", "x", eye_shpae="circle")  # type: ignore[call-arg]
         with self.assertRaises(WriteError):
@@ -1222,27 +1220,36 @@ class StyledQrTest(unittest.TestCase):
         )
 
     def test_writer_works_without_scanner_library(self) -> None:
-        """Writing never loads the scanner: a directory with only the writer works."""
-        import shutil  # noqa: PLC0415
-        import subprocess  # noqa: PLC0415
-        import tempfile  # noqa: PLC0415
+        """Writing never loads the scanner."""
+        code = (
+            "from tapirscan import _library, write\n"
+            "_library.scanner_library = None\n"
+            "write.svg('QRCode', 'x', module_shape='dots'); write.image('QRCode', 'x')"
+        )
+        subprocess.run(
+            [sys.executable, "-c", code],
+            check=True,
+            env={**os.environ, "PYTHONPATH": str(Path(tapirscan.__path__[0]).parent)},
+        )
 
-        lib_dir = Path(os.environ["TAPIRSCAN_LIBRARY_DIR"])
-        with tempfile.TemporaryDirectory() as tmp:
-            for lib in lib_dir.glob("*tapirscan_write*"):
-                shutil.copy(lib, tmp)
-            code = (
-                "import sys; sys.path.insert(0, sys.argv[1])\n"
-                "from tapirscan.write import image, svg\n"
-                "svg('QRCode', 'x', module_shape='dots'); image('QRCode', 'x')\n"
-            )
-            done = subprocess.run(
-                [sys.executable, "-c", code, str(ROOT / "bindings/python/src")],
-                check=False,
-                capture_output=True,
-                env={**os.environ, "TAPIRSCAN_LIBRARY_DIR": tmp},
-            )
-        self.assertEqual(done.returncode, 0, done.stderr.decode())
+    def test_save(self) -> None:
+        """`save` writes PNG files only, so that a name never lies about the type."""
+        code = image("QRCode", "x")
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("x.png", "x.PNG"):
+                code.save(Path(folder) / name)
+                self.assertEqual((Path(folder) / name).read_bytes(), code.png())
+            for name in ("x.jpg", "x"):
+                with self.assertRaisesRegex(ValueError, rf"to_pil\(\)\.save\('{name}'"):
+                    code.save(Path(folder) / name)
+                self.assertFalse((Path(folder) / name).exists())
+
+    @unittest.skipUnless(HAS_READER, "build the scanner to check round trips")
+    def test_scan_without_conversion(self) -> None:
+        """A written image is something that `scan` takes, in gray and in color."""
+        for channels in (1, 4):
+            code = image("QRCode", "direct", channels=channels)
+            self.assertEqual(tapirscan.scan(code).texts, ["direct"])
 
 
 if __name__ == "__main__":

@@ -21,14 +21,14 @@ for mode in ('low', 'medium', 'high'):
         result = scanner.scan(
             tapirscan.PixelImage(pixels, width=480, height=180)
         )
-        if [b.text for b in result.barcodes] != [sys.argv[2]]:
+        if result.texts != [sys.argv[2]]:
             raise AssertionError((mode, result))
 from tapirscan.write import image
 written = image('QRCode', 'tapirscan.write', module_size=3)
-with tapirscan.Scanner('medium') as scanner:
-    result = scanner.scan(written.pixel_image())
-    if [b.text for b in result.barcodes] != ['tapirscan.write']:
-        raise AssertionError(('write', result))
+written.save('code.png')
+result = tapirscan.scan('code.png')
+if result.texts != ['tapirscan.write']:
+    raise AssertionError(('write', result))
 print(json.dumps({
     'package': tapirscan.__file__, 'modes': 3, 'bundled': True, 'write': True
 }))
@@ -38,7 +38,7 @@ WRITERS = {"libtapirscan_write.so", "libtapirscan_write.dylib", "tapirscan_write
 
 
 def main() -> None:
-    """Reject pure wheels and prove no explicit native path is required."""
+    """Reject pure wheels and run the package as a user would install it."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("wheel", type=Path)
     parser.add_argument("--fixtures", type=Path)
@@ -64,11 +64,14 @@ def main() -> None:
         python = (
             root / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
         )
-        subprocess.run([str(python), "-m", "pip", "install", str(wheel)], check=True)
+        # The tests need typing_extensions, the package doesn't.
+        subprocess.run(
+            [str(python), "-m", "pip", "install", str(wheel), "typing_extensions"],
+            check=True,
+        )
         image = root / "barcode.raw"
         image.write_bytes(next(fixtures())[1])
         env = os.environ.copy()
-        env.pop("TAPIRSCAN_LIBRARY_DIR", None)
         env.pop("PYTHONPATH", None)
         output = subprocess.check_output(
             [str(python), "-I", "-c", SMOKE, str(image), TEXT],
@@ -85,6 +88,20 @@ def main() -> None:
             msg = "Smoke test imported outside the isolated environment"
             raise RuntimeError(msg)
         print(output.strip())
+        command = root / "venv" / ("Scripts" if os.name == "nt" else "bin")
+        line = subprocess.check_output(
+            [str(command / "tapirscan"), "code.png"], cwd=root, env=env, text=True
+        )
+        if line != "QRCode\ttapirscan.write\n":
+            msg = f"The command tapirscan printed {line!r}"
+            raise RuntimeError(msg)
+        package = str(Path(result["package"]).parent.parent)
+        subprocess.run(
+            [str(python), str(Path(__file__).with_name("test_python_scan.py"))],
+            cwd=root,
+            env={**env, "BARCODE_PYTHON_PACKAGE": package},
+            check=True,
+        )
         if args.fixtures:
             consumer = root / "consumer.py"
             consumer.write_bytes(

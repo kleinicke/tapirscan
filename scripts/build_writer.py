@@ -19,7 +19,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from build import ROOT, rust_toolchain
+from build import PYTHON_NATIVE, ROOT, rust_toolchain
 
 ABI = ROOT / "writer/abi"
 WASM_TARGET = "wasm32-unknown-unknown"
@@ -91,8 +91,9 @@ def build_native() -> None:
         "win32": "tapirscan_write.dll",
     }
     name = names.get(sys.platform, "libtapirscan_write.so")
-    NATIVE.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(target_dir / "release" / name, NATIVE / name)
+    for folder in (NATIVE, PYTHON_NATIVE):
+        folder.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(target_dir / "release" / name, folder / name)
     print(f"{(NATIVE / name).relative_to(ROOT)}")
 
 
