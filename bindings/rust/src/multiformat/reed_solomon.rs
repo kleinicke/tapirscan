@@ -211,7 +211,7 @@ impl<W: Word> Field<W> {
 
     /// Correct errors and erasures: `erasures` are code positions known to be
     /// unreliable. Each erasure costs one parity symbol instead of two, so
-    /// `2 * errors + erasures <= ecc - 2` symbols are corrected; the two spare
+    /// `2 * errors + erasures <= ecc - spare` symbols are corrected; the spare
     /// symbols guard against miscorrection. Returns the number of changed symbols.
     pub fn correct_with_erasures(
         &self,
@@ -219,8 +219,9 @@ impl<W: Word> Field<W> {
         ecc: usize,
         base: usize,
         erasures: &[usize],
+        spare: usize,
     ) -> Option<usize> {
-        self.solve(code, ecc, base, erasures, 2)
+        self.solve(code, ecc, base, erasures, spare)
             .map(|(_, changed)| changed)
     }
 
@@ -249,6 +250,9 @@ impl<W: Word> Field<W> {
         let synd = self.syndromes(code, ecc, base);
         if synd.iter().all(|&x| x == W::ZERO) {
             return Some((0, 0));
+        }
+        if erased + spare > ecc {
+            return None;
         }
         // Erasure locator: product of (1 + X_k x), X_k = alpha^(length - 1 - k).
         let mut locator = vec![W::ZERO; ecc + 1];
@@ -393,12 +397,15 @@ mod tests {
         d[6] ^= 0x11;
         d[20] ^= 0x80;
         assert_eq!(f.correct(&mut d.clone(), 10, 0), None);
-        assert_eq!(f.correct_with_erasures(&mut d, 10, 0, &erased), Some(6));
+        assert_eq!(f.correct_with_erasures(&mut d, 10, 0, &erased, 2), Some(6));
         assert_eq!(d, original);
         // Erased but intact symbols cost capacity without changing.
         let mut d = original;
         d[3] ^= 0x01;
-        assert_eq!(f.correct_with_erasures(&mut d, 10, 0, &[0, 3, 7]), Some(1));
+        assert_eq!(
+            f.correct_with_erasures(&mut d, 10, 0, &[0, 3, 7], 2),
+            Some(1)
+        );
         assert_eq!(d, original);
         // Eight erasures use the usable parity; one more error is too many.
         let all: Vec<usize> = (0..8).collect();
@@ -406,13 +413,13 @@ mod tests {
         for &i in &all {
             d[i] ^= 0x33;
         }
-        assert_eq!(f.correct_with_erasures(&mut d, 10, 0, &all), Some(8));
+        assert_eq!(f.correct_with_erasures(&mut d, 10, 0, &all, 2), Some(8));
         assert_eq!(d, original);
         let mut d = original;
         for &i in &all {
             d[i] ^= 0x33;
         }
         d[12] ^= 0x01;
-        assert_eq!(f.correct_with_erasures(&mut d, 10, 0, &all), None);
+        assert_eq!(f.correct_with_erasures(&mut d, 10, 0, &all, 2), None);
     }
 }

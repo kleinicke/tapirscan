@@ -133,7 +133,7 @@ pub fn decode(bars: &[Bar]) -> Option<String> {
         }
     }
     let digits = &mut digits[..symbols];
-    field().correct_with_erasures(digits, layout.check, 1, &erasures[..erased])?;
+    field().correct_with_erasures(digits, layout.check, 1, &erasures[..erased], 2)?;
     let data = &digits[..symbols - layout.check];
     let mut value: u128 = 0;
     for (i, &digit) in data.iter().enumerate() {

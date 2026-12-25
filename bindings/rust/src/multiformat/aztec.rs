@@ -103,11 +103,10 @@ fn mode_words(matrix: &[bool], dimension: usize, compact: bool) -> Option<Vec<u1
             .collect(),
     )
 }
-/// Whether `ecc` check words confirm a payload with as many words `corrected`. A sampling with
-/// more errors than they correct often decodes to another valid-looking payload if they are
-/// few; such symbols keep a correction in reserve.
-fn has_reserve(corrected: usize, ecc: usize) -> bool {
-    ecc > 10 || corrected * 2 + 2 <= ecc
+/// How many of `ecc` check words stay in reserve to confirm a payload. A sampling with more
+/// errors than they correct often decodes to another valid-looking payload if they are few.
+const fn reserve(ecc: usize) -> usize {
+    if ecc > 10 { 0 } else { 2 }
 }
 /// Aztec Rune: one byte, protected by five GF(16) parity words and the
 /// alternating-bit mask specified in ISO/IEC 24778 Annex A.
@@ -119,9 +118,8 @@ pub fn decode_rune(matrix: &[bool], n: usize) -> Option<Payload> {
     for word in &mut words {
         *word ^= 0xA;
     }
-    let corrected = reed_solomon::words(4, 0x13)
-        .correct(&mut words, 5, 1)
-        .filter(|&corrected| has_reserve(corrected, 5))?;
+    let corrected =
+        reed_solomon::words(4, 0x13).correct_with_erasures(&mut words, 5, 1, &[], reserve(5))?;
     let value = (words[0] << 4) | words[1];
     let text = format!("{value:03}");
     Some(Payload {
@@ -176,7 +174,7 @@ fn checked_mode(matrix: &[bool], n: usize, compact: bool) -> Option<(Mode, bool)
         data_words,
         reader_initialization,
     };
-    Some((mode, has_reserve(corrected, ecc)))
+    Some((mode, corrected * 2 + reserve(ecc) <= ecc))
 }
 pub fn decode_matrix(matrix: &[bool], n: usize) -> Option<Payload> {
     decode_matrix_impl(matrix, n, None)
@@ -198,6 +196,31 @@ pub(crate) fn symbol_dimension(base: usize, compact: bool) -> usize {
     } else {
         base + 1 + 2 * ((base / 2 - 1) / 15)
     }
+}
+/// Corrects the `words` of a symbol, of which the last `ecc` are check words, and returns how
+/// many were wrong. No data word and few check words are all light or all dark, so if several
+/// are and too many words are wrong, something covers the symbol there: those take one check
+/// word each instead of two. As they leave less to confirm the rest with, 24 bits of check
+/// words stay in reserve.
+fn correct_words(
+    field: &reed_solomon::Field<u16>,
+    words: &mut [u16],
+    word_bits: usize,
+    ecc: usize,
+) -> Option<usize> {
+    let corrected = field.correct_with_erasures(words, ecc, 1, &[], reserve(ecc));
+    if corrected.is_some() {
+        return corrected;
+    }
+    let max = (1 << word_bits) - 1;
+    let blank: Vec<usize> = (0..words.len())
+        .filter(|&i| words[i] == 0 || words[i] == max)
+        .collect();
+    let spare = 24_usize.div_ceil(word_bits);
+    if blank.len() < spare {
+        return None;
+    }
+    field.correct_with_erasures(words, ecc, 1, &blank, spare)
 }
 /// The bits of the data words without the bit stuffed after equal ones. No word has only such.
 fn data_bits(words: &[u16], word_bits: usize) -> Option<Vec<bool>> {
@@ -279,15 +302,13 @@ fn decode_matrix_impl(
             .chunks_exact(word_bits)
             .map(value)
             .collect();
-        if data_words >= words.len() {
+        // A single check word confirms nothing.
+        if data_words + 1 >= words.len() {
             continue;
         }
         let ecc = words.len() - data_words;
         let field = reed_solomon::words(word_bits, poly);
-        let Some(corrected) = field
-            .correct(&mut words, ecc, 1)
-            .filter(|&corrected| has_reserve(corrected, ecc))
-        else {
+        let Some(corrected) = correct_words(field, &mut words, word_bits, ecc) else {
             continue;
         };
         // The words of a symbol also fit fewer check words than it has, which would add some of
@@ -747,6 +768,24 @@ mod mode_consistency_tests {
             .flat_map(|row| row.bytes().map(|b| b == b'1'))
             .collect();
         (bits, n)
+    }
+    #[test]
+    fn a_covered_side_reads_although_as_many_wrong_modules_do_not() {
+        let (bits, n) = fixture();
+        let text = decode_matrix(&bits, n).expect("valid fixture").text;
+        // The label over the side is light or dark, or print.
+        let covered = |label: &dyn Fn(usize) -> bool| {
+            let covered = bits.iter().enumerate();
+            let covered = covered.map(|(i, &bit)| if i % n < 4 { label(i) } else { bit });
+            decode_matrix(&covered.collect::<Vec<_>>(), n).map(|read| read.text)
+        };
+        for dark in [false, true] {
+            assert_eq!(covered(&|_| dark), Some(text.clone()), "{dark}");
+        }
+        assert_eq!(covered(&|i| i % 3 == 0), None);
+        // More words than the check words restore.
+        let lost: Vec<_> = (0..n * n).map(|i| i % n >= 7 && bits[i]).collect();
+        assert!(decode_matrix(&lost, n).is_none());
     }
     #[test]
     fn recovery_requires_the_independently_decoded_mode() {

@@ -204,7 +204,7 @@ fn decode(
             .correct(&mut stream, ecc, 0)
             .filter(|&errors| errors <= CORRECTED[symbol])?
     } else {
-        field.correct_with_erasures(&mut stream, ecc, 0, unknown)?
+        field.correct_with_erasures(&mut stream, ecc, 0, unknown, 2)?
     };
     if width(symbol, data_count - 1) == 4 && stream[data_count - 1] & 15 != 0 {
         return None;
