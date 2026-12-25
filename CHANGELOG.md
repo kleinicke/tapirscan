@@ -10,6 +10,10 @@
   the gray levels of a symbol are read in one box only, and the slow searches for EAN, UPC and
   DataBar codes leave out other bar codes that were read. Shapes that only resemble a Data
   Matrix, Aztec or MaxiCode symbol are given up sooner.
+- Low reads many more small bar codes on large photos of label sheets: 998 instead of 631 of
+  1,523 on 146 photos with several labels. On most other photos it does less work than before,
+  with the EAN and UPC formats alone about 10 % less. In return, it can miss a second code that
+  is soft and faint and stands beside one that it reads.
 - EAN and UPC codes on bent or creased packages, under glare, behind plastic, in little light
   and with one damaged digit are read more often: on 6,175 test photos, Medium reads 4,978
   instead of 4,940, without a new wrong number.
