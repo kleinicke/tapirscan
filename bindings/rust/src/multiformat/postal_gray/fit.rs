@@ -717,7 +717,7 @@ mod tests {
             .map(|i| Bar::new(i * i % 11 < 5, i * i % 5 < 2))
             .collect();
         let (gray, width, height) = render_on_paper(&bars, 1.5, 4., 2);
-        let frames = Frame::copies(&gray, [width, height]);
+        let frames = Frame::copies(gray.into(), [width, height]);
         let band = bands::find(&frames, 1).0[0];
         let starts = starts::find(&frames[0], &band, &[(Kind::Free, vec![67])], false);
         let [few, more] = [FEW_PIXELS, PIXELS].map(|n| Patch::new(&frames[0], band, n));

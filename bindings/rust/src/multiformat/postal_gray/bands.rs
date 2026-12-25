@@ -1,5 +1,6 @@
 //! Where postal symbols may lie: long dark bands of the gray levels, whether their bars
 //! show apart or not.
+use crate::multiformat::blur::interpolate;
 use crate::multiformat::four_state::{Piece, long_pieces};
 use crate::multiformat::numeric::{
     f32_i32, f32_isize, f32_usize, f64_f32, f64_usize, i32_f32, i32_usize, isize_f32, usize_f32,
@@ -19,6 +20,9 @@ pub(super) struct Band {
     pub reach: [f32; 2],
     /// Whether it goes on to the border of the frame.
     pub open: bool,
+    /// How much lower it is at its end than in the middle, as a share: 0 if it is seen from
+    /// straight ahead.
+    pub slant: f32,
 }
 
 impl Band {
@@ -28,7 +32,25 @@ impl Band {
         Self {
             axis,
             reach: [-to, -from],
+            slant: -self.slant,
             ..*self
+        }
+    }
+
+    /// Where a place on the symbol lies along the band, both in pixels from the middle and
+    /// alike at the ends.
+    pub(super) fn place(&self, u: f32) -> f32 {
+        let half = self.length / 2.;
+        half * (u + half * self.slant) / (half + self.slant * u)
+    }
+
+    /// The band as a piece.
+    pub(super) fn piece(&self) -> Piece {
+        Piece {
+            centre: self.centre.map(f64::from),
+            axis: self.axis.map(f64::from),
+            length: f64::from(self.length),
+            width: f64::from(self.height),
         }
     }
 
@@ -64,12 +86,12 @@ pub(super) struct Frame<'a> {
 
 impl<'a> Frame<'a> {
     /// The image and copies of it, each half the size of the one before.
-    pub(super) fn copies(gray: &'a [u8], [width, height]: [usize; 2]) -> Vec<Self> {
+    pub(super) fn copies(light: Cow<'a, [u8]>, [width, height]: [usize; 2]) -> Vec<Self> {
         /// Copies, and the least side of one.
         const COPIES: usize = 3;
         const MIN_SIDE: usize = 16;
         let mut frames = vec![Self {
-            light: Cow::Borrowed(&gray[..width * height]),
+            light,
             width,
             height,
         }];
@@ -158,6 +180,39 @@ impl<'a> Frame<'a> {
             *sum /= count;
         }
         sums
+    }
+
+    /// The [`strip`](Self::strip) of a band over the shares `across` of its height, `n` places
+    /// from `from` to as far beyond the middle, as seen from straight ahead.
+    pub(super) fn strip_of(
+        &self,
+        band: &Band,
+        across: impl ExactSizeIterator<Item = f32>,
+        (from, step): (f32, f32),
+        n: usize,
+    ) -> Vec<f32> {
+        let over = across.map(|share| (share - 0.5) * band.height);
+        if band.slant == 0. {
+            return self.strip((band.centre, band.axis), over, (from, step), n);
+        }
+        // Along lines that draw together towards the end where the bars are lower.
+        let count = usize_f32(over.len());
+        let [start, end] = [from, -from].map(|u| band.place(u));
+        let places = f32_usize((end - start) / step) + 2;
+        let (mut sums, mut line) = (vec![0.; places], Vec::new());
+        for v in over {
+            let at = |u: f32| {
+                let v = v * (1. - 2. * band.slant * u / band.length);
+                point(band.centre, band.axis, u, v)
+            };
+            let (a, b) = (at(start), at(start + step));
+            self.line(a, [b[0] - a[0], b[1] - a[1]], places, &mut line);
+            for (sum, dark) in sums.iter_mut().zip(&line) {
+                *sum += dark / count;
+            }
+        }
+        let place = |i: usize| (band.place(from + usize_f32(i) * step) - start) / step;
+        (0..n).map(|i| interpolate(&sums, place(i))).collect()
     }
 
     /// Whether `p` lies in the frame, and at least `margin` pixels from its border.
@@ -398,6 +453,7 @@ fn follow(frame: &Frame<'_>, copy: &Frame<'_>, scale: f32, piece: &Piece) -> Opt
         height,
         reach: [first - middle, last - middle],
         open,
+        slant: 0.,
     })
 }
 

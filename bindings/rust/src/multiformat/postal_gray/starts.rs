@@ -82,9 +82,7 @@ impl Strips {
         let from = -band.length / 2. - pad;
         let count = f32_usize((band.length + 2. * pad) / STEP) + 1;
         let strip = |strip: [f32; 2]| -> Vec<f32> {
-            let over = across(strip).map(|share| (share - 0.5) * band.height);
-            let line = (band.centre, band.axis);
-            frame.strip(line, over.into_iter(), (from, STEP), count)
+            frame.strip_of(band, across(strip).into_iter(), (from, STEP), count)
         };
         let mut dark: Vec<Vec<f32>> = strips(two).iter().map(|&s| strip(s)).collect();
 
@@ -152,6 +150,48 @@ impl Strips {
         let met = wave.right;
         let fit = wave.solve(1e-6, 1e-6).unwrap_or_default();
         (squares - dot(&fit, &met)) / usize_f32(dark.len()) / (self.full * self.full)
+    }
+
+    /// The slant of the band with which its bars make the strongest wave of one of the
+    /// `pitches`.
+    fn slant(&self, band: &Band, pitches: &[f32]) -> f32 {
+        /// Slants to each side, and how far they are apart.
+        const SLANTS: usize = 16;
+        const APART: f32 = 0.015;
+        /// Every so many samples.
+        const EVERY: usize = 2;
+        let dark = &self.dark[1];
+        let count = (dark.len() - 2 * self.first) / EVERY;
+        let angles = |pitch: &f32| {
+            let turn = TAU * usize_f32(EVERY) * STEP / pitch;
+            (0..count).map(move |i| turn * usize_f32(i))
+        };
+        let wave = |pitch: &f32| -> [Vec<f32>; 2] {
+            [
+                angles(pitch).map(f32::cos).collect(),
+                angles(pitch).map(f32::sin).collect(),
+            ]
+        };
+        let waves: Vec<[Vec<f32>; 2]> = pitches.iter().map(wave).collect();
+        let strength = |slant: f32| {
+            let band = Band { slant, ..*band };
+            let even = |i: usize| {
+                let at = self.from + usize_f32(self.first + EVERY * i) * STEP;
+                interpolate(dark, (band.place(at) - self.from) / STEP)
+            };
+            let mut even: Vec<f32> = (0..count).map(even).collect();
+            let middle = mean(&even);
+            for dark in &mut even {
+                *dark -= middle;
+            }
+            let power = |wave: &[Vec<f32>; 2]| wave.iter().map(|w| dot(w, &even).powi(2)).sum();
+            waves.iter().map(power).fold(0_f32, f32::max)
+        };
+        let slants = (0..=2 * SLANTS).map(|k| (usize_f32(k) - usize_f32(SLANTS)) * APART);
+        let strengths = slants.map(|slant| (slant, strength(slant)));
+        strengths
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map_or(0., |best| best.0)
     }
 }
 
@@ -416,8 +456,9 @@ fn link(groups: Vec<Group>, lags: &[f32; LAGS]) -> Vec<Linked> {
 }
 
 /// How evenly the light along a piece rises and falls, as bars make it: how like itself it is
-/// about a bar further on, in the less even of its halves. 0 for weak or short waves.
-pub(super) fn evenness(frame: &Frame<'_>, piece: &Piece) -> f32 {
+/// about a bar further on, in the less and in the more even of its halves. 0 for weak or short
+/// waves.
+pub(super) fn evenness(frame: &Frame<'_>, piece: &Piece) -> [f32; 2] {
     /// Spacing of the bars as shares of the width of a piece.
     const PITCHES: [f32; 2] = [0.14, 0.6];
     const MIN_LENGTH: f32 = 50.;
@@ -425,7 +466,7 @@ pub(super) fn evenness(frame: &Frame<'_>, piece: &Piece) -> f32 {
     const MIN_SIZE: f32 = 2.;
     let [length, width] = [piece.length, piece.width].map(f64_f32);
     if length < MIN_LENGTH {
-        return 0.;
+        return [0.; 2];
     }
     let line = [piece.centre, piece.axis].map(|p| p.map(f64_f32));
     let count = f32_usize(length / STEP) + 1;
@@ -442,7 +483,7 @@ pub(super) fn evenness(frame: &Frame<'_>, piece: &Piece) -> f32 {
     };
     let waves: Vec<f32> = (0..count).map(|i| dark[i] - near(i)).collect();
     if dot(&waves, &waves) < MIN_SIZE * MIN_SIZE * usize_f32(count) {
-        return 0.;
+        return [0.; 2];
     }
     let [least, most] = PITCHES.map(|pitch| f32_usize(pitch * width / STEP));
     let halves = waves.chunks_exact(count / 2).map(|half| {
@@ -453,7 +494,9 @@ pub(super) fn evenness(frame: &Frame<'_>, piece: &Piece) -> f32 {
         });
         alike.fold(0., f32::max)
     });
-    halves.fold(1., f32::min)
+    halves.fold([1., 0.], |[least, most], half| {
+        [least.min(half), most.max(half)]
+    })
 }
 
 /// Spacing of the bars in heights of the band, and at least in pixels.
@@ -464,6 +507,25 @@ const MIN_PITCH: f32 = 1.9;
 fn pitch(band: &Band, bars: usize) -> Option<f32> {
     let pitch = band.length / (usize_f32(bars) + 0.4);
     (pitch >= MIN_PITCH && PITCHES.contains(&(pitch / band.height))).then_some(pitch)
+}
+
+/// The band as a symbol seen at an angle fills it, if that makes its bars more even.
+pub(super) fn slanted(
+    frame: &Frame<'_>,
+    band: &Band,
+    shapes: &[(Kind, Vec<usize>)],
+    two: bool,
+) -> Option<Band> {
+    let shapes = shapes.iter().filter(|shape| shape.0.two_state() == two);
+    let mut bars: Vec<usize> = shapes.flat_map(|(_, bars)| bars.iter().copied()).collect();
+    bars.sort_unstable();
+    bars.dedup();
+    let pitches: Vec<f32> = bars.iter().filter_map(|&bars| pitch(band, bars)).collect();
+    if pitches.is_empty() {
+        return None;
+    }
+    let slant = Strips::new(frame, band, two)?.slant(band, &pitches);
+    (slant != 0.).then_some(Band { slant, ..*band })
 }
 
 /// The best ways to lay symbols of `shapes`, kinds and numbers of bars, into a band.
@@ -547,6 +609,11 @@ pub(super) fn find(
             found.extend([-BEND, BEND].into_iter().filter_map(bent));
         }
         found.append(&mut near);
+    }
+    if band.slant != 0. {
+        for start in &mut found {
+            start.places = start.places.map(|u| band.place(u));
+        }
     }
     found.sort_by(|a, b| a.noise.total_cmp(&b.noise));
     let mut best: Vec<Start> = Vec::new();
