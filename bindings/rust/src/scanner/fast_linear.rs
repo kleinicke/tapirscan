@@ -135,7 +135,7 @@ pub(crate) fn scan(
     let sampler = &mut scanner.fast_profiles;
     // Localize by bar-segment voting: one box per symbol, low-resolution safe.
     let voted = segment_voting::localize(image, options.effort, sampler);
-    let (mut boxes, sheet) = (voted.proposals, voted.more);
+    let (mut boxes, sheet, mut whole) = (voted.proposals, voted.more, voted.whole);
     let strongest = boxes.len();
     let (mut reads, mut refined, mut unread) = (Vec::new(), Vec::new(), Vec::new());
     let ends = |read: &Read| read.can_stop_early() && !texture::texture_read(image, &read.polygon);
@@ -185,8 +185,11 @@ pub(crate) fn scan(
     }
     if !options.stop_after_first || reads.is_empty() {
         let first_only = options.stop_after_first;
+        // The further boxes of a sheet that was not continued stay for the finer vote.
+        whole.retain(|p| boxes.iter().any(|b| b.polygon == p.polygon));
         let boxes = &boxes[..strongest];
         recover_gray(image, boxes, mask, first_only, sampler, &mut reads);
+        formats::read_small_symbols(image, boxes, &whole, mask, first_only, sampler, &mut reads);
     }
     let reads = drop_nested_short_retail(keep_one_per_symbol(
         linear_duplicates::merge_output(reads, image),

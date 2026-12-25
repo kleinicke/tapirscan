@@ -97,6 +97,11 @@ const LARGE_WORK: f64 = 1536.;
 const SHEET_MIN_SIDE: f64 = 1536.;
 const SHEET_VALUES: usize = 6;
 const SHEET_WORK: f64 = 0.75;
+/// Low votes again on a raster of [`LARGE_WORK`] pixels: over such a sheet, and over a frame of
+/// more than [`LARGE_MIN_SIDE`] pixels with [`SMALL_MIN_BOXES`] unread boxes that are less than
+/// [`SMALL_BARS`] pixels high on the working raster, where the narrow bars of small labels merge.
+const SMALL_MIN_BOXES: usize = 10;
+const SMALL_BARS: f64 = 7.;
 /// Edge limit and raster of the vote over a frame in which nothing was read: a third of
 /// [`EDGE`], a step of five gray levels, finds the bars of blurred symbols and of those in
 /// shade or glare. The first vote loses about as many symbols with it as it gains, in the
@@ -868,6 +873,27 @@ pub(crate) fn sheet_boxes(image: Gray<'_>, values: usize, reads: &[Quad]) -> Vec
     open_boxes(&finer_boxes(image, long * SHEET_WORK, &[]), reads)
 }
 
+/// The boxes of Low's second vote, over a sheet of small symbols: a frame with as many different
+/// `values` read as a sheet has (see [`SHEET_WORK`]), or with many low boxes (see
+/// [`SMALL_BARS`]) among the `open` ones, which no read overlaps. None for other frames. Boxes
+/// that repeat one of `known`, the tried ones of the first vote, are left out.
+pub(crate) fn small_symbol_boxes<'a>(
+    image: Gray<'_>,
+    values: usize,
+    open: impl Iterator<Item = &'a Proposal>,
+    known: &[Proposal],
+) -> Vec<Proposal> {
+    let long = image.width.max(image.height) as f64;
+    let low = |p: &&Proposal| distance(p.polygon[0], p.polygon[3]) * WORK < SMALL_BARS * long;
+    if long > SHEET_MIN_SIDE && values >= SHEET_VALUES
+        || long > LARGE_MIN_SIDE && open.filter(low).count() >= SMALL_MIN_BOXES
+    {
+        finer_boxes(image, LARGE_WORK, known)
+    } else {
+        Vec::new()
+    }
+}
+
 /// The parts of `boxes` beside the `reads` in them.
 pub(crate) fn open_boxes(boxes: &[Proposal], reads: &[Quad]) -> Vec<Proposal> {
     let open = |p: &Proposal| {
@@ -1223,6 +1249,22 @@ mod tests {
             }),
             "{boxes:?}"
         );
+        // So is it in Low with many low boxes, or with many different reads.
+        let low = Proposal {
+            polygon: [[0., 0.], [90., 0.], [90., 20.], [0., 20.]],
+            score: 1.,
+        };
+        for (values, open, count, again) in [
+            (0, low, SMALL_MIN_BOXES, true),
+            (0, low, SMALL_MIN_BOXES - 1, false),
+            (0, elsewhere(), SMALL_MIN_BOXES, false),
+            (SHEET_VALUES, low, 0, true),
+            (SHEET_VALUES - 1, low, 0, false),
+        ] {
+            let open = vec![open; count];
+            let found = small_symbol_boxes(frame, values, open.iter(), &known.whole);
+            assert_eq!(found.len(), if again { boxes.len() } else { 0 });
+        }
     }
 
     #[test]

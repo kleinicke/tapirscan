@@ -568,8 +568,9 @@ fourth mode of earlier versions, is still accepted and means `high`.
 
 - **Linear formats:** every mode localizes symbols on a 768-pixel raster. Low reads
   the thresholded rows of the boxes, then the strongest unread boxes from their gray
-  levels until two in a row show nothing. Medium reads further unread boxes from their gray
-  levels. Where Medium reads a symbol shorter than 80 pixels on that raster in a frame of
+  levels until two in a row show nothing. In a large photo of many small labels, Low
+  localizes once more on a 1536-pixel raster. Medium reads further unread boxes from their
+  gray levels. Where Medium reads a symbol shorter than 80 pixels on that raster in a frame of
   more than 1024 pixels, it localizes again on a 1152-pixel raster, and on a sheet of at
   least six different values once more near full size. Where nothing at all was read, it
   tries the best boxes of a vote that counts faint edges and of one on a finer raster. It

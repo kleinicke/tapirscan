@@ -1,5 +1,6 @@
 use super::*;
 use crate::Format;
+use crate::multiformat::gray_ean;
 use crate::multiformat::numeric::{f64_usize, usize_f64};
 
 #[test]
@@ -293,6 +294,59 @@ fn the_gray_levels_of_further_boxes_are_read_while_they_show_symbols() {
     let sheet = [&label[..], &label, &[bars, blank].concat(), &label, &label].concat();
     let texts = read((sheet, width, 5 * height), BOXES_ONLY);
     assert_eq!(texts, ["A1B2C3"; 4]);
+}
+
+/// A frame with this many EAN-13 `labels`, the seventh one narrow, under them two symbols that
+/// are smaller and lower, and this many `others`: an EAN-8 with bars beside it.
+fn sheet(labels: u8, others: usize) -> (Vec<u8>, usize, usize) {
+    const EAN8: &[u8] = b"1010001011010111101111010110111010101001110111001010001001011100101";
+    let (width, height) = (2800, 1800);
+    let mut pixels = vec![188; width * height];
+    let mut draw = |[left, top]: [usize; 2], (label, w, _): (Vec<u8>, usize, usize)| {
+        for (y, row) in label.chunks(w).enumerate() {
+            pixels[(top + y) * width + left..][..w].copy_from_slice(row);
+        }
+    };
+    for label in 0..labels {
+        // The check digit of 1, 2.. is 7, 4, 1, 8, 5, 2 and 9.
+        let mut digits = [0; 13];
+        digits[11] = label + 1;
+        digits[12] = (10 - 3 * (label + 1) % 10) % 10;
+        let bits = gray_ean::encode(&digits).map(|dark| if dark > 0. { b'1' } else { b'0' });
+        let at = usize::from(label);
+        let (at, size) = if label < 6 {
+            ([at % 3 * 600, at / 3 * 300], [4, 100])
+        } else {
+            ([1600, 800], [2, 70])
+        };
+        draw(at, drawn(0.5, size, &bits));
+    }
+    draw([800, 700], drawn(0.5, [2, 14], A1B2C3));
+    draw([1200, 700], drawn(0.5, [2, 14], EAN8));
+    for other in 0..others {
+        let at = [other % 6 * 460, 1000 + other / 6 * 160];
+        draw(at, drawn(0.5, [4, 70], &[&EAN8[..13], EAN8].concat()));
+    }
+    (pixels, width, height)
+}
+
+#[test]
+fn a_sheet_is_voted_again_for_its_smallest_symbols() {
+    assert_eq!(read(sheet(5, 0), BOXES_ONLY).len(), 5);
+    let texts = read(sheet(6, 0), BOXES_ONLY);
+    // Not the short EAN-8, as which a part of a longer symbol can read.
+    assert_eq!(texts.len(), 7);
+    assert!(texts.contains(&"A1B2C3".into()));
+}
+
+#[test]
+fn the_vote_again_finds_labels_beyond_the_first_boxes() {
+    let mask = Format::Ean13 as u64 | CODE128;
+    // The seventh label is the 25th box. Six boxes in a row without a read end the pass.
+    for (others, seventh) in [(18, true), (26, false)] {
+        let texts = read(sheet(7, others), mask);
+        assert_eq!(texts.contains(&"0000000000079".into()), seventh, "{others}");
+    }
 }
 
 #[test]

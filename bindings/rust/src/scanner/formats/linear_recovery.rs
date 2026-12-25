@@ -5,8 +5,8 @@ use super::{
 };
 use crate::Format;
 use crate::multiformat::formats::{
-    CODABAR, CODE11, DATALOGIC25, IATA25, INDUSTRIAL25, ITF, MATRIX25, MSI_PLESSEY, PHARMACODE,
-    RETAIL_MASK, TELEPEN_NUMERIC, UPCE,
+    CODABAR, CODE11, DATALOGIC25, IATA25, INDUSTRIAL25, ITF, LINEAR_MASK, MATRIX25, MSI_PLESSEY,
+    PHARMACODE, RETAIL_MASK, TELEPEN_NUMERIC, UPCE,
 };
 use crate::multiformat::numeric::{f64_f32, usize_f64};
 use crate::multiformat::{fast_profile, stripes};
@@ -117,6 +117,32 @@ pub(crate) fn read_open(
     }
 }
 
+/// The last pass of Low, over a sheet of small symbols: the boxes of a finer vote. `proposals`
+/// are the first ones of the first vote, `whole` those of its tried boxes that are undivided.
+pub(crate) fn read_small_symbols(
+    image: Gray<'_>,
+    proposals: &[Proposal],
+    whole: &[Proposal],
+    mask: u64,
+    first_only: bool,
+    sampler: &mut fast_profile::Sampler,
+    reads: &mut Vec<Read>,
+) {
+    const MISSES: usize = 6;
+    // Part of a longer symbol can look like a short one.
+    let mask = mask & LINEAR_MASK & !SHORT_RETAIL;
+    if mask == 0 || first_only && !reads.is_empty() {
+        return;
+    }
+    let open = proposals.iter().filter(|p| apart(reads, &p.polygon));
+    let values = values(reads.iter().filter(|read| is_linear_read(read)));
+    let boxes = segment_voting::small_symbol_boxes(image, values, open, whole);
+    let missed = &mut Vec::new();
+    read_open(boxes, MISSES, first_only, reads, |proposal| {
+        read_box(image, proposal, false, mask, missed, sampler)
+    });
+}
+
 /// The linear reads of a box that no read overlaps, by the gray levels of a retail symbol if
 /// `retail`.
 fn read_box(
@@ -178,8 +204,8 @@ fn read_evened(
 }
 
 /// The number of different values among `reads`.
-fn values(reads: &[Read]) -> usize {
-    let mut values: Vec<_> = reads.iter().map(|r| (r.format as u64, &r.text)).collect();
+fn values<'a>(reads: impl Iterator<Item = &'a Read>) -> usize {
+    let mut values: Vec<_> = reads.map(|r| (r.format as u64, &r.text)).collect();
     values.sort_unstable();
     values.dedup();
     values.len()
@@ -215,7 +241,7 @@ impl Scanner {
         }
         let mut known: Vec<_> = reads.iter().filter(|r| !is_weak(r)).cloned().collect();
         let outlines: Vec<_> = known.iter().map(|read| read.polygon).collect();
-        let boxes = segment_voting::sheet_boxes(image, values(reads), &outlines);
+        let boxes = segment_voting::sheet_boxes(image, values(reads.iter()), &outlines);
         if boxes.is_empty() {
             return;
         }
