@@ -16,6 +16,7 @@ use crate::multiformat::module_fit::rectangle;
 use crate::multiformat::numeric::{f32_isize, f32_usize, usize_f32, usize_u32};
 use crate::multiformat::patches::{Patch, patches};
 use crate::multiformat::qr_detect::{homography, map};
+use crate::multiformat::qr_enhance::sharpen;
 use crate::multiformat::sampling::Gray;
 use crate::multiformat::{Detection, binarization, dotcode, regions, transition_offsets_into};
 
@@ -72,29 +73,26 @@ fn dots(patches: &[Patch], size: [usize; 2]) -> (Vec<Dot>, bool) {
 /// How one pass finds its dots.
 #[derive(Clone, Copy)]
 enum Pass {
-    /// The image of this mode in [`binarization::Images`].
+    /// The image of this mode in [`binarization::Images`] of the sharpened frame.
     Image(usize),
     /// See [`cores`]: the share of the local range, and light dots.
     Core(u32, bool),
+    /// The same in the sharpened frame.
+    SharpCore(u32, bool),
 }
 
-impl Pass {
-    /// Whether Low runs the pass: one threshold and one core share per polarity.
-    const fn quick(self) -> bool {
-        matches!(self, Self::Image(0 | 2) | Self::Core(40, _))
-    }
-}
-
-const PASSES: [Pass; 8] = [
+/// The dots as they are, then their cores: large or blurred dots run into their diagonal
+/// neighbours. In a sharpened frame the gaps between small dots show better, but so does noise.
+const PASSES: [Pass; 6] = [
     Pass::Image(0),
-    Pass::Image(1),
     Pass::Image(2),
-    Pass::Image(3),
-    Pass::Core(40, false),
-    Pass::Core(40, true),
-    Pass::Core(25, false),
-    Pass::Core(25, true),
+    Pass::Core(33, false),
+    Pass::Core(33, true),
+    Pass::SharpCore(25, false),
+    Pass::SharpCore(25, true),
 ];
+/// Those of them that Low runs.
+const LOW_PASSES: usize = 3;
 
 /// Side of the tiles whose extremes set the threshold of [`cores`].
 const TILE: usize = 8;
@@ -104,31 +102,39 @@ const LEAST_CONTRAST: u8 = 20;
 const LEAST_RANGE: u8 = 40;
 
 /// The darkest and lightest pixel in and next to every tile.
-fn ranges(gray: &[u8], [width, height]: [usize; 2]) -> Vec<(u8, u8)> {
-    let (columns, rows) = (width.div_ceil(TILE), height.div_ceil(TILE));
-    let mut tiles = vec![(u8::MAX, u8::MIN); columns * rows];
-    for (y, row) in gray.chunks_exact(width).take(height).enumerate() {
-        let line = &mut tiles[y / TILE * columns..][..columns];
-        for ((low, high), pixels) in line.iter_mut().zip(row.chunks(TILE)) {
-            for &v in pixels {
-                *low = (*low).min(v);
-                *high = (*high).max(v);
-            }
-        }
-    }
-    (0..columns * rows)
-        .map(|i| {
-            let (column, row) = (i % columns, i / columns);
-            let (mut low, mut high) = (u8::MAX, u8::MIN);
-            for y in row.saturating_sub(1)..(row + 2).min(rows) {
-                for x in column.saturating_sub(1)..(column + 2).min(columns) {
-                    low = low.min(tiles[y * columns + x].0);
-                    high = high.max(tiles[y * columns + x].1);
-                }
-            }
-            (low, high)
-        })
+fn ranges(gray: &[u8], [width, _]: [usize; 2]) -> Vec<(u8, u8)> {
+    let low = extremes(gray, width, u8::MAX, u8::min);
+    low.into_iter()
+        .zip(extremes(gray, width, u8::MIN, u8::max))
         .collect()
+}
+
+/// The pixels in and next to every tile, `join`ed from the value `none` on.
+fn extremes(gray: &[u8], width: usize, none: u8, join: impl Fn(u8, u8) -> u8) -> Vec<u8> {
+    let all = |to: &mut [u8], from: &[u8]| {
+        for (to, &from) in to.iter_mut().zip(from) {
+            *to = join(*to, from);
+        }
+    };
+    let columns = width.div_ceil(TILE);
+    let mut across = Vec::new();
+    let mut row = vec![none; width];
+    for band in gray.chunks(TILE * width) {
+        // Row by row, as many pixels at once as the processor can, then along the row.
+        row.fill(none);
+        band.chunks_exact(width)
+            .for_each(|pixels| all(&mut row, pixels));
+        let tiles = row.chunks(TILE);
+        let tiles: Vec<u8> = tiles.map(|v| v.iter().copied().fold(none, &join)).collect();
+        let start = across.len();
+        across.extend_from_slice(&tiles);
+        all(&mut across[start + 1..], &tiles);
+        all(&mut across[start..], &tiles[1..]);
+    }
+    let mut tiles = across.clone();
+    all(&mut tiles[columns..], &across);
+    all(&mut tiles, &across[columns..]);
+    tiles
 }
 
 /// The patches of the pixels in the darkest `share` percent of the range around them, or the
@@ -736,9 +742,8 @@ fn lattices(dots: &[Dot], size: [usize; 2], mut claimed: Vec<bool>) -> Vec<Vec<N
     lattices
 }
 
-/// Read `DotCode` symbols from the binary images.
-pub fn detect(images: &mut binarization::Images<'_>, scanner: usize) -> (Vec<Detection>, bool) {
-    let (gray, size) = (images.gray(), images.size());
+/// Read the `DotCode` symbols of a frame of this `size`.
+pub fn detect(gray: &[u8], size: [usize; 2], scanner: usize) -> (Vec<Detection>, bool) {
     let [width, height] = size;
     let image = Gray::new(gray, width, height);
     let mut results: Vec<Detection> = Vec::new();
@@ -746,27 +751,37 @@ pub fn detect(images: &mut binarization::Images<'_>, scanner: usize) -> (Vec<Det
     if width == 0 || height == 0 {
         return (results, limited);
     }
-    let ranges = ranges(gray, size);
-    // The binary images as they are, then the cores of the dots: large or
-    // blurred dots run into their diagonal neighbours.
-    for pass in PASSES
-        .into_iter()
-        .filter(|pass| scanner > 0 || pass.quick())
-    {
-        let ((mut dots, cut), inverted) = match pass {
-            Pass::Image(mode) if images.is_duplicate(mode) => continue,
-            Pass::Image(mode) => (dots(&images.patches(mode), size), mode >= 2),
-            Pass::Core(share, inverted) => (
-                dots(&cores(gray, size, &ranges, share, inverted), size),
+    let sharp = sharpen(gray, width, height);
+    let mut images = binarization::Images::new(&sharp, width, height);
+    let frame_ranges = ranges(gray, size);
+    let (passes, sharp_ranges) = if scanner > 0 {
+        // Sharpening also brings out the noise of a flat area.
+        let is_flat = |&(low, high): &(u8, u8)| high - low < LEAST_RANGE;
+        let tiles = ranges(&sharp, size).into_iter().zip(&frame_ranges);
+        let tiles = tiles.map(|(tile, frame)| if is_flat(frame) { (0, 0) } else { tile });
+        (&PASSES[..], tiles.collect())
+    } else {
+        (&PASSES[..LOW_PASSES], Vec::new())
+    };
+    for &pass in passes {
+        let (patches, inverted) = match pass {
+            Pass::Image(mode) => (images.patches(mode), mode >= 2),
+            Pass::Core(percent, inverted) => (
+                cores(gray, size, &frame_ranges, percent, inverted),
+                inverted,
+            ),
+            Pass::SharpCore(percent, inverted) => (
+                cores(&sharp, size, &sharp_ranges, percent, inverted),
                 inverted,
             ),
         };
+        let (mut dots, cut) = dots(&patches, size);
         limited |= cut;
         // Noise of a flat area is no dot. The rim of a large dot tells more than its middle.
         dots.retain(|dot| {
             let rim = (dot.center[0] + dot.size / 2.).min(usize_f32(width - 1));
             let [x, y] = [rim, dot.center[1]].map(|at| f32_usize(at) / TILE);
-            let (low, high) = ranges[y * width.div_ceil(TILE) + x];
+            let (low, high) = frame_ranges[y * width.div_ceil(TILE) + x];
             high - low >= LEAST_CONTRAST
         });
         if dots.len() < MIN_DOTS {
@@ -806,7 +821,7 @@ pub fn detect(images: &mut binarization::Images<'_>, scanner: usize) -> (Vec<Det
 mod tests {
     use super::*;
     use crate::multiformat::dotcode::tests::{PLAIN, grid};
-    use crate::multiformat::sampling::pictures::drawn;
+    use crate::multiformat::sampling::pictures::{blurred, drawn};
 
     /// A white image of the symbol with a quiet zone of three modules, turned by `degrees`.
     fn render(module: f32, degrees: f32, inverted: bool) -> (Vec<u8>, usize) {
@@ -843,8 +858,7 @@ mod tests {
                     let (gray, side) = render(module, degrees, inverted);
                     // Low and the modes above it.
                     for scanner in [0, 1] {
-                        let mut images = binarization::Images::new(&gray, side, side);
-                        let (reads, _) = detect(&mut images, scanner);
+                        let (reads, _) = detect(&gray, [side; 2], scanner);
                         let texts: Vec<&str> = reads.iter().map(|r| r.text.as_str()).collect();
                         assert_eq!(
                             texts,
@@ -857,10 +871,25 @@ mod tests {
         }
     }
 
+    #[test]
+    fn small_and_blurred_dots_part_in_the_sharpened_frame() {
+        // Dots of two pixels in Low, and dots blurred by half a module above it.
+        for (module, blur, scanner) in [(2.5, 0, 0), (4., 8, 1)] {
+            for (degrees, inverted) in [(0., false), (17., false), (0., true), (17., true)] {
+                let (gray, side) = render(module, degrees, inverted);
+                let (reads, _) = detect(&blurred(gray, side, blur), [side; 2], scanner);
+                let count = reads.len();
+                assert_eq!(
+                    count, 1,
+                    "module {module} degrees {degrees} inverted {inverted}"
+                );
+            }
+        }
+    }
+
     /// How many symbols a square image of this `side` has.
     fn count(gray: &[u8], side: usize) -> usize {
-        let mut images = binarization::Images::new(gray, side, side);
-        detect(&mut images, 1).0.len()
+        detect(gray, [side; 2], 1).0.len()
     }
 
     #[test]

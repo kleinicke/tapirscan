@@ -181,6 +181,8 @@ pub fn read(
             binary_images,
         ),
         Reader::HanXin => han_xin_detect::detect(binary_images),
-        Reader::DotCode => dotcode_detect::detect(binary_images, mode.scanner()),
+        Reader::DotCode => {
+            dotcode_detect::detect(binary_images.gray(), binary_images.size(), mode.scanner())
+        }
     }
 }

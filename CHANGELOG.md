@@ -50,7 +50,9 @@ which were kept apart while the scanner was developed:
 - **Noisy pictures**: large 2D codes in noisy pictures, such as those a phone takes in little light,
   are read more often in Medium.
 - **Uneven light**: codes in a shadow, at its edge or in uneven light are read more often, above all
-  stacked DataBar and, in Medium, bar codes of every kind.
+  stacked DataBar and, in Medium, MaxiCode and bar codes of every kind.
+- **Codes of dots**: small and blurred DotCode symbols are read more often, as are, in Medium, dot-peened
+  and ink-jet Data Matrix symbols in large photos.
 - **Wide gaps**: Code 39, Codabar and Code 11 are read with wide gaps between the characters.
 - **Postal codes** that are blurred, seen at an angle or crossed by the edge of a shadow are read more
   often in Medium, and searching for all of them takes less work.
