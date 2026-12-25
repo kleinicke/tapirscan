@@ -9,14 +9,6 @@ use crate::multiformat::{StructuredAppend, encoding, reed_solomon};
 pub fn decode_matrix(matrix: &[bool]) -> Option<Payload> {
     decode_words(&mut codewords(matrix)?)
 }
-/// Whether the primary message of `matrix` (the codewords around the finder) corrects.
-pub(crate) fn primary_corrects(matrix: &[bool]) -> bool {
-    codewords(matrix).is_some_and(|mut words| {
-        reed_solomon::words(6, 0x43)
-            .correct(&mut words[..20], 10, 1)
-            .is_some()
-    })
-}
 fn codewords(matrix: &[bool]) -> Option<[u16; 144]> {
     if matrix.len() != 990 {
         return None;

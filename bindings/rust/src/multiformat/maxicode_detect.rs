@@ -1,14 +1,17 @@
 //! `MaxiCode` circular finder localization and affine hexagonal-grid sampling.
 
 use crate::Format;
+use crate::multiformat::blur::System;
 use crate::multiformat::clusters::{Clusters, distance};
 use crate::multiformat::maxicode_tables::{GRID, MARKERS};
-use crate::multiformat::numeric::{f32_usize, f64_f32, usize_f32};
+use crate::multiformat::numeric::{f32_usize, usize_f32};
 use crate::multiformat::sampling::Gray;
 use crate::multiformat::{
-    Detection, binarization, count_finder_work, finder_budget, maxicode, qr, regions, resample,
+    Detection, binarization, count_finder_work, finder_budget, maxicode, module_fit, qr, regions,
+    resample,
 };
-#[derive(Clone)]
+/// A bullseye: its center, the pitches of its rings along the image axes and the number of rows
+/// that found it.
 struct Center {
     x: f32,
     y: f32,
@@ -16,105 +19,80 @@ struct Center {
     sy: f32,
     support: usize,
 }
-fn pixel(bits: &[bool], w: usize, h: usize, x: f32, y: f32) -> Option<bool> {
-    if x < 0. || y < 0. || x >= usize_f32(w) || y >= usize_f32(h) {
-        None
-    } else {
-        Some(bits[f32_usize(y) * w + f32_usize(x)])
-    }
-}
-fn cross(
-    bits: &[bool],
+/// A binarized frame.
+#[derive(Clone, Copy)]
+struct Bits<'a> {
+    dark: &'a [bool],
     w: usize,
     h: usize,
-    x: usize,
-    y: usize,
+}
+impl Bits<'_> {
+    /// Whether the pixel at `[x, y]` is dark, `None` outside the frame.
+    fn at(self, [x, y]: [f32; 2]) -> Option<bool> {
+        (x >= 0. && y >= 0. && x < usize_f32(self.w) && y < usize_f32(self.h))
+            .then(|| self.dark[f32_usize(y) * self.w + f32_usize(x)])
+    }
+}
+/// The pitch of the rings of a bullseye and the width of its hole in pitches, from the twelve
+/// `edges` of the eleven runs across it, or `None` if the runs are no rings.
+fn ring_pitch(edges: &[usize]) -> Option<(f32, f32)> {
+    let mut widths: [f32; 11] = std::array::from_fn(|k| usize_f32(edges[k + 1] - edges[k]));
+    // The outer ring can touch a data hexagon on one side; the other side then gives its
+    // width. Under blur it can touch data on both sides; there the inner dark rings do.
+    let inner = (widths[2] + widths[4] + widths[6] + widths[8]) / 4.;
+    if widths[0].min(widths[10]) > inner * 1.5 {
+        (widths[0], widths[10]) = (inner, inner);
+    }
+    let outer = widths[0].min(widths[10]);
+    if widths[0].max(widths[10]) > outer * 1.5 {
+        (widths[0], widths[10]) = (outer, outer);
+    }
+    let pitch = widths.iter().sum::<f32>() / 9.;
+    let hole = widths[5] / pitch;
+    widths[5] = pitch;
+    let rings = widths
+        .iter()
+        .all(|ring| (ring / pitch - 0.78453).abs() <= 0.58);
+    (pitch >= 1. && (0.6..=3.).contains(&hole) && rings).then_some((pitch, hole))
+}
+/// The center, pitch and hole ([`ring_pitch`]) of the bullseye with `[x, y]` in its hole, along
+/// the row or the column there. `maximum` exceeds every hole or ring that the caller accepts:
+/// longer runs aren't followed through a striped or flat image.
+fn cross(
+    image: Bits<'_>,
+    [x, y]: [usize; 2],
     vertical: bool,
     maximum: usize,
 ) -> Option<(f32, f32, f32)> {
-    let at = if vertical { y } else { x };
-    let limit = if vertical { h } else { w };
-    let get = |i: usize| {
+    let (at, limit) = if vertical { (y, image.h) } else { (x, image.w) };
+    let dark = |i: usize| {
         count_finder_work(1);
-        if vertical {
-            bits[i * w + x]
+        image.dark[if vertical {
+            i * image.w + x
         } else {
-            bits[y * w + i]
-        }
+            y * image.w + i
+        }]
     };
-    if get(at) {
+    if dark(at) {
         return None;
     }
-    // `maximum` exceeds every hole or ring width an accepted cross can have (see
-    // the callers), so longer runs are rejected before following them through a
-    // striped or flat image.
-    let mut left = at;
-    let mut right = at + 1;
-    while left > 0 && !get(left - 1) {
-        left -= 1;
-        if right - left > maximum {
+    let mut edges = [at; 12];
+    for ring in 0..6 {
+        let black = ring % 2 == 1;
+        let (left, right) = (edges[6 - ring], edges[5 + ring]);
+        let before = (0..left).rev().take(maximum);
+        let before = before.take_while(|&i| dark(i) == black).count();
+        let after = (right..limit).take(maximum);
+        let after = after.take_while(|&i| dark(i) == black).count();
+        // The outer ring may run on into data.
+        if ring < 5 && before.max(after) == maximum {
             return None;
         }
+        edges[5 - ring] = left - before;
+        edges[6 + ring] = right + after;
     }
-    while right < limit && !get(right) {
-        right += 1;
-        if right - left > maximum {
-            return None;
-        }
-    }
-    let center = usize_f32(left + right) * 0.5;
-    let hole = usize_f32(right - left);
-    let mut widths = [0f32; 10];
-    for ring in 0..5 {
-        let black = ring % 2 == 0;
-        // An inner ring longer than `maximum` fails the width check. The outer ring
-        // may run into data on one side; there a run cut at `maximum` is still at
-        // least 1.5 times any acceptable opposite width, so it is replaced the same.
-        let outer = ring == 4;
-        let previous = left;
-        while left > 0 && get(left - 1) == black {
-            left -= 1;
-            if previous - left >= maximum {
-                if outer {
-                    break;
-                }
-                return None;
-            }
-        }
-        widths[ring * 2] = usize_f32(previous - left);
-        let previous = right;
-        while right < limit && get(right) == black {
-            right += 1;
-            if right - previous >= maximum {
-                if outer {
-                    break;
-                }
-                return None;
-            }
-        }
-        widths[ring * 2 + 1] = usize_f32(right - previous);
-    }
-    // The outer ring can touch a data hexagon on one side. Its opposite
-    // cross-section still measures the ring width without that attachment. Under
-    // blur it can touch data on both sides; there the inner dark rings give its width.
-    let inner = (widths[0] + widths[1] + widths[4] + widths[5]) / 4.;
-    if widths[8].min(widths[9]) > inner * 1.5 {
-        widths[8] = inner;
-        widths[9] = inner;
-    }
-    let outer = widths[8].min(widths[9]);
-    if widths[8].max(widths[9]) > outer * 1.5 {
-        widths[8] = outer;
-        widths[9] = outer;
-    }
-    let pitch = (hole + widths.iter().sum::<f32>()) / 9.;
-    if pitch < 1.
-        || !(0.6..=3.).contains(&(hole / pitch))
-        || widths.iter().any(|v| (*v / pitch - 0.78453).abs() > 0.58)
-    {
-        return None;
-    }
-    Some((center, pitch, hole / pitch))
+    let (pitch, hole) = ring_pitch(&edges)?;
+    Some((usize_f32(edges[5] + edges[6]) * 0.5, pitch, hole))
 }
 /// Walk bound for a cross whose pitch is at most `pitch`: a longer hole or ring
 /// is more than three pitches wide and cannot be accepted.
@@ -141,62 +119,35 @@ const CHECKS_PER_COLUMN: usize = 16;
 const SCANNED_ROWS: usize = 700;
 /// The center and pitches of the bullseye whose row window has its hole at `[x, y]`,
 /// if its vertical and horizontal cross sections and oblique rays show the rings.
-fn crossed(
-    bits: &[bool],
-    w: usize,
-    h: usize,
-    [x, y]: [usize; 2],
-    pitch: f32,
-) -> Option<(f32, f32, f32, f32)> {
+fn crossed(image: Bits<'_>, [x, y]: [usize; 2], pitch: f32) -> Option<[f32; 4]> {
     // A row through the hole spans at least 0.9 of the bullseye diameter, so the
     // vertical pitch of an accepted (at most 2:1 elliptic) bullseye stays below 3 row
     // pitches, and its hole below 3 of its own pitches.
-    let (cy, sy, hy) = cross(bits, w, h, x, y, true, walk_limit(pitch * 3.))?;
+    let (cy, sy, tall) = cross(image, [x, y], true, walk_limit(pitch * 3.))?;
     // Accepted horizontal pitches are at most twice the vertical one.
-    let row = f32_usize(cy.floor());
-    let (cx, sx, hx) = cross(bits, w, h, x, row, false, walk_limit(sy * 2.))?;
-    // Require the three rings also along oblique rays: linear stripes fail here.
-    ((0.5..=2.).contains(&(sx / sy))
-        && oblique_errors(bits, w, h, [cx, cy], [sx, sy], hx + hy) <= 20)
-        .then_some((cx, cy, sx, sy))
+    let (cx, sx, wide) = cross(image, [x, f32_usize(cy)], false, walk_limit(sy * 2.))?;
+    let center = [cx, cy, sx, sy];
+    ((0.5..=2.).contains(&(sx / sy)) && ringed(image, center, (wide + tall) / 4.)).then_some(center)
 }
 /// The pitch of the bullseye that the eleven runs from run `i` on cross, if they can.
 fn row_pitch(offsets: &[usize], i: usize) -> Option<f32> {
-    let width = |run: usize| usize_f32(offsets[run + 1] - offsets[run]);
+    let edges = &offsets[i..i + 12];
     // The pitch is at most a ninth of the window, and no ring wider than 1.37 pitches.
-    let widest = usize_f32(offsets[i + 11] - offsets[i]) / 6.5;
-    if (1..10).any(|k| k != 5 && width(i + k) > widest) {
+    let widest = usize_f32(edges[11] - edges[0]) / 6.5;
+    if (1..10).any(|k| k != 5 && usize_f32(edges[k + 1] - edges[k]) > widest) {
         return None;
     }
-    let mut widths: [f32; 11] = std::array::from_fn(|k| width(i + k));
-    let inner = (widths[2] + widths[4] + widths[6] + widths[8]) / 4.;
-    if widths[0].min(widths[10]) > inner * 1.5 {
-        widths[0] = inner;
-        widths[10] = inner;
-    }
-    let outer = widths[0].min(widths[10]);
-    if widths[0].max(widths[10]) > outer * 1.5 {
-        widths[0] = outer;
-        widths[10] = outer;
-    }
-    let pitch = widths.iter().sum::<f32>() / 9.;
-    let rings = [0, 1, 2, 3, 4, 6, 7, 8, 9, 10].map(|k| widths[k]);
-    (pitch >= 1.
-        && (0.6..=3.).contains(&(widths[5] / pitch))
-        && rings
-            .iter()
-            .all(|ring| (ring / pitch - 0.78453).abs() <= 0.58)
-        && asymmetry(offsets, i, pitch) <= MAX_ASYMMETRY)
-        .then_some(pitch)
+    let (pitch, _) = ring_pitch(edges)?;
+    (asymmetry(offsets, i, pitch) <= MAX_ASYMMETRY).then_some(pitch)
 }
-/// Returns the centers by support and whether the check budget cut any row short.
+/// Returns the centers by support and whether the check budget cut any row short. Adds the
+/// places of small bullseyes that only a row shows to `near`.
 fn centers_with_rows(
-    bits: &[bool],
-    w: usize,
-    h: usize,
+    image: Bits<'_>,
     row_cache: &binarization::RowOffsets,
-    mut near: Option<&mut Clusters<4>>,
+    near: &mut Clusters<3>,
 ) -> (Vec<Center>, bool) {
+    let Bits { dark, w, h } = image;
     let mut found = Clusters::new(w, h);
     let step = finder_budget::step_for(SCANNED_ROWS, w, h);
     // A check costs one unit per scanned row, which keeps the accounting exact in integers,
@@ -217,7 +168,7 @@ fn centers_with_rows(
         // Check the windows whose rings end soonest and are most symmetric about the hole.
         windows.scan(
             y,
-            &bits[y * w..(y + 1) * w],
+            &dark[y * w..(y + 1) * w],
             row_cache,
             row_pitch,
             |offsets, i, pitch| {
@@ -227,22 +178,16 @@ fn centers_with_rows(
         let offsets = &windows.offsets;
         for &(i, pitch) in &windows.passed {
             let x = usize::midpoint(offsets[i + 5], offsets[i + 6]);
-            if let Some((cx, cy, sx, sy)) = crossed(bits, w, h, [x, y], pitch) {
-                insert(&mut found, [cx, cy, sx, sy]);
-            } else if let Some(near) = near.as_deref_mut().filter(|_| pitch < SMALL_PITCH) {
-                let [px, py] = [x, y].map(usize_f32);
-                insert(near, [px, py, pitch * 4., pitch * 4.]);
+            if let Some(center) = crossed(image, [x, y], pitch) {
+                let radius = center[2].min(center[3]) * 1.2;
+                found.insert(center, radius, |old| distance(old, &center) < radius);
+            } else if pitch < SMALL_PITCH {
+                let place = [usize_f32(x), usize_f32(y), pitch];
+                let radius = pitch * 4.8;
+                near.insert(place, radius, |old| distance(old, &place) < radius);
             }
         }
     }
-    (by_support(found), windows.limited)
-}
-/// Adds a center with its horizontal and vertical pitch.
-fn insert(found: &mut Clusters<4>, center: [f32; 4]) {
-    let radius = center[2].min(center[3]) * 1.2;
-    found.insert(center, radius, |old| distance(old, &center) < radius);
-}
-fn by_support(found: Clusters<4>) -> Vec<Center> {
     let center = |([x, y, sx, sy], support): ([f32; 4], usize)| Center {
         x,
         y,
@@ -252,115 +197,67 @@ fn by_support(found: Clusters<4>) -> Vec<Center> {
     };
     let mut centers: Vec<Center> = found.means.into_iter().map(center).collect();
     centers.sort_by_key(|c| std::cmp::Reverse(c.support));
-    centers
+    (centers, windows.limited)
 }
-/// Count ring mismatches along 16 oblique rays, stopping once more than 16 are
-/// found: callers reject such centers, and periodic textures pass the row and
-/// cross tests at almost every position.
-fn oblique_errors(
-    bits: &[bool],
-    w: usize,
-    h: usize,
-    [cx, cy]: [f32; 2],
-    [sx, sy]: [f32; 2],
-    holes: f32,
-) -> usize {
+/// Whether the rings of the `[x, y, x pitch, y pitch]` bullseye with a hole of radius `hole`
+/// show along 16 rays too, with at most 20 wrong samples: stripes and other periodic textures
+/// pass the row and cross tests at almost every position.
+fn ringed(image: Bits<'_>, [cx, cy, sx, sy]: [f32; 4], hole: f32) -> bool {
     let mut errors = 0;
-    for angle in 0..16 {
-        let a = f64_f32(f64::from(angle)) * std::f32::consts::TAU / 16.;
-        for ring in 0..6 {
-            let radius = if ring == 0 {
-                0.2
-            } else {
-                holes * 0.25 + (f64_f32(f64::from(ring)) - 0.5) * (4.5 - holes * 0.25) / 5.
-            };
-            count_finder_work(1);
-            if pixel(
-                bits,
-                w,
-                h,
-                cx + sx * a.cos() * radius,
-                cy + sy * a.sin() * radius,
-            ) != Some(ring % 2 == 1)
-            {
-                errors += 1;
-                if errors > 20 {
-                    return errors;
-                }
-            }
-        }
-    }
-    errors
+    (0..96u8).all(|sample| {
+        let (sin, cos) = (f32::from(sample / 6) * std::f32::consts::TAU / 16.).sin_cos();
+        let ring = sample % 6;
+        let radius = if ring == 0 {
+            0.2
+        } else {
+            hole + (f32::from(ring) - 0.5) * (4.5 - hole) / 5.
+        };
+        count_finder_work(1);
+        let dark = image.at([cx + sx * cos * radius, cy + sy * sin * radius]);
+        errors += usize::from(dark != Some(ring % 2 == 1));
+        errors <= 20
+    })
 }
-fn point(t: &[f32; 6], x: f32, y: f32) -> [f32; 2] {
+/// Where the affine transform `t` puts the module coordinates `[x, y]`.
+fn point(t: &[f32; 6], [x, y]: [f32; 2]) -> [f32; 2] {
     [t[0] * x + t[1] * y + t[2], t[3] * x + t[4] * y + t[5]]
 }
-fn cell(row: usize, col: usize) -> [f32; 2] {
+/// The center of module `i` in modules from the bullseye. Odd rows lie half a module to the
+/// right.
+fn cell(i: usize) -> [f32; 2] {
+    let (row, col) = (i / 30, i % 30);
     [
         usize_f32(col) - 14. + usize_f32(row % 2) * 0.5,
         (usize_f32(row) - 16.) * 0.866_025_4,
     ]
 }
-fn template() -> Vec<(f32, f32, bool)> {
-    GRID.iter()
+/// The modules around the bullseye that hold no data, and whether each is dark.
+fn template() -> Vec<([f32; 2], bool)> {
+    let fixed = GRID
+        .iter()
         .enumerate()
-        .filter_map(|(i, &v)| {
-            let row = i / 30;
-            let col = i % 30;
-            let [x, y] = cell(row, col);
-            (v == 0 && !(row % 2 == 1 && col == 29) && x.hypot(y) > 4.7).then_some((
-                x,
-                y,
-                MARKERS.contains(&(row, col)),
-            ))
-        })
+        .filter(|(_, position)| **position == 0);
+    fixed
+        .map(|(i, _)| (cell(i), i / 30, i % 30))
+        // Odd rows have no last module.
+        .filter(|&([x, y], row, col)| !(row % 2 == 1 && col == 29) && x.hypot(y) > 4.7)
+        .map(|(place, row, col)| (place, MARKERS.contains(&(row, col))))
         .collect()
 }
-/// Projective terms tried, nearest first, in steps of `PERSPECTIVE_STEP` up to
-/// `PERSPECTIVE_STEPS` to each side, when a symbol's primary message reads but its
-/// secondary does not: the finder fixes the grid's affine part at the center, but a
-/// tilt of 25 degrees already moves the corners about three modules.
-const PERSPECTIVE_STEP: f32 = 0.003;
-const PERSPECTIVE_STEPS: i16 = 4;
-fn perspective_grid() -> impl Iterator<Item = [f32; 2]> {
-    let range = -PERSPECTIVE_STEPS..=PERSPECTIVE_STEPS;
-    (1..=2 * PERSPECTIVE_STEPS).flat_map(move |ring| {
-        let range = range.clone();
-        range.clone().flat_map(move |a| {
-            range
-                .clone()
-                .filter(move |b| a.abs() + b.abs() == ring)
-                .map(move |b| {
-                    [
-                        f32::from(a) * PERSPECTIVE_STEP,
-                        f32::from(b) * PERSPECTIVE_STEP,
-                    ]
-                })
-        })
-    })
-}
-/// The 30 x 33 module matrix under the affine finder transform, with projective terms
-/// `tilt` around the symbol center.
-fn sample(bits: &[bool], w: usize, h: usize, transform: &[f32; 6], tilt: [f32; 2]) -> Vec<bool> {
+/// The 30 x 33 module matrix under the finder transform `t`.
+fn sample(image: Bits<'_>, t: &[f32; 6]) -> Vec<bool> {
     (0..990)
-        .map(|i| {
-            let [x, y] = cell(i / 30, i % 30);
-            let depth = 1. + tilt[0] * x + tilt[1] * y;
-            let [px, py] = point(transform, x / depth, y / depth);
-            pixel(bits, w, h, px, py).unwrap_or(false)
-        })
+        .map(|i| image.at(point(t, cell(i))) == Some(true))
         .collect()
 }
-fn score(bits: &[bool], w: usize, h: usize, t: &[f32; 6], template: &[(f32, f32, bool)]) -> usize {
+/// The number of modules of the `template` that `t` misses, or `None` above five.
+fn score(image: Bits<'_>, t: &[f32; 6], template: &[([f32; 2], bool)]) -> Option<usize> {
     let mut errors = 0;
-    for &(x, y, expected) in template {
-        let [px, py] = point(t, x, y);
-        errors += usize::from(pixel(bits, w, h, px, py) != Some(expected));
-        if errors > 5 {
-            return errors;
-        }
-    }
-    errors
+    let fits = template.iter().all(|&(place, dark)| {
+        errors += usize::from(image.at(point(t, place)) != Some(dark));
+        errors <= 5
+    });
+    fits.then_some(errors)
 }
 /// First step sizes of the corrections [`refine`] tries: a shift in modules, the four
 /// linear terms and the two projective terms.
@@ -445,7 +342,7 @@ fn refine(image: Gray<'_>, finder: &[f32; 6]) -> Option<[f32; 8]> {
         .iter()
         .enumerate()
         .filter(|(_, position)| **position != 0);
-    let mut cells: Vec<[f32; 2]> = data.map(|(i, _)| cell(i / 30, i % 30)).collect();
+    let mut cells: Vec<[f32; 2]> = data.map(|(i, _)| cell(i)).collect();
     // The modules near the bullseye first.
     cells.sort_by(|a, b| a[0].hypot(a[1]).total_cmp(&b[0].hypot(b[1])));
     for (radius, divisor) in REFINE_LEVELS {
@@ -472,82 +369,10 @@ fn refine(image: Gray<'_>, finder: &[f32; 6]) -> Option<[f32; 8]> {
     Some(corrected(finder, &correction))
 }
 /// The symbol, `light` on dark or dark on light, read from gray samples under the refinement of
-/// `finder`. Symbols of six pixels per module or more are refined on a copy of their region
-/// averaged down to three to six pixels per module first: there the sharp module edges leave
-/// the spread flat around the module centers, with nothing for the steps to climb.
-fn gray_read(
-    gray: &[u8],
-    w: usize,
-    h: usize,
-    finder: &[f32; 6],
-    light: bool,
-) -> Option<qr::Payload> {
-    let read = |image: Gray<'_>, finder: &[f32; 6]| {
-        refine(image, finder)
-            .and_then(|map| gray_matrix(image, &map, light))
-            .and_then(|matrix| maxicode::decode_matrix(&matrix))
-    };
-    let factor = f32_usize(finder[0].hypot(finder[3]) / 3.);
-    if factor >= 2 {
-        let (patch, width, height, origin) = averaged_region(gray, w, h, finder, factor)?;
-        let scale = usize_f32(factor);
-        let local = [
-            finder[0] / scale,
-            finder[1] / scale,
-            (finder[2] - origin[0]) / scale,
-            finder[3] / scale,
-            finder[4] / scale,
-            (finder[5] - origin[1]) / scale,
-        ];
-        if let Some(payload) = read(Gray::new(&patch, width, height), &local) {
-            return Some(payload);
-        }
-    }
-    read(Gray::new(gray, w, h), finder)
-}
-/// The region of the symbol under `finder` with a margin of two modules, as means of
-/// `factor` by `factor` pixel blocks: the blocks, their columns and rows, and the
-/// frame position of the first block's corner.
-fn averaged_region(
-    gray: &[u8],
-    w: usize,
-    h: usize,
-    finder: &[f32; 6],
-    factor: usize,
-) -> Option<(Vec<u8>, usize, usize, [f32; 2])> {
-    let corners =
-        [[-17., -16.], [17., -16.], [17., 16.], [-17., 16.]].map(|[x, y]| point(finder, x, y));
-    let bound = |axis: usize, limit: usize| {
-        let low = corners
-            .iter()
-            .map(|c| c[axis])
-            .fold(f32::INFINITY, f32::min);
-        let high = corners
-            .iter()
-            .map(|c| c[axis])
-            .fold(f32::NEG_INFINITY, f32::max);
-        let low = f32_usize(low.max(0.)).min(limit);
-        let high = f32_usize(high.max(0.).ceil()).min(limit);
-        (low, high.saturating_sub(low) / factor)
-    };
-    let ((left, width), (top, height)) = (bound(0, w), bound(1, h));
-    if width < 2 || height < 2 {
-        return None;
-    }
-    let area = u32::try_from(factor * factor).ok()?;
-    let mut patch = Vec::with_capacity(width * height);
-    for row in 0..height {
-        for column in 0..width {
-            let (x, y) = (left + column * factor, top + row * factor);
-            let sum: u32 = (y..y + factor)
-                .flat_map(|y| &gray[y * w + x..y * w + x + factor])
-                .map(|&v| u32::from(v))
-                .sum();
-            patch.push(u8::try_from((sum + area / 2) / area).ok()?);
-        }
-    }
-    let origin = [usize_f32(left), usize_f32(top)];
-    Some((patch, width, height, origin))
+/// `finder`.
+fn gray_read(image: Gray<'_>, finder: &[f32; 6], light: bool) -> Option<qr::Payload> {
+    let map = refine(image, finder)?;
+    maxicode::decode_matrix(&gray_matrix(image, &map, light)?)
 }
 /// The module matrix under the projective `map` from gray samples: a module is set below
 /// (`light`: above) the mean of a symbol-wide cut and its six neighbors' mean, as blur
@@ -555,110 +380,80 @@ fn averaged_region(
 fn gray_matrix(image: Gray<'_>, map: &[f32; 8], light: bool) -> Option<Vec<bool>> {
     let samples = (0..990)
         .map(|i| {
-            let [u, v] = cell(i / 30, i % 30);
+            let [u, v] = cell(i);
             image.projected(map, u, v)
         })
         .collect::<Option<Vec<f32>>>()?;
     let mut sorted = samples.clone();
     sorted.sort_by(f32::total_cmp);
     let cut = f32::midpoint(sorted[99], sorted[890]);
-    let value = |row: usize, col: Option<usize>| {
-        col.filter(|&col| row < 33 && col < 30)
-            .map(|col| samples[row * 30 + col])
-    };
-    Some(
-        (0..990usize)
-            .map(|i| {
-                let (row, col) = (i / 30, i % 30);
-                // Rows alternate their half-module offset: the neighbors in the adjacent
-                // rows sit at columns (col - 1, col) below an even row, (col, col + 1)
-                // below an odd one.
-                let (left, right) = if row % 2 == 0 {
-                    (col.checked_sub(1), Some(col))
-                } else {
-                    (Some(col), Some(col + 1))
-                };
-                let mut neighbors = vec![value(row, col.checked_sub(1)), value(row, Some(col + 1))];
-                for adjacent in [row.checked_sub(1), Some(row + 1)].into_iter().flatten() {
-                    neighbors.push(value(adjacent, left));
-                    neighbors.push(value(adjacent, right));
-                }
-                let (sum, count) = neighbors
-                    .into_iter()
-                    .flatten()
-                    .fold((0f32, 0f32), |(sum, count), v| (sum + v, count + 1.));
-                let local = if count > 0. { sum / count } else { cut };
-                (samples[i] < f32::midpoint(cut, local)) != light
-            })
-            .collect(),
-    )
+    let set = (0..990usize).map(|i| {
+        let (row, col) = (i / 30, i % 30);
+        // The neighbors in the rows above and below, which lie half a module off.
+        let right = col + row % 2;
+        let left = right.wrapping_sub(1);
+        let (above, below) = (row.wrapping_sub(1), row + 1);
+        let (sum, count) = [
+            (row, col.wrapping_sub(1)),
+            (row, col + 1),
+            (above, left),
+            (above, right),
+            (below, left),
+            (below, right),
+        ]
+        .into_iter()
+        .filter(|&(row, col)| row < 33 && col < 30)
+        .fold((0f32, 0f32), |(sum, count), (row, col)| {
+            (sum + samples[row * 30 + col], count + 1.)
+        });
+        (samples[i] < f32::midpoint(cut, sum / count)) != light
+    });
+    Some(set.collect())
 }
 /// The largest [`scatter`] of a bullseye: that of runs that are no rings is about 0.5.
 const SCATTER: f32 = 0.33;
 /// The bullseye's shape as the symmetric matrix `[a, b, d]` mapping the unit circle onto it,
 /// scaled to the center's mean pitch: fitted to the first five ring edges along 32 directions,
 /// so a tilt that leans the ellipse off the image axes is followed. `None` if they are no rings.
-fn ellipse(bits: &[bool], w: usize, h: usize, c: &Center) -> Option<[f32; 3]> {
+fn ellipse(image: Bits<'_>, c: &Center) -> Option<[f32; 3]> {
+    if image.at([c.x, c.y])? {
+        return None;
+    }
     let reach = 7. * c.sx.max(c.sy);
-    // Normal equations of the conic fit x'Mx = 1 with M = [m0 m1; m1 m2].
-    let mut normal = [0f64; 9];
-    let mut rhs = [0f64; 3];
+    let pitch = (c.sx * c.sy).sqrt();
+    // The conic fit x'Mx = 1 with M = [m0 m1; m1 m2] to the mean edge of each ray, in pitches.
+    let mut system = System::<3>::EMPTY;
     let mut rays: Vec<([f32; 2], [f32; 5])> = Vec::new();
     for k in 0..32u8 {
         let (sin, cos) = (f32::from(k) * std::f32::consts::PI / 16.).sin_cos();
-        let mut state = pixel(bits, w, h, c.x, c.y)?;
-        if state {
-            return None;
-        }
         let (mut count, mut edges, mut radius) = (0, [0.; 5], 0.25);
         while count < 5 && radius < reach {
-            let now = pixel(bits, w, h, c.x + radius * cos, c.y + radius * sin)?;
-            if now != state {
-                state = now;
+            // The rings alternate from the light hole on.
+            if image.at([c.x + radius * cos, c.y + radius * sin])? == (count % 2 == 0) {
                 edges[count] = radius;
                 count += 1;
             }
             radius += 0.25;
         }
-        if count < 5 {
-            continue;
+        if count == 5 {
+            let mean = edges.iter().sum::<f32>() / (5. * pitch);
+            let (x, y) = (mean * cos, mean * sin);
+            system.add(&[x * x, 2. * x * y, y * y], 1.);
+            rays.push(([cos, sin], edges));
         }
-        let sum: f32 = edges.iter().sum();
-        let (px, py) = (f64::from(sum * cos), f64::from(sum * sin));
-        let row = [px * px, 2. * px * py, py * py];
-        for (i, &ri) in row.iter().enumerate() {
-            for (j, &rj) in row.iter().enumerate() {
-                normal[i * 3 + j] += ri * rj;
-            }
-            rhs[i] += ri;
-        }
-        rays.push(([cos, sin], edges));
     }
     if rays.len() < 20 {
         return None;
     }
-    let conic = solve3(normal, rhs)?;
-    // Eigen-decomposition of the conic [m0 m1; m1 m2]; the shape is its inverse square root.
-    let (tr, det) = (
-        conic[0] + conic[2],
-        conic[0] * conic[2] - conic[1] * conic[1],
-    );
-    if det <= 0. || tr <= 0. {
+    let [m0, m1, m2] = system.solve(0., 0.)?;
+    let det = m0 * m2 - m1 * m1;
+    if det <= 0. || m0 <= 0. {
         return None;
     }
-    let disc = (tr * tr / 4. - det).max(0.).sqrt();
-    let (l1, l2) = (tr / 2. + disc, tr / 2. - disc);
-    let angle = 0.5 * (2. * conic[1]).atan2(conic[0] - conic[2]);
-    let (sin, cos) = angle.sin_cos();
-    let (r1, r2) = (1. / l1.sqrt(), 1. / l2.sqrt());
-    let norm = f64::from(c.sx * c.sy).sqrt() / (r1 * r2).sqrt();
-    let (r1, r2) = (r1 * norm, r2 * norm);
-    let shape = [
-        r1 * cos * cos + r2 * sin * sin,
-        (r1 - r2) * cos * sin,
-        r1 * sin * sin + r2 * cos * cos,
-    ];
-    let shape = shape.map(f64_f32);
+    // The inverse square root of M, scaled to the determinant sx sy.
+    let root = det.sqrt();
+    let scale = pitch / (root * (m0 + m2 + 2. * root)).sqrt();
+    let shape = [m2 + root, -m1, m0 + root].map(|value| value * scale);
     (scatter(rays, shape) <= SCATTER).then_some(shape)
 }
 /// How far the ring edges on `rays`, each a direction and its edges, scatter around the
@@ -677,28 +472,19 @@ fn scatter(mut rays: Vec<([f32; 2], [f32; 5])>, [a, b, d]: [f32; 3]) -> f32 {
     };
     (0..5).map(ring).sum::<f32>() / 5.
 }
-/// Cramer's rule for the 3 x 3 system `a x = b`.
-fn solve3(a: [f64; 9], b: [f64; 3]) -> Option<[f64; 3]> {
-    let det = |m: &[f64; 9]| {
-        m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6])
-            + m[2] * (m[3] * m[7] - m[4] * m[6])
-    };
-    let d = det(&a);
-    if d.abs() < 1e-12 {
-        return None;
-    }
-    let mut out = [0.; 3];
-    for (k, o) in out.iter_mut().enumerate() {
-        let mut m = a;
-        for (i, &bi) in b.iter().enumerate() {
-            m[i * 3 + k] = bi;
-        }
-        *o = det(&m) / d;
-    }
-    Some(out)
+/// The corners in the frame of the symbol whose finder lies as `t` maps it.
+fn outline(t: &[f32; 6]) -> [[f32; 2]; 4] {
+    module_fit::rectangle([-14.5, -14.433_757, 15.5, 14.433_757]).map(|corner| point(t, corner))
 }
-/// `MaxiCode` symbols in the frame. From Medium up (scanner `mode` 1 and above), small
-/// bullseyes that fail the cross checks are retried on enlarged crops.
+/// Ring pitch in pixels below which a bullseye that only a row shows is looked for again on an
+/// enlarged crop: its rings are one or two pixels wide.
+const SMALL_PITCH: f32 = 3.;
+/// Most crops of a frame that are enlarged.
+const ENLARGED_CROPS: usize = 2;
+/// Rows that must show a bullseye before its crop is enlarged.
+const ENLARGED_SUPPORT: usize = 8;
+/// `MaxiCode` symbols in the frame, and whether a work limit cut the search. From Medium up
+/// (scanner `mode` 1 and above), crops around small bullseyes are searched at twice their size.
 pub fn detect(
     w: usize,
     h: usize,
@@ -706,175 +492,134 @@ pub fn detect(
     images: &mut binarization::Images<'_>,
     mode: usize,
 ) -> (Vec<Detection>, bool) {
-    let mut near = (mode > 0).then(|| Clusters::new(w, h));
-    let (mut results, limited) = detect_with(w, h, regions, images, near.as_mut());
-    if let Some(near) = near {
-        for window in enlarged_windows(&by_support(near), &results, w, h) {
-            results.extend(enlarged_reads(images.gray(), w, h, window));
-        }
-    }
-    (results, limited)
-}
-/// Ring pitch in pixels below which a bullseye window that fails the cross checks is
-/// retried on an enlarged crop: there the binarized rings are one or two pixels wide.
-const SMALL_PITCH: f32 = 3.;
-/// Factor by which the crops around small bullseyes are enlarged.
-const ENLARGE: usize = 2;
-/// Most crops a frame retries enlarged.
-const ENLARGED_WINDOWS: usize = 2;
-/// Row windows that must fail the cross checks around one point before it is retried.
-const ENLARGED_SUPPORT: usize = 8;
-/// Crops around the strongest clusters of small bullseye windows that failed the cross
-/// checks, away from `results`: each reaches the 15 modules (about 19 ring pitches)
-/// that the symbol spans around its bullseye, with a margin.
-fn enlarged_windows(near: &[Center], results: &[Detection], w: usize, h: usize) -> Vec<[usize; 4]> {
-    let mut windows: Vec<[usize; 4]> = Vec::new();
-    for c in near.iter().take_while(|c| c.support >= ENLARGED_SUPPORT) {
-        let reach = c.sx / 4. * 24.;
-        let covered = |[x, y]: [f32; 2]| (x - c.x).abs() < reach && (y - c.y).abs() < reach;
-        if windows.len() == ENLARGED_WINDOWS
-            || windows.iter().any(|window| {
-                covered([window[0] + window[2], window[1] + window[3]].map(|v| usize_f32(v) / 2.))
-            })
-            || results.iter().any(|d| covered(regions::center(&d.polygon)))
+    let mut near = Clusters::new(w, h);
+    let (mut results, limited) = find(w, h, regions, images, &mut near);
+    let mut near = near.means;
+    near.retain(|(_, support)| mode > 0 && *support >= ENLARGED_SUPPORT);
+    near.sort_by_key(|(_, support)| std::cmp::Reverse(*support));
+    let mut searched: Vec<[f32; 2]> = Vec::new();
+    for ([x, y, pitch], _) in near {
+        // A symbol spans 15 modules, about 19 pitches, to each side of its bullseye.
+        let reach = pitch * 24.;
+        let reads = results.iter().map(|read| regions::center(&read.polygon));
+        let mut known = reads.chain(searched.iter().copied());
+        if searched.len() == ENLARGED_CROPS
+            || known.any(|[a, b]| (a - x).abs() < reach && (b - y).abs() < reach)
         {
             continue;
         }
-        let low = |v: f32| f32_usize((v - reach).max(0.));
-        let high = |v: f32, limit: usize| f32_usize(v + reach).min(limit);
-        let window = [low(c.x), low(c.y), high(c.x, w), high(c.y, h)];
-        if window[2] > window[0] + 8 && window[3] > window[1] + 8 {
-            windows.push(window);
-        }
+        searched.push([x, y]);
+        let [left, top] = [x, y].map(|center| f32_usize((center - reach).max(0.)));
+        let width = f32_usize(x + reach).min(w) - left;
+        let height = f32_usize(y + reach).min(h) - top;
+        let crop = [left, top, width, height];
+        let (large, width, height) = resample::enlarge(images.gray(), w, h, crop, 2);
+        let mut large = binarization::Images::new(&large, width, height);
+        let unused = &mut regions::Regions::default();
+        let near = &mut Clusters::new(width, height);
+        let (reads, _) = find(width, height, unused, &mut large, near);
+        let [left, top] = [left, top].map(usize_f32);
+        results.extend(reads.into_iter().map(|read| Detection {
+            polygon: read.polygon.map(|[x, y]| [left + x / 2., top + y / 2.]),
+            ..read
+        }));
     }
-    windows
+    (results, limited)
 }
-/// Reads of the crop `window` of the frame, detected enlarged [`ENLARGE`] times and
-/// mapped back to frame coordinates.
-fn enlarged_reads(gray: &[u8], w: usize, h: usize, window: [usize; 4]) -> Vec<Detection> {
-    let [x0, y0, x1, y1] = window;
-    let (large, width, height) = resample::enlarge(gray, w, h, [x0, y0, x1 - x0, y1 - y0], ENLARGE);
-    let mut regions = regions::Regions::default();
-    let mut images = binarization::Images::new(&large, width, height);
-    let (mut reads, _) = detect_with(width, height, &mut regions, &mut images, None);
-    let scale = usize_f32(ENLARGE);
-    let origin = [x0, y0].map(usize_f32);
-    for read in &mut reads {
-        for point in &mut read.polygon {
-            *point = [origin[0] + point[0] / scale, origin[1] + point[1] / scale];
-        }
-    }
-    reads
-}
-/// The corners in the frame of the symbol whose finder lies as `t` maps it.
-fn outline(t: &[f32; 6]) -> [[f32; 2]; 4] {
-    [
-        [-14.5, -14.433_757],
-        [15.5, -14.433_757],
-        [15.5, 14.433_757],
-        [-14.5, 14.433_757],
-    ]
-    .map(|[x, y]| point(t, x, y))
-}
-/// [`detect`] without the enlarged retries; records the small bullseye windows that
-/// failed the cross checks in `near`.
-fn detect_with(
+/// The symbols of [`detect`] without enlarged crops. Adds the places of small bullseyes that
+/// only a row shows to `near`.
+fn find(
     w: usize,
     h: usize,
     regions: &mut regions::Regions,
     images: &mut binarization::Images<'_>,
-    mut near: Option<&mut Clusters<4>>,
+    near: &mut Clusters<3>,
 ) -> (Vec<Detection>, bool) {
     let mut results: Vec<Detection> = Vec::new();
     let mut limited = false;
     let template = template();
-    let gray = images.gray();
+    let gray = Gray::new(images.gray(), w, h);
     let mut refined = Refinements::default();
     for mode in 0..4 {
         if images.is_duplicate(mode) {
             continue;
         }
-        let (bits, row_cache) = images.get_with_runs(mode);
-        let (centers, cut) = centers_with_rows(bits, w, h, row_cache, near.as_deref_mut());
-        limited |= cut;
-        limited |= centers.len() > 32;
+        let (dark, row_cache) = images.get_with_runs(mode);
+        let image = Bits { dark, w, h };
+        let (centers, cut) = centers_with_rows(image, row_cache, near);
+        limited |= cut || centers.len() > 32;
         for c in centers.into_iter().take(32) {
-            if results.iter().any(|d| {
-                let center = regions::center(&d.polygon);
-                (center[0] - c.x).hypot(center[1] - c.y) < c.sx * 4.
-            }) {
+            let read = |d: &Detection| {
+                let [x, y] = regions::center(&d.polygon);
+                (x - c.x).hypot(y - c.y) < c.sx * 4.
+            };
+            if results.iter().any(read) {
                 continue;
             }
-            let Some(fitted) = ellipse(bits, w, h, &c) else {
+            let Some(fitted) = ellipse(image, &c) else {
                 continue;
             };
-            // Shape times rotation gives any affine map of the circular finder. The fit
-            // follows tilted symbols; on small ones its noisy ring edges can be a little
-            // off, so the axis-aligned shape is tried after it.
-            'shapes: for [sa, sb, sd] in [fitted, [c.sx, 0., c.sy]] {
-                let mut candidates = Vec::new();
-                for angle in 0..360 {
-                    let a = f64_f32(f64::from(angle)).to_radians();
-                    let (sin, cos) = a.sin_cos();
-                    for scale in [0.94, 0.97, 1., 1.03, 1.06] {
-                        let t = [
-                            (sa * cos + sb * sin) * scale,
-                            (sb * cos - sa * sin) * scale,
-                            c.x,
-                            (sb * cos + sd * sin) * scale,
-                            (sd * cos - sb * sin) * scale,
-                            c.y,
-                        ];
-                        let error = score(bits, w, h, &t, &template);
-                        if error <= 5 {
-                            candidates.push((error, t));
-                        }
-                    }
-                }
-                candidates.sort_by_key(|c| c.0);
-                limited |= candidates.len() > 32;
-                candidates.truncate(32);
-                for &(error, t) in candidates.iter().filter(|c| c.0 <= 2) {
-                    regions.add(
-                        Format::MaxiCode,
-                        outline(&t),
-                        1. - usize_f32(error) / usize_f32(template.len()),
-                        c.support,
-                    );
+            // The fit follows tilted symbols; on small ones its noisy ring edges can be a
+            // little off, so the axis-aligned shape is tried after it.
+            for shape in [fitted, [c.sx, 0., c.sy]] {
+                let (starts, cut) = starts(image, &c, shape, &template);
+                limited |= cut;
+                for (error, t) in starts.iter().filter(|start| start.0 <= 2) {
+                    let score = 1. - usize_f32(*error) / usize_f32(template.len());
+                    regions.add(Format::MaxiCode, outline(t), score, c.support);
                 }
                 // Every start as the finder has it before the first one is refined.
-                for (refine, &(error, t)) in [false, true]
-                    .into_iter()
-                    .flat_map(|refine| candidates.iter().map(move |c| (refine, c)))
-                {
-                    let read = if !refine {
-                        maxicode::decode_matrix(&sample(bits, w, h, &t, [0., 0.]))
-                    } else if error <= 2 && refined.admit(&c, &t) {
-                        gray_read(gray, w, h, &t, mode >= 2).or_else(|| {
-                            if !maxicode::primary_corrects(&sample(bits, w, h, &t, [0., 0.])) {
-                                return None;
-                            }
-                            perspective_grid().find_map(|tilt| {
-                                maxicode::decode_matrix(&sample(bits, w, h, &t, tilt))
-                            })
-                        })
-                    } else {
-                        None
-                    };
-                    if let Some(read) = read {
-                        results.push(Detection::from_payload(
-                            Format::MaxiCode,
-                            read,
-                            outline(&t),
-                            c.support,
-                        ));
-                        break 'shapes;
-                    }
+                let plain = |(_, t): &(usize, [f32; 6])| {
+                    Some((maxicode::decode_matrix(&sample(image, t))?, *t))
+                };
+                let read = starts.iter().find_map(plain).or_else(|| {
+                    let mut starts = starts.iter().filter(|start| start.0 <= 2);
+                    starts.find_map(|(_, t)| {
+                        let read = refined.admit(&c, t).then(|| gray_read(gray, t, mode >= 2));
+                        Some((read??, *t))
+                    })
+                });
+                if let Some((read, t)) = read {
+                    results.push(Detection::from_payload(
+                        Format::MaxiCode,
+                        read,
+                        outline(&t),
+                        c.support,
+                    ));
+                    break;
                 }
             }
         }
     }
     (results, limited)
+}
+/// The affine maps of the circular finder at `center`, `shape` times a rotation and a scale, under
+/// which the `template` fits: the best 32 with their errors, and whether there are more.
+fn starts(
+    image: Bits<'_>,
+    center: &Center,
+    [a, b, d]: [f32; 3],
+    template: &[([f32; 2], bool)],
+) -> (Vec<(usize, [f32; 6])>, bool) {
+    let mut starts = Vec::new();
+    for angle in 0..360u16 {
+        let (sin, cos) = f32::from(angle).to_radians().sin_cos();
+        for scale in [0.94, 0.97, 1., 1.03, 1.06] {
+            let t = [
+                (a * cos + b * sin) * scale,
+                (b * cos - a * sin) * scale,
+                center.x,
+                (b * cos + d * sin) * scale,
+                (d * cos - b * sin) * scale,
+                center.y,
+            ];
+            starts.extend(score(image, &t, template).map(|error| (error, t)));
+        }
+    }
+    starts.sort_by_key(|start| start.0);
+    let more = starts.len() > 32;
+    starts.truncate(32);
+    (starts, more)
 }
 
 #[cfg(test)]
@@ -883,7 +628,8 @@ mod bounded_work_tests {
     use crate::multiformat::take_finder_work;
     fn centers(bits: &[bool], w: usize, h: usize) -> (Vec<Center>, bool) {
         let rows = binarization::RowOffsets::new(bits, w, h);
-        centers_with_rows(bits, w, h, &rows, None)
+        let image = Bits { dark: bits, w, h };
+        centers_with_rows(image, &rows, &mut Clusters::new(w, h))
     }
     /// Whether a texture pixel is dark.
     type Texture = fn(usize, usize) -> bool;
@@ -922,7 +668,12 @@ mod bounded_work_tests {
             sy: pitch,
             support: 1,
         };
-        let shape = ellipse(&bits, 200, 200, &center).expect("fitted");
+        let image = Bits {
+            dark: &bits,
+            w: 200,
+            h: 200,
+        };
+        let shape = ellipse(image, &center).expect("fitted");
         for (got, want) in shape.iter().zip([xx, xy, yy].map(|v| v * 5.)) {
             assert!((got - want).abs() < 0.15, "{shape:?}");
         }
@@ -940,7 +691,12 @@ mod bounded_work_tests {
             sy: 5.,
             support: 1,
         };
-        assert_eq!(ellipse(&bits, 200, 200, &center), None);
+        let image = Bits {
+            dark: &bits,
+            w: 200,
+            h: 200,
+        };
+        assert_eq!(ellipse(image, &center), None);
     }
     #[test]
     fn light_symbols_have_the_matrix_of_dark_ones() {
@@ -948,7 +704,7 @@ mod bounded_work_tests {
         let modules: Vec<bool> = (0..990).map(|i| i * i % 7 < 3).collect();
         let mut dark = vec![230u8; w * h];
         for (i, _) in modules.iter().enumerate().filter(|(_, set)| **set) {
-            let [x, y] = cell(i / 30, i % 30).map(|v| f32_usize(v * 6. + 120.));
+            let [x, y] = cell(i).map(|v| f32_usize(v * 6. + 120.));
             for row in y - 2..=y + 2 {
                 dark[row * w + x - 2..=row * w + x + 2].fill(20);
             }
