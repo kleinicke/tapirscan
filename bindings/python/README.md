@@ -2,46 +2,260 @@
 
 <!-- mcp-name: io.github.kleinicke/tapirscan-barcode-mcp -->
 
-`scan(image)` returns every decoded barcode: `result.values` gives the decoded
-strings and `result.barcodes` pairs each one with its `format` and source-image
-`polygon` / `rect`. Both are empty when nothing is decoded.
-
-[Try the live demo](https://tapirscan.dev) · [Quick start](#quick-start) · [Functions](#functions) · [All options](#all-options) · [Results](#results) · [API reference](https://tapirscan.dev/docs/python/api/)
-
-```python
-import tapirscan
-
-result = tapirscan.scan(image)
-print(result.values)
-for barcode in result.barcodes:
-    print(barcode.text, barcode.format, barcode.rect)
-```
-
-`image` can be a Pillow image, a NumPy array or a PyTorch tensor. Use `inspect`
-instead of `scan` for timing, unread regions and diagnostics.
-
-## Installation
-
-Python 3.10+ is required. Platform wheels bundle the native library with every
-effort mode, for Linux (glibc 2.28+, or musl 1.2+ such as Alpine) and macOS 11+
-on x86_64 and ARM64, and for Windows on x64 and ARM64:
+Read barcodes and QR codes from photos, scans and video frames, and write them.
 
 ```sh
 pip install tapirscan
 ```
 
-Building wheels from source requires a full checkout and a matching native
-library with its `native-build.json` sidecar. See
-[development](https://github.com/kleinicke/tapirscan/blob/main/docs/DEVELOPMENT.md#install-local-packages) for build commands
-and using a prebuilt library through `TAPIRSCAN_NATIVE_DIR`.
+```python
+import tapirscan
+
+for barcode in tapirscan.scan("label.jpg"):
+    print(barcode.format, barcode.text)
+```
+
+`scan` takes a path, the bytes of an image file, an open file, a Pillow image, a NumPy
+array or a PyTorch tensor. It returns a sequence of barcodes, empty if none was read.
+
+[Try the live demo](https://tapirscan.dev) · [Quick start](#quick-start) · [Images](#image-input) · [Results](#results) · [Options](#options) · [Formats](#supported-formats) · [API reference](https://tapirscan.dev/docs/python/api/)
+
+## Installation
+
+Python 3.10+ is required. Platform wheels bundle the native library, for Linux (glibc
+2.28+, or musl 1.2+ such as Alpine) and macOS 11+ on x86_64 and ARM64, and for Windows
+on x64 and ARM64. Pillow, which reads the image files, is installed with the package.
+NumPy and PyTorch are optional.
+
+To build a wheel from source, see
+[development](https://github.com/kleinicke/tapirscan/blob/main/docs/DEVELOPMENT.md#install-local-packages).
 
 Switching from [pyzbar](https://github.com/kleinicke/tapirscan/blob/main/docs/MIGRATING_FROM_ZBAR.md) or
-[zxing-cpp](https://github.com/kleinicke/tapirscan/blob/main/docs/MIGRATING_FROM_ZXING.md): see the migration guides.
+[zxing-cpp](https://github.com/kleinicke/tapirscan/blob/main/docs/MIGRATING_FROM_ZXING.md)? There are migration guides, also for
+[Tapirscan 1.8 and older](https://github.com/kleinicke/tapirscan/blob/main/docs/API_MIGRATION.md#python).
+
+## Quick start
+
+The result is a sequence, so `if`, `len` and `[0]` work:
+
+```python
+result = tapirscan.scan("label.jpg", formats=["QRCode", "EAN13"])
+if result:
+    barcode = result[0]
+    print(barcode.text, barcode.rect, barcode.polygon)
+```
+
+`scan_many` uses all CPU cores and yields the results in the order of the images:
+
+```python
+from pathlib import Path
+
+paths = sorted(Path("labels").glob("*.jpg"))
+for path, result in zip(paths, tapirscan.scan_many(paths)):
+    print(path.name, result.texts)
+```
+
+A `Scanner` keeps its options for many scans, and several threads can share it:
+
+```python
+scanner = tapirscan.Scanner("low", formats=["EAN13", "QRCode"])
+for frame in frames:
+    print(scanner.scan(frame).texts)
+```
+
+A web service gets files that may be anything. `ImageError`, a `ValueError`, says that one
+can't be scanned, and `as_dict` gives values for JSON:
+
+```python
+try:
+    response = tapirscan.scan(upload).as_dict()
+except tapirscan.ImageError as error:
+    response = {"error": str(error)}
+```
+
+In a shell, `tapirscan label.jpg` prints every barcode; see [command line](#command-line).
+
+## Image input
+
+| Image                                     | Notes                                                                                                                                             |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Path, `bytes` of a file, open binary file | Every type that Pillow reads; first page or frame only. A photo is turned upright as its EXIF data say, and all coordinates belong to that image. |
+| Pillow image                              | Scanned as it is. `ImageOps.exif_transpose(image)` turns a photo upright.                                                                         |
+| NumPy array, PyTorch tensor and the like  | See [array and tensor inputs](#array-and-tensor-inputs).                                                                                          |
+| `PixelImage(data, width=640, height=480)` | Raw 8-bit pixels, row by row; `channels` is 1 (gray, the default), 3 or 4, and `stride` the number of bytes from row to row.                      |
+
+An image has 3 to 65,535 pixels per side and at most 256 megapixels. Above 32 megapixels a
+reduced copy is scanned, so small barcodes may be missed.
+
+### OpenCV
+
+OpenCV frames have their channels in the order BGR:
+
+```python
+result = tapirscan.scan(cv2.imread("label.jpg"), color_order="BGR")
+```
+
+For a camera or a video file, use one scanner. It needs only the gray image, which OpenCV
+makes fastest:
+
+```python
+scanner = tapirscan.Scanner("low", formats=["EAN13", "QRCode"])
+capture = cv2.VideoCapture(0)  # or "clip.mp4"
+while True:
+    ok, frame = capture.read()
+    if not ok:
+        break
+    for barcode in scanner.scan(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)):
+        print(barcode.text, barcode.rect)
+```
+
+### TIFF with tifffile
+
+`tapirscan.scan("label.tif")` reads the first page. This reads every page:
+
+```python
+from PIL import Image, ImageSequence
+
+with Image.open("label.tif") as file:
+    pages = (page.copy() for page in ImageSequence.Iterator(file))
+    results = list(tapirscan.scan_many(pages))
+```
+
+For types that Pillow doesn't know, scan the array:
+
+```python
+result = tapirscan.scan(tifffile.imread("label.tif", key=0))
+```
+
+### PyTorch tensors
+
+```python
+result = tapirscan.scan(tensor)  # (channels, height, width) or (height, width)
+```
+
+The tensor may be on a GPU and need gradients; it and its graph stay as they are. Scanning
+runs on the CPU.
+
+### Array and tensor inputs
+
+- **Shape:** (height, width), (height, width, channels) or (channels, height, width), with
+  1, 3 or 4 channels. A leading batch axis of size one is dropped.
+- **Colors:** RGB or RGBA, whose alpha is ignored; `color_order="BGR"` for OpenCV.
+- **Values:** floats go from 0 (black) to 1 (white), integers from 0 to 255. Other values
+  are an `ImageError`, because they show that something is wrong.
+- **Other values:** give those of black and white, such as `value_range=(0, 4095)` for a
+  12-bit camera or `(-1, 1)` for a normalized tensor. What lies outside is then cut off.
+- **16-bit files** need no option: their values go from 0 to 65535.
+
+## Results
+
+`scan` returns a `ScanResult`, a sequence of `Barcode`. Two labels with the same text are
+two barcodes.
+
+| `ScanResult` | Meaning                                                  |
+| ------------ | -------------------------------------------------------- |
+| `texts`      | The text of every barcode, as a list.                    |
+| `barcodes`   | The barcodes as a tuple.                                 |
+| `image_size` | `ImageSize(width, height)` of the scanned image.         |
+| `as_dict()`  | Every field as values for JSON; `bytes` become integers. |
+
+| `Barcode`           | Meaning                                                                                                                  |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `text`, `format`    | The decoded text and its format. A format equals its name: `barcode.format == "QRCode"`.                                 |
+| `polygon`, `center` | The four corners and their mean as `Point(x, y)`, in pixels from the top left of the image.                              |
+| `rect`              | The upright `Rect(left, top, width, height)` around the corners. Its `box` suits Pillow: `image.crop(barcode.rect.box)`. |
+| `content`           | The fields of a [structured text](#structured-content), or None.                                                         |
+| `payload_bytes`     | The data bytes that `text` was made from, for most 2D formats; otherwise None.                                           |
+| `gs1`               | Whether the symbol marks its data as GS1; None if its format can't.                                                      |
+| `ean_add_on`        | The digits of the [EAN/UPC supplement](#eanupc-supplements).                                                             |
+| `support`           | Evidence for the read. The barcodes are sorted by it, highest first.                                                     |
+| `as_dict()`         | Every field and `rect` as values for JSON.                                                                               |
+
+The [reference](https://tapirscan.dev/docs/python/api/#barcode) also has the rarer fields:
+messages split over several symbols, the parts of a GS1 Composite, the start and stop
+characters of a Codabar, symbols that program a reader, and the ISO/IEC 15424
+[symbology identifier](https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md#symbology-identifiers) that serial scanners send.
+
+`support` is no probability, and formats count it differently, so the first barcode is not
+always the most reliable one. If you know what to expect, choose by format or text.
+
+Results can be pickled, and so can a `Scanner`.
+
+### Structured content
+
+`barcode.content` holds the fields of GS1, Wi-Fi, contact, payment and similar texts. It is
+a mapping from name to value:
+
+```python
+content = tapirscan.parse_content("WIFI:T:WPA;S:Cafe;P:secret;;")
+if content and content.kind == "WiFi":
+    print(content["ssid"], content.get("password"))
+```
+
+A name that occurs more than once stands for its first value; `content.get_all(name)` and
+`content.fields` have all of them. `parse_content` takes a text or a `Barcode`, and
+`gs1=True` reads a text as a GS1 element string. The kinds and names are listed in
+[structured content](https://github.com/kleinicke/tapirscan/blob/main/docs/CONTENT.md).
+
+### Undecoded regions
+
+`Scanner.inspect` scans like `scan` and returns an `InspectionResult`, which also has:
+
+| Field         | Meaning                                                                                                                                                                                      |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `undecoded`   | Places that look like barcodes but could not be read, each with a `polygon` and the likely `format` or None. Some are wrong, and an empty tuple does not prove that every barcode was found. |
+| `mode`        | The effort of the scan.                                                                                                                                                                      |
+| `elapsed_ms`  | Time of the native scan, without the image conversion.                                                                                                                                       |
+| `diagnostics` | The engine's own report as a dictionary. Its content can change in every release.                                                                                                            |
+
+### Errors
+
+| Exception                        | When                                                                                                 |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `ImageError`, a `ValueError`     | The image can't be scanned: unknown or damaged file, wrong shape, too large, or values out of range. |
+| `OSError`                        | The file can't be opened, such as a `FileNotFoundError`.                                             |
+| `ValueError`, `TypeError`        | An option has an unknown value, or the object is no image at all.                                    |
+| `ImportError`                    | The native library is missing or damaged.                                                            |
+| `RuntimeError`                   | The scanner was closed.                                                                              |
+| `ScannerError`, a `RuntimeError` | The native scanner failed, with its `status` and `message`.                                          |
+
+## Options
+
+`scan(image, ...)`, `scan_many(images, ...)` and `Scanner(...)` take the same options.
+`scanner.scan(image, ...)` takes those that describe the image, and `formats` for one scan.
+
+| Option              | Default    | Meaning                                                                                                                                                               |
+| ------------------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `formats`           | `"common"` | [What to look for](#supported-formats): a name, a group or a list of them.                                                                                            |
+| `mode`              | `"medium"` | The [effort](https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md#effort-levels): `"low"` is the fastest, `"high"` reads some codes that the others miss. |
+| `ean_add_on_policy` | `"ignore"` | `"read"` or `"require"` the [EAN/UPC supplement](#eanupc-supplements).                                                                                                |
+| `color_order`       | `"RGB"`    | `"BGR"` for arrays from OpenCV.                                                                                                                                       |
+| `value_range`       | None       | The values of black and white in [arrays](#array-and-tensor-inputs) and files of more than 8 bits.                                                                    |
+| `parallel`          | True       | Whether one scan may use several threads; the results are the same. Not for `scan_many`.                                                                              |
+| `workers`           | None       | `scan_many` only: the number of threads; None is one for each CPU.                                                                                                    |
+| `return_exceptions` | False      | `scan_many` only: yield the exception of an image that can't be scanned instead of raising it.                                                                        |
+
+`scan_first` takes the options of `scan` and returns one `Barcode`, the first one that is
+read, or None. Which one it is does not depend on its place in the image.
+
+### EAN/UPC supplements
+
+`ean_add_on_policy` says what to do with the small code of 2 or 5 digits beside an EAN or
+UPC:
+
+| Policy      | Behavior                                                                                         |
+| ----------- | ------------------------------------------------------------------------------------------------ |
+| `"ignore"`  | Decode the main barcode without reading its supplement.                                          |
+| `"read"`    | Try reading the two- or five-digit supplement; keep the main barcode if none is readable.        |
+| `"require"` | Return an EAN/UPC barcode only when its supplement is readable. Other formats remain unaffected. |
+
+`barcode.ean_add_on` has its digits; `text`, `polygon` and `rect` describe the main barcode.
+Reading supplements takes extra time.
 
 ## Supported formats
 
-All formats below are supported. A ✓ means the format is included in that
-keyword group; — means it is not included. `common` is the default.
+A ✓ means that the group contains the format. The default is `"common"`. Groups and names
+can be mixed, as in `formats=["retail", "QRCode"]`.
 
 <!-- BEGIN GENERATED FORMAT MATRIX -->
 <!-- Generated by scripts/generate_formats.py; do not edit. -->
@@ -95,521 +309,124 @@ keyword group; — means it is not included. `common` is the default.
 
 <!-- END GENERATED FORMAT MATRIX -->
 
-`Code32`, `PZN`, `MSIPlessey`, `Industrial25`, `Pharmacode`, `Code39Extended`, `IATA25`,
-`Matrix25`, `Datalogic25`, `Telepen`, `TelepenNumeric`, `Code11`, `MicroPDF417`, `RMQRCode`, `HanXin`,
-`DotCode` and the postal formats (`RM4SCC`, `KIX`, `AustraliaPost`, `JapanPost`,
-`IntelligentMail`, `Mailmark`, `KoreaPost`, `POSTNET`, `PLANET`) require explicit
-selection; no group includes them, even `all`. `GS1Composite` is in no group but
-`gs1`, which selects GS1's formats; add `DotCode` by name. See the [format guide](https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md)
-for variant details and EAN/UPC supplements.
-
-## Quick start
-
-Tapirscan has no image-library dependencies; install the ones your inputs need.
-
-### TIFF with tifffile
-
-```sh
-pip install tapirscan tifffile
-```
-
-```python
-import tifffile
-import tapirscan
-
-pixels = tifffile.imread("label.tif", key=0)  # NumPy array: first TIFF page
-result = tapirscan.scan(pixels)
-print(result.values)
-```
-
-This assumes an 8-bit grayscale or RGB image. Defaults are Medium effort and the
-`common` formats (EAN13, UPCA, EAN8, UPCE, Code128, Code39, ITF, QRCode and DataMatrix).
-
-### JPEG with Pillow
-
-```sh
-pip install tapirscan pillow
-```
-
-```python
-from PIL import Image
-import tapirscan
-
-with Image.open("label.jpg") as image:
-    result = tapirscan.scan(image, mode="high", formats="1D")
-
-for barcode in result.barcodes:
-    print(barcode.text, barcode.format, barcode.rect)
-```
-
-`formats="1D"` enables linear formats. `"retail"` selects EAN13, UPCA, EAN8
-and UPCE; `"common1D"` adds Code128, Code39 and ITF; `"common"` adds QRCode and
-DataMatrix; `"2D"`, `"gs1"` and `"all"` are also available. See
-[format and keyword-group matrix](https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md#format-matrix).
-
-Single formats can be given by name or as `tapirscan.BarcodeFormat` members,
-which editors complete: `formats=[tapirscan.BarcodeFormat.QR_CODE]`. Results
-carry the same members in `barcode.format`, and the writer accepts them too. Each
-member equals its name, so `barcode.format == "QRCode"` works as well.
-
-### PyTorch tensors
-
-```sh
-pip install tapirscan torch
-```
-
-```python
-import torch
-
-tensor = torch.from_numpy(pixels)  # the array from the TIFF example
-result = tapirscan.scan(tensor)
-print(result.values)
-```
-
-GPU tensors and tensors with `requires_grad=True` work directly: Tapirscan copies
-the pixels to CPU without changing your tensor or its autograd graph. Decoding
-runs on CPU. See [array and tensor inputs](#array-and-tensor-inputs).
+Formats without a ✓ are only read if you name them. DotCode, which can also hold GS1 data,
+is not in `gs1`: use `formats=["gs1", "DotCode"]`. `tapirscan.BarcodeFormat` has the same
+names for editors to complete, such as `BarcodeFormat.QR_CODE`, `tapirscan.FORMAT_GROUPS`
+maps each group to its formats, and `list(BarcodeFormat)` is every format. Variants are
+explained in the [format guide](https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md).
 
 ## Fast scanning
 
-- **Select only the formats you need.** Each enabled 2D format searches the whole
-  image; `formats="all"` is for exploration.
-- **Reuse a `Scanner`** for more than one image. Medium suits camera frames too:
-  `mode="low"` is faster per frame but reads fewer blurred and small codes.
-- **Inputs, cheapest first:** contiguous uint8 NumPy arrays (gray, then RGB,
-  then RGBA); uint8 tensors; float arrays and tensors (validated and rounded, on
-  several threads for large arrays); Pillow images (one `tobytes()` copy). CUDA
-  tensors are converted on the GPU and transferred once, so scan tensors where they
-  already are; moving a CPU tensor to the GPU only for scanning does not pay off for
-  uint8 and saves little for large float tensors. RGB and RGBA are turned to gray
-  once per scan, so do not convert them yourself; for OpenCV, see below.
-- **Large photos:** when the barcodes are large in the frame, let Pillow decode a
-  JPEG at reduced size before it loads: `image = Image.open(path)`, then
-  `image.draft("RGB", (image.width // 2, image.height // 2))`. A 12 MP photo with
-  `formats="all"` then scans several times faster. Check that your
-  smallest codes still read, and multiply coordinates by the factor to map them
-  back to the original.
-- **Batches:** `tapirscan.scan_many(images, ...)` scans on all CPU cores with one
-  scanner per thread, reading a generator only a few images ahead. It already
-  keeps every core busy, so its scanners run each scan on one thread
-  (`parallel=False`).
-- **Threads and servers:** scanning releases the GIL, so one scanner per thread
-  scales with CPU cores. Create one per worker thread,
-  for example with `threading.local()` or a `ThreadPoolExecutor` initializer. In
-  FastAPI and other async frameworks, scan in a sync endpoint or thread pool so the
-  event loop keeps running. With `multiprocessing`, create the scanner inside each
-  process. Scans with several formats also use extra threads internally; pass
-  `parallel=False` when you already run one scanner per core.
+- **Select only the formats you need.** Each 2D format searches the whole image;
+  `formats="all"` is for exploration.
+- **Use one `Scanner`** for more than one image. `mode="low"` is faster but reads fewer
+  blurred and small codes.
+- **Servers:** scans release the GIL, and those of one `Scanner` run at the same time.
+  Create it once, and pass `parallel=False` if your own threads keep the cores busy. In
+  `asyncio` code, scan in a thread, so that the event loop keeps running:
 
-```python
-import threading
-from concurrent.futures import ThreadPoolExecutor
+  ```python
+  result = await asyncio.to_thread(scanner.scan, image)
+  ```
 
-import tapirscan
+- **Arrays:** `uint8` is the fastest type, gray before RGB before RGBA. Tapirscan makes its
+  own gray image, so convert only BGR frames, as in the [OpenCV](#opencv) example.
+- **Large photos of large barcodes:** Pillow can decode a JPEG at half its size. Check that
+  your smallest codes still read; the coordinates are those of the smaller image:
 
-local = threading.local()
+  ```python
+  with Image.open(path) as image:
+      image.draft("RGB", (image.width // 2, image.height // 2))
+      result = tapirscan.scan(image)
+  ```
 
+See [fast end-to-end scanning](https://github.com/kleinicke/tapirscan/blob/main/docs/PERFORMANCE.md) for measured costs.
 
-def scan(image):
-    if not hasattr(local, "scanner"):
-        local.scanner = tapirscan.Scanner(formats=["EAN13", "QRCode"])
-    return local.scanner.scan(image).values
+## Command line
 
-
-with ThreadPoolExecutor() as pool:
-    results = list(pool.map(scan, images))
+```sh
+tapirscan label.jpg
+tapirscan --formats qrcode,retail --mode high *.jpg
+tapirscan --json label.jpg
+uvx tapirscan label.jpg  # without installing it
 ```
 
-In `asyncio` code, scan in a worker thread so the event loop keeps running:
-
-```python
-result = await asyncio.to_thread(scanner.scan, image)
-```
-
-See [fast end-to-end scanning](https://github.com/kleinicke/tapirscan/blob/main/docs/PERFORMANCE.md)
-for measured costs.
-
-## Functions
-
-```python
-# One image, with automatic cleanup:
-result = tapirscan.scan(image, mode="medium", formats=["EAN13"])
-
-# Reuse native initialization across images:
-with tapirscan.Scanner(mode="high", formats="1D") as scanner:
-    result = scanner.scan(image)
-    print(result.values)
-
-# Many images on all CPU cores, results in input order:
-results = tapirscan.scan_many(images, formats=["EAN13", "QRCode"])
-```
-
-Signatures (all settings are optional). `inspect` and `scanner.inspect` take the
-same arguments as their `scan` counterparts and return `InspectionResult`:
-
-```text
-scan(image, *, mode="medium", formats=None, ean_add_on_policy="ignore", parallel=None,
-     layout="auto", value_range="auto", color_order="RGB", library_dir=None) -> ScanResult
-Scanner(mode="medium", *, formats=None, ean_add_on_policy="ignore", parallel=None,
-        library_dir=None)
-scanner.scan(image, *, formats=None,
-             layout="auto", value_range="auto", color_order="RGB") -> ScanResult
-scanner.close()
-scan_many(images, *, mode="medium", formats=None, ean_add_on_policy="ignore",
-          parallel=False, layout="auto", value_range="auto", color_order="RGB",
-          library_dir=None, workers=None) -> list[ScanResult]
-```
-
-`scan_many` scans on `workers` threads (default: the CPU count), each with its own
-scanner, and returns results in input order. If an image fails, its error is
-raised after the other scans finish.
-
-Use the context manager or call `close()` in a `finally` block; repeated `close()`
-is safe and results stay valid afterwards. Calls on one scanner run one at a time;
-separate scanners can run concurrently ([threads and servers](#fast-scanning)).
-`scanner.mode` and `scanner.formats` are
-read-only; create another scanner to change effort. Per-call `formats` apply to
-that call only; `None` uses the scanner's selection. A scanner copies each image
-into a pixel buffer it reuses, as large as the largest image so far, until
-`close()`.
-
-## All options
-
-| Option              | Where                     | Default         | Meaning                                                                                                                                                    |
-| ------------------- | ------------------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mode`              | Creation / one-shot       | `"medium"`      | `"low"`, `"medium"`, `"high"`.                                                                                                                             |
-| `formats`           | Creation / scan           | common          | An identifier, `"retail"`, `"common1D"`, `"common"`, `"1D"`, `"2D"`, `"gs1"`, `"all"`, or a nonempty list/tuple of identifiers.                            |
-| `stop_after_first`  | Scan / inspect / one-shot | `False`         | Return at most one accepted barcode per image. Applies to each image in `scan_many`.                                                                       |
-| `ean_add_on_policy` | Creation / one-shot       | `"ignore"`      | `"ignore"`, `"read"`, `"require"`; see [supplements](#eanupc-supplements).                                                                                 |
-| `parallel`          | Creation / one-shot       | `None`          | Run one scan's formats on separate threads; results are identical. `None` is on unless `TAPIRSCAN_THREADS` is `0` or `1`. `scan_many` defaults to `False`. |
-| `layout`            | Scan, arrays/tensors only | `"auto"`        | `"HW"`, `"HWC"`, `"CHW"`; specify when the channel position is ambiguous.                                                                                  |
-| `value_range`       | Scan, arrays/tensors only | `"auto"`        | `"0_1"` or `"0_255"`. Auto uses [0,1] for floats and [0,255] for integers, independent of image contents.                                                  |
-| `color_order`       | Scan, arrays/tensors only | `"RGB"`         | `"BGR"` for OpenCV BGR/BGRA pixels. Grayscale is unaffected.                                                                                               |
-| `library_dir`       | Creation / one-shot       | Bundled library | Directory of a custom native build. Lookup order: this argument, `TAPIRSCAN_LIBRARY_DIR`, then the wheel's library.                                        |
-
-Effort modes tune every format; see
-[effort levels](https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md#effort-levels). Format group exports: `retail_formats`, `common_linear_formats`,
-`common_formats`, `linear_formats`, `matrix_formats`, `gs1_formats`, for lists such as
-`[*tapirscan.gs1_formats, "DotCode"]`. Resizing, cropping, rotation
-and camera capture are up to the caller.
-
-## Image input
-
-### Array and tensor inputs
-
-One HW/HWC/CHW image, optionally with a leading batch axis of size one, with 1, 3
-or 4 channels. NumPy views and noncontiguous tensors are accepted. Colors default
-to RGB/RGBA. Booleans become black/white. NaN, infinity and out-of-range values
-are rejected rather than clipped: scale higher-bit-depth intensities and undo
-mean/std normalization first. Floats stored in byte units need
-`value_range="0_255"`.
-
-Scanning always runs on the CPU. Large float NumPy arrays are converted on several
-threads. CUDA tensors are validated and converted to bytes on the GPU, so only the final
-8-bit pixels are transferred; MPS and other device tensors are copied to CPU first,
-which adds latency. Sparse, quantized, complex and meta tensors are rejected.
-
-### OpenCV
-
-```python
-import cv2
-import tapirscan
-
-image = cv2.imread("label.jpg")
-if image is None:
-    raise ValueError("Could not load label.jpg")
-result = tapirscan.scan(image, color_order="BGR")
-```
-
-OpenCV is not a dependency. `color_order="BGR"` does not modify your array; it
-reorders the channels in a copy. Converting with OpenCV is faster, especially for
-large frames: `scanner.scan(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY))`. For a camera or a video file
-(`cv2.VideoCapture("clip.mp4")`), reuse one scanner:
-
-```python
-capture = cv2.VideoCapture(0)
-with tapirscan.Scanner(mode="low", formats=["EAN13", "QRCode"]) as scanner:
-    while True:
-        ok, frame = capture.read()
-        if not ok:
-            break
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        for barcode in scanner.scan(gray).barcodes:
-            print(barcode.text, barcode.rect)
-```
-
-### Pillow
-
-Pillow `I`, `F` and `I;16*` images are read as intensities in [0,255], matching
-Pillow's usual conversion convention; scale higher-bit-depth images explicitly.
-`layout`, `value_range` and `color_order` do not apply to Pillow images.
-
-### Raw pixels
-
-```python
-image = tapirscan.PixelImage(pixels, width=640, height=480, channels=3)
-result = tapirscan.scan(image)
-```
-
-`pixels` contains decoded bytes, not a JPEG/PNG file.
-
-| `PixelImage` field | Default                | Meaning                                                  |
-| ------------------ | ---------------------- | -------------------------------------------------------- |
-| `data`             | Required, positional   | `bytes`, `bytearray`, or a contiguous byte `memoryview`. |
-| `width`, `height`  | Required, keyword-only | Integer dimensions, at least 3 pixels each.              |
-| `channels`         | `1`                    | 1 grayscale, 3 RGB, 4 RGBA. Alpha is ignored.            |
-| `stride`           | `width * channels`     | Bytes between row starts. Larger values allow padding.   |
-
-Storage must cover `(height - 1) * stride + width * channels` bytes.
-
-### Limits
-
-Images above 32 megapixels are scanned as a reduced copy; results stay in source
-coordinates, but barcodes that are small in such an image may be missed. Images may have
-at most 65,535 pixels per side, 256 megapixels and 1 GiB of pixel data; this is checked
-before any conversion or device transfer. Coordinates start at the top left. If you
-resize before scanning, map coordinates back when drawing on the original.
-
-## Results
-
-`scan` returns a `ScanResult`; `inspect` returns an `InspectionResult` with the
-same fields plus the ones marked _inspect_. Results are immutable.
-
-| Field/method                    | Meaning                                                                                                                    |
-| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `result.values`                 | List of decoded strings, one per barcode.                                                                                  |
-| `result.barcodes`               | Tuple of immutable `Barcode` objects.                                                                                      |
-| `result.best`                   | Highest-support barcode (first on ties), or None.                                                                          |
-| `result.as_dict()`              | JSON-compatible dictionary of the public fields, without diagnostics.                                                      |
-| `result.image`                  | _inspect_: `ImageSize(width, height)` of the supplied pixels.                                                              |
-| `result.mode`                   | _inspect_: effort mode used.                                                                                               |
-| `result.elapsed_ms`             | _inspect_: native scan time, excluding image conversion.                                                                   |
-| `result.undecoded`              | _inspect_: [regions without a decode](#undecoded-regions).                                                                 |
-| `result.diagnostics`            | _inspect_: [engine evidence](#diagnostics).                                                                                |
-| `barcode.text`, `.format`       | Decoded text and format identifier.                                                                                        |
-| `barcode.polygon`               | Tuple of four `Point(x, y)` source-image coordinates.                                                                      |
-| `barcode.rect`                  | Enclosing integer `Rect(left, top, width, height)`.                                                                        |
-| `barcode.support`               | Reader-specific ranking evidence used by `best`.                                                                           |
-| `barcode.payload_bytes`         | Decoded payload bytes, when available; otherwise None.                                                                     |
-| `barcode.gs1`                   | GS1 indicator, or None if not supplied by the reader.                                                                      |
-| `barcode.reader_initialization` | Data Matrix, PDF417, Aztec, MaxiCode, Code 128 reader-initialization flag; None for others.                                |
-| `barcode.structured_append`     | `StructuredAppend(index, count, id, parity)`, or None; index is one-based.                                                 |
-| `barcode.ean_add_on`            | EAN/UPC supplement, with `ean_add_on_policy` `"read"` or `"require"`.                                                      |
-| `barcode.codabar_start_stop`    | Codabar start and stop characters, such as `"AB"`, which `text` omits; None otherwise.                                     |
-| `barcode.composite`             | `Composite(linear_format, linear_length)` for GS1 Composite reads: the linear part at the start of `text`; None otherwise. |
-| `barcode.symbology_identifier`  | [ISO/IEC 15424 identifier][identifiers], such as `"]C1"`; None for formats without one.                                    |
-| `barcode.content`               | [Structured content](#structured-content) of `text`, or None for plain text.                                               |
-
-[identifiers]: https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md#symbology-identifiers
-
-Separate labels with the same value stay separate entries. `barcode.as_dict()`
-exports a single read, and `json.dumps(result.as_dict())` works directly.
-Each exported barcode has a `content` entry, `{"kind", "fields": [{"name",
-"value"}]}` or `None` for plain text. Results pickle and export without the
-native library.
-
-`support` is an uncalibrated, reader-specific ranking heuristic, not a
-probability, and is not comparable across formats. In a mixed-format image,
-`best` is therefore not necessarily the most reliable read; select by format or
-payload when your application knows what it expects. Checksums reduce
-wrong reads but cannot rule them out.
-
-`payload_bytes` is supplied by QR Code, Micro QR, Data Matrix, Aztec, PDF417 and MaxiCode, and by
-the Code 39 variants (`Code32`, `PZN`, `Code39Extended`) as the raw Code 39 text.
-It holds decoded data bytes before character-set interpretation, not raw
-codewords; Aztec Rune gives its value as decimal ASCII. Encoding `text` as UTF-8
-does not reconstruct these bytes.
-
-Exported types include `ScanResult`, `InspectionResult`, `Barcode`, `Format`,
-`BarcodeFormat`, `FormatSelection`, `Mode`, `Layout`, `ValueRange`, `ColorOrder`,
-`ImageInput` and `PixelImage`. The package includes `py.typed`.
-
-## Structured content
-
-`barcode.content` holds the named fields of GS1, Wi-Fi, contact, payment and
-similar payloads, or `None` for plain text. Scanning parses it, a few
-microseconds per decoded barcode. `tapirscan.parse_content(text)` parses any
-`str`, and `gs1=True` reads it as a GS1 element string.
-
-```python
-content = barcode.content  # or tapirscan.parse_content(text, gs1=True)
-if content and content.kind == "GS1":
-    gtin, expiry = content.get("01"), content.get("17")
-```
-
-Kinds and fields: [structured content](https://github.com/kleinicke/tapirscan/blob/main/docs/CONTENT.md).
-
-## EAN/UPC supplements
-
-Set `ean_add_on_policy` when creating a scanner or calling one-shot `scan` or `inspect`.
-
-| Policy      | Behavior                                                                                         |
-| ----------- | ------------------------------------------------------------------------------------------------ |
-| `"ignore"`  | Decode the main barcode without reading its supplement.                                          |
-| `"read"`    | Try reading the two- or five-digit supplement; keep the main barcode if none is readable.        |
-| `"require"` | Return an EAN/UPC barcode only when its supplement is readable. Other formats remain unaffected. |
-
-The supplement appears in `barcode.ean_add_on`; `barcode.text` is the main payload,
-and `polygon` and `rect` describe the main barcode. Reading supplements adds
-decoding work. Retail reads rejected by `"require"` appear in `result.undecoded`.
-
-## Undecoded regions
-
-`inspect` results list `undecoded` regions: localized proposals without an
-accepted decode, each with a source-image `polygon` and a `format` hint
-(`"Unknown"` when unavailable). They can overlap or be false candidates, and an
-empty list does not prove that every barcode was found.
-
-## Diagnostics
-
-```python
-report = tapirscan.inspect(image)
-regions = report.diagnostics.regions
-if regions is not None:
-    print(regions.proposals, regions.search_windows, regions.candidates)
-```
-
-`proposals` and `search_windows` are None when a reader does not expose them, and
-empty tuples when it found nothing. `report.diagnostics.barcodes` lists per-read
-evidence; region types are in `tapirscan.results`. `report.diagnostics.to_raw_dict()`
-returns the engine's own JSON evidence, whose fields vary by reader and may change between
-releases. Candidate indices inside a recovery crop are local to that crop, not
-identifiers for tracking between frames.
-
-## Errors
-
-Invalid input raises `ValueError` or `TypeError`. Native failures raise
-`ScannerError` with a message, the native `.status` number and a `.code` shared
-with JavaScript: `"invalid_input"`, `"disposed"` or `"engine"`.
-Scanning after `close()` raises `RuntimeError`. A custom native library from
-`library_dir` must implement native ABI 8; mismatches are reported with
-rebuild instructions.
+Each barcode is one line with its format and text, separated by a tab, after the file name
+if there are several files. Backslashes and control characters in the text are escaped;
+`--json` prints one JSON object for each file, with the exact text and every field, or
+with an `error` if the file can't be scanned. `-` reads the standard input. The exit status is 0 if a barcode was read, 1 if none was and 2
+after an error. `python -m tapirscan` is the same command.
 
 ## Generating barcodes
 
-`tapirscan.write` encodes every format the scanner reads with a separate native
-library that platform wheels bundle next to the scanner.
+`tapirscan.write` writes every format that the scanner reads:
 
 ```python
-from tapirscan.write import Code, RandomCode, encode, image, random_scene, scene, svg
+from tapirscan.write import image, svg
 
-doc = svg("QRCode", "https://example.com", module_size=4)
-img = image("EAN13", "400638133393", module_size=2.5)  # gray; channels=4 for RGBA
-pixels = img.pixel_image()  # scan it with tapirscan.scan(pixels)
-grid = encode("DataMatrix", "Tapirscan", shape="rectangular")
-rows = grid.grid()  # one bytes object per row, 1 = dark
-# Physical size and a pixel border; colors take RRGGBB or RRGGBBAA.
-img = image("QRCode", "https://example.com", module_mm=0.5, dpi=254, padding=10)
+label = image("EAN13", "400638133393", module_size=3, human_readable=True)
+label.save("label.png")
+
+page = svg("QRCode", "https://example.com", foreground="1a3a6b")
 ```
 
-A `str` with non-ASCII characters is written with ECI 26 (UTF-8), in Code 128
-as ISO 8859-1; `bytes` are written as given. See
-[non-ASCII text](https://github.com/kleinicke/tapirscan/blob/main/docs/GENERATING_BARCODES.md#non-ascii-text).
+`image` returns a `WrittenImage` with `save` (PNG), `to_pil`, `to_numpy` and its `width`,
+`height` and `data`. Jupyter shows it, and `tapirscan.scan(label)` reads it back. `encode`
+returns the plain grid of modules.
+A payload or option that the format can't carry raises `WriteError`, a `ValueError` whose
+`code` is the same in every language; nothing is changed silently.
 
-`scene` places several codes, also of different formats, on one canvas with
-seeded distortions and returns ground truth for each:
+Sizes can be physical, as in `image("QRCode", text, module_mm=0.5, dpi=300)`, or exact, as
+in `width=400`. QR Codes can have rounded shapes, colors and a logo; `verify` draws a code
+small, tilted and blurred and reads it back, which is a check of the artwork, not of the
+phones that will read it.
+
+`payload` builds the texts of common QR Codes and checks their fields: `url`, `wifi`,
+`vcard`, `mecard`, `mailto`, `matmsg`, `tel`, `sms`, `geo`, `event`, `epc` (Girocode),
+`swiss_qr` and `upn_qr`:
 
 ```python
+from tapirscan.write import payload
+
+login = payload.wifi(ssid="Cafe", password="correct horse", security="WPA")
+image("QRCode", login).save("wifi.png")
+```
+
+### Test images
+
+`scene` draws codes onto a canvas with the distortions you give and returns the exact place
+and text of each, to test readers:
+
+```python
+from tapirscan.write import Code, scene
+
 sample = scene(
     1280,
     720,
     [
-        Code(
-            "QRCode", "hello", at=(400, 360), module_size=4, rotate=20, tilt=(15, -10)
-        ),
+        Code("QRCode", "hello", at=(400, 360), rotate=20, tilt=(15, -10)),
         Code("EAN13", "400638133393", at=(900, 360), module_size=2, curve=30),
     ],
-    seed=7,
     background={"type": "clutter"},
     effects={"blur": 0.8, "noise": 4, "jpeg_quality": 70},
 )
+sample.image.save("test.png")
 for truth in sample.codes:
-    print(truth.format, truth.text, truth.corners, truth.module_size)
+    print(truth.format, truth.text, truth.corners)
 ```
 
-`scene` draws exactly what you give it (every code needs `at`; `channels=4`
-gives RGBA). `random_scene` draws the options you leave open from the `seed`
-(an int or decimal digits) and returns an exact `RandomScene`; an option can be
-a number, `"auto"` or a `(lo, hi)` range:
+`random_scene` draws the options you leave open from a `seed`, the same ones every time, and
+returns the exact scene:
 
 ```python
-exact = random_scene(
-    1280,
-    720,
-    [RandomCode("QRCode", "hello", module_size=4, curve=(10, 30))],
-    seed=7,
-)
+from tapirscan.write import RandomCode, random_scene
+
+exact = random_scene(1280, 720, [RandomCode("QRCode", "hello", curve=(10, 30))], seed=7)
 sample = exact.render()
 ```
 
-The canvas is plain white unless `background` says otherwise;
-`background={"type": "transparent"}` (with `channels=4`) gives an image with a
-real alpha channel.
-The scanner lays Pillow images on white and ignores the alpha of other pixels:
-`pixel_image()` composites it over white, and
-`flatten("RRGGBB")` over a color of your choice.
-
-`human_readable=True` (for `image`, `svg` and `Code`) draws the symbol's
-`printed` line in a built-in font and lengthens EAN/UPC guard bars
-(`guard_bars`); `asterisks=True` adds them around Code 39 text.
-
-QR Codes can be styled: `module_shape` (`"square"`, `"rounded"`, `"dots"`),
-`eye_shape` (`"square"`, `"rounded"`, `"circle"`), `eye_color` and `logo` (a
-`Logo(width, height, rgba, size=..., margin=..., round=...)` or a dict; it makes
-error correction level H unless you pass `ecc`). `verify("QRCode", data,
-**options)` draws the code at small sizes, tilted and blurred, reads each render
-with the scanner (loaded only then) and returns `VerifyResult(ok, passed, tried,
-failures, contrast, warnings)`; rounded or circle eyes add a warning because
-OpenCV-based readers do not read them. It is a self-check, not a replacement for testing on target
-phones; see
-[Styled QR codes](https://github.com/kleinicke/tapirscan/blob/main/docs/GENERATING_BARCODES.md#styled-qr-codes).
-
-`payload` builds the text of the common QR payloads, so you do not write the
-formats by hand. Each function validates its fields, escapes them for the format
-and returns the string to pass as the data of a `"QRCode"`; a value the format
-cannot carry raises `WriteError` (`"invalid_data"`, or `"invalid_option"` for a
-value of the wrong type) instead of being changed:
-
-```python
-from tapirscan.write import payload, svg
-
-wifi = payload.wifi(ssid="Cafe", password="correct horse", security="WPA")
-svg("QRCode", wifi)
-
-bill = payload.swiss_qr(
-    iban="CH4431999123000889012",
-    currency="CHF",
-    amount="2500.25",
-    reference="21 00000 00003 13947 14300 09017",
-    creditor={
-        "name": "Robert Schneider AG",
-        "street": "Rue du Lac",
-        "building_number": "1268",
-        "postal_code": "2501",
-        "town": "Biel",
-        "country": "CH",
-    },
-)
-svg("QRCode", bill, variant="SwissQR", swiss_cross=True)
-```
-
-The builders are `url`, `wifi`, `vcard`, `mecard`, `mailto`, `matmsg`, `tel`,
-`sms`, `geo`, `event`, `epc` (Girocode), `swiss_qr` and `upn_qr`. The variants
-`"EPCQR"`, `"SwissQR"` and `"UPNQR"` fix error correction level M and check the
-size limit and the start of the text; `swiss_cross=True` is an option of `svg` and
-`image` that adds the Swiss cross (7/46 of the code's side) to a `"SwissQR"` code.
-A bare string where a list is expected (`phones="+4412"`), a list where one value
-is expected and a lone surrogate are `WriteError`s. An unknown keyword argument is
-Python's own `TypeError` (JavaScript raises `WriteError` with `"invalid_option"`
-for an unknown option). See
-[QR payloads](https://github.com/kleinicke/tapirscan/blob/main/docs/GENERATING_BARCODES.md#qr-payloads).
-
-`sample.image` is a `WrittenImage` (`width`, `height`, `channels`, `data`). A
-rejected payload or option raises `WriteError` (a `ValueError`) with the
-encoder's message and a `.code` shared with JavaScript: `"invalid_data"`,
-`"data_too_long"`, `"invalid_option"`, `"unsupported"` or `"internal"`. Types are
-checked, not converted: `encode("QRCode", 5)` and `decoys=1.9` are errors. See
-[Generating barcodes](https://github.com/kleinicke/tapirscan/blob/main/docs/GENERATING_BARCODES.md) for every option.
+Every option is shown in [generating barcodes](https://github.com/kleinicke/tapirscan/blob/main/docs/GENERATING_BARCODES.md) and listed in the
+[API reference](https://tapirscan.dev/docs/python/api/write/).
 
 ## MCP server for AI assistants
 
@@ -673,20 +490,3 @@ shows what Tapirscan reads, not what every phone or handheld scanner reads.
 Tapirscan is dual-licensed under **MIT OR Apache-2.0**, at your option.
 See the [full license texts](https://tapirscan.dev/license/).
 Third-party components retain their own licenses and notices.
-
-## Scan sessions (preview)
-
-[Scan sessions](https://github.com/kleinicke/tapirscan/blob/main/docs/SCAN_SESSIONS.md) turn decoded results into a single scan
-or a counted list; the shared page describes their behavior.
-
-```python
-from tapirscan import ScanSession
-
-session = ScanSession(mode="list")
-for barcode in result.barcodes:
-    session.accept(barcode)
-# On an explicit "one more" action:
-session.accept("EAN13", "4006381333931", repeat=True)
-session.undo()
-entries = session.finish()
-```
