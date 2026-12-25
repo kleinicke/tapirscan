@@ -387,11 +387,14 @@ fn same_place(a: &Barcode, b: &Barcode) -> bool {
     overlap_quads(&a.polygon, &b.polygon).0 >= 0.5
 }
 
-/// Formats without a check character, whose readers can pass a misread of a symbol of
-/// another format.
-const UNCHECKED: [Format; 10] = [
+/// Formats without a check character, or with only a check digit in a Code 39 text, whose
+/// readers can pass a misread of a symbol of another format.
+const UNCHECKED: [Format; 13] = [
     Format::Codabar,
     Format::Code39,
+    Format::Code39Extended,
+    Format::Code32,
+    Format::Pzn,
     Format::Itf,
     Format::MsiPlessey,
     Format::Industrial25,
@@ -475,6 +478,22 @@ mod tests {
         let mut reads = vec![read("Code128", 0.), read("EAN8", 2.)];
         drop_misreads_of_checked(&mut reads);
         assert_eq!(reads.len(), 2);
+    }
+
+    #[test]
+    fn code_39_variants_are_dropped_like_code_39() {
+        for format in [
+            Format::Code39,
+            Format::Code39Extended,
+            Format::Code32,
+            Format::Pzn,
+        ] {
+            let mut reads = vec![barcode("A1b2", 0.), barcode("012345676", 2.)];
+            reads[0].format = Format::Code128;
+            reads[1].format = format;
+            drop_misreads_of_checked(&mut reads);
+            assert_eq!(reads.len(), 1, "{format:?}");
+        }
     }
 
     #[test]
