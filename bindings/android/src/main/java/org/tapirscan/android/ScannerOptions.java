@@ -9,31 +9,30 @@ import java.util.Set;
  * Scanner configuration; per-image settings live in {@link ScanOptions}.
  *
  * <p>{@code parallel} runs one scan's formats on separate threads; results are identical
- * either way. {@code null} follows the process default: on unless {@code TAPIRSCAN_THREADS}
- * is 0 or 1.
+ * either way. Use {@code false} when you already scan on several threads.
  */
 public final class ScannerOptions {
     private final Mode mode;
     private final Set<Format> formats;
     private final EanAddOnPolicy eanAddOnPolicy;
-    private final Boolean parallel;
+    private final boolean parallel;
 
     public ScannerOptions(
-            Mode mode, Set<Format> formats, EanAddOnPolicy eanAddOnPolicy, Boolean parallel) {
+            Mode mode, Set<Format> formats, EanAddOnPolicy eanAddOnPolicy, boolean parallel) {
         this.mode = Objects.requireNonNull(mode, "mode");
         this.eanAddOnPolicy = Objects.requireNonNull(eanAddOnPolicy, "eanAddOnPolicy");
         this.formats = copy(formats);
         this.parallel = parallel;
     }
 
-    /** Scanner configuration with the process-default threading. */
+    /** Scanner configuration with {@code parallel} on. */
     public ScannerOptions(Mode mode, Set<Format> formats, EanAddOnPolicy eanAddOnPolicy) {
-        this(mode, formats, eanAddOnPolicy, null);
+        this(mode, formats, eanAddOnPolicy, true);
     }
 
-    /** Medium effort, Common formats, ignored supplements and the process-default threading. */
+    /** Medium effort, Common formats, ignored supplements and {@code parallel} on. */
     public static ScannerOptions defaults() {
-        return new ScannerOptions(Mode.MEDIUM, Format.COMMON, EanAddOnPolicy.IGNORE, null);
+        return new ScannerOptions(Mode.MEDIUM, Format.COMMON, EanAddOnPolicy.IGNORE, true);
     }
 
     public Mode mode() {
@@ -48,8 +47,7 @@ public final class ScannerOptions {
         return eanAddOnPolicy;
     }
 
-    /** {@code null} when the process default applies. */
-    public Boolean parallel() {
+    public boolean parallel() {
         return parallel;
     }
 
@@ -83,7 +81,7 @@ public final class ScannerOptions {
         return mode == o.mode
                 && formats.equals(o.formats)
                 && eanAddOnPolicy == o.eanAddOnPolicy
-                && Objects.equals(parallel, o.parallel);
+                && parallel == o.parallel;
     }
 
     @Override

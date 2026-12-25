@@ -2,6 +2,7 @@
 import { BrowserScanner, oneShot, type ScannerOptions } from "./browser-scanner.js";
 
 export * from "./browser-types.js";
+export { formatGroups } from "./multiformat/formats.js";
 
 /**
  * A reusable scanner running in a dedicated worker, so scanning never blocks the

@@ -22,7 +22,7 @@ sys.path.insert(
     0, os.environ.get("BARCODE_PYTHON_PACKAGE", str(ROOT / "bindings/python/src"))
 )
 import tapirscan
-from tapirscan import FormatName, _library
+from tapirscan import Format, _library
 from tapirscan.write import (
     Code,
     CodeTruth,
@@ -49,7 +49,7 @@ HAS_READER = any(_library.directory.glob("*tapirscan.*"))
 ReadBack = Literal["QRCode", "DataMatrix", "Code128", "PDF417"]
 
 
-def read(img: WrittenImage, formats: list[FormatName]) -> list[str]:
+def read(img: WrittenImage, formats: list[Format]) -> list[str]:
     """Scan a written image in Medium mode and return the sorted texts."""
     result = tapirscan.scan(
         img.pixel_image(),
@@ -143,7 +143,7 @@ class WriteTest(unittest.TestCase):
         self.assertEqual(f"{qr}", "QRCode")
         self.assertEqual(
             {str(name) for name in tapirscan.BarcodeFormat},
-            set(get_args(FormatName)),
+            set(get_args(Format)),
         )
         img = image("QRCode", "enum").pixel_image()
         selections: list[tapirscan.FormatSelection] = [qr, [qr], (qr, "QRCode")]
@@ -1249,7 +1249,7 @@ class StyledQrTest(unittest.TestCase):
         """A written image is something that `scan` takes, in gray and in color."""
         for channels in (1, 4):
             code = image("QRCode", "direct", channels=channels)
-            self.assertEqual(tapirscan.scan(code).texts, ["direct"])
+            self.assertEqual(tapirscan.scan(code).values, ["direct"])
 
 
 if __name__ == "__main__":

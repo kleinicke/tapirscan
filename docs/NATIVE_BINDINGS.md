@@ -20,7 +20,7 @@ Shared semantics (support, undecoded regions, image limits) are in
 ## Result fields
 
 Scanner options are mode, formats, supplement policy and `parallel`; per-call options are
-formats only. Variable-length C fields are copied into caller buffers with
+formats and stopping after the first barcode (`scan_first` in Python). Variable-length C fields are copied into caller buffers with
 explicit lengths and preserve embedded NUL bytes. The three characters of the
 [symbology identifier](FORMATS.md#symbology-identifiers) are such a field in C
 (`TAPIRSCAN_FIELD_SYMBOLOGY_IDENTIFIER`) and an optional string elsewhere. This table is the single
@@ -35,11 +35,14 @@ reference for naming differences.
 | Android    | `values()`                          | `best()` (`Optional`) | `rect()` → `Rect`    | `elapsedMs()`                  | `width()`, `height()`                | `ScannerException` (`code`)                           |
 | Dart       | `values`                            | `best` (nullable)     | `rect` → `PixelRect` | none (no `inspect`)            | none (no `inspect`)                  | `ScannerException` (`code`, `status`)                 |
 | Rust       | `values()`                          | `best()` (`Option`)   | `rect()` → `Rect`    | `elapsed` (`Duration`)         | `image_size` (`[width, height]`)     | `tapirscan::Error`                                    |
-| Python     | `texts`                             | none; sorted          | `rect`               | `elapsed_ms`                   | `image_size`                         | `ImageError`, `ScannerError` (`status`)               |
-| JavaScript | `values`                            | `best`                | `rect`               | `elapsedMs`                    | `image`                              | `ScannerError`                                        |
+| Python     | `values`                            | none; sorted          | `rect`               | `elapsed_ms`                   | `image_size`                         | `ImageError`, `ScannerError` (`status`)               |
+| JavaScript | `values`                            | `best`                | `rect`               | `elapsedMs`                    | `imageSize`                          | `ScannerError`                                        |
 
 Dart's `scan` is asynchronous and `scanSync` blocks; see
 [blocking and async](API_DESIGN.md#blocking-and-async).
+
+The groups `1D` and `2D` of Python and JavaScript are `LINEAR` and `MATRIX` in the other
+languages. Python's enum of formats is `BarcodeFormat`; there, `Format` is the type of their names.
 
 `Rect` (`PixelRect` in Dart, apart from Flutter's `Rect`) has integer `left`,
 `top`, `width` and `height` in every language that provides it.

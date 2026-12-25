@@ -64,7 +64,7 @@ def main(arguments: list[str] | None = None) -> int:
         mode=options.mode,
         return_exceptions=True,
     )
-    for name, result in zip(options.files, results, strict=True):
+    for name, (_, result) in zip(options.files, results, strict=True):
         if not isinstance(result, ScanResult):
             print(f"tapirscan: {name}: {result}", file=sys.stderr)
             failed = True

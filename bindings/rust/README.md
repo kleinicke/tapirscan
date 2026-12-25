@@ -37,6 +37,18 @@ fn main() -> Result<(), tapirscan::Error> {
 }
 ```
 
+With the [`image`](https://docs.rs/image) crate, version 0.25, a picture file is scanned like this:
+
+```rust,no_run
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let picture = image::open("label.jpg")?.to_luma8();
+    for barcode in &tapirscan::scan(&picture)?.barcodes {
+        println!("{} {}", barcode.text, barcode.format);
+    }
+    Ok(())
+}
+```
+
 Defaults are Medium effort and common formats (EAN13, UPCA, EAN8, UPCE, Code128, Code39, ITF, `QRCode` and `DataMatrix`). If
 nothing is decoded, `barcodes` is empty. Invalid input gives an
 `Error`. Results own their data and outlive the input and scanner.
@@ -98,12 +110,11 @@ field stops compiling when one is added.
 | `ean_add_on_policy` | `EanAddOnPolicy::Ignore` | `Ignore`, `Read`, `Require`                 |
 | `parallel`          | `true`                   | `false` keeps each scan on one thread       |
 
-`parallel` defaults to `true` unless the process environment sets
-`TAPIRSCAN_THREADS` to `0` or `1`; results are identical either way, and
-WebAssembly ignores it.
+Results are identical with and without `parallel`, and WebAssembly ignores it.
 
 Presets: `Formats::RETAIL`, `COMMON_1D`, `COMMON`, `LINEAR`, `MATRIX`, `GS1`, `ALL`,
-also with other formats, such as `Formats::GS1 | Format::DotCode`
+also with other formats, such as `Formats::GS1 | Format::DotCode`. `Formats::ALL`
+leaves out the opt-in formats, which are selected by name; the list `Format::ALL` has every format
 (see [format and keyword-group matrix](https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md#format-matrix)). `Read` accepts a supplement when
 present; `Require` drops retail reads without one. Non-retail formats are
 unaffected.
@@ -171,8 +182,8 @@ before scanning if needed. BGR, planar, float and 16-bit pixels need conversion.
 
 Construction borrows without validation; scanning validates before access.
 Size limits are in [API design](https://github.com/kleinicke/tapirscan/blob/main/docs/API_DESIGN.md#images); final-row
-padding is optional and extra bytes are ignored. `Error` implements `std::error::Error` with `InvalidImage`,
-`InvalidOptions` and `Engine` variants.
+padding is optional and extra bytes are ignored. `Error` implements `std::error::Error` and has the variants
+`InvalidImage` and `InvalidOptions`. Later versions can add others, so a `match` needs a `_` arm.
 
 ## Build features and WebAssembly
 

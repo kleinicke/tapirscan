@@ -64,15 +64,15 @@ val result = withContext(Dispatchers.Default) { scanner.scan(pixels, width, heig
 `ScannerOptions` holds the `Mode` (default `MEDIUM`), a `Set<Format>` (default
 `Format.COMMON`), the `EanAddOnPolicy` (default `IGNORE`) and `parallel`, fixed when
 the scanner is created. `withParallel(false)` keeps each scan on the calling thread,
-for apps that already scan on several threads; unset, the
-[process default](../../docs/PERFORMANCE.md#threads-and-servers) applies. `Format` is generated from `config/formats.json` with the presets
+for apps that already [scan on several threads](../../docs/PERFORMANCE.md#threads-and-servers).
+`Format` is generated from `config/formats.json` with the presets
 `RETAIL`, `COMMON_1D`, `COMMON`, `LINEAR`, `MATRIX`, `GS1` and `ALL`. A per-call
 `ScanOptions.defaults().withFormats(...)` overrides the scanner's formats for that
 call only. Use `ScanOptions.defaults().withStopAfterFirst(true)` when the camera needs one accepted item.
 
 For example, `ScannerOptions.defaults().withFormats(Format.COMMON)` selects the common group.
 See the [format and keyword-group matrix](../../docs/FORMATS.md#format-matrix)
-for group membership and opt-in formats. Add formats to a group with a set of your own:
+for group membership and the opt-in formats, which `ALL` leaves out. Add formats to a group with a set of your own:
 
 ```java
 Set<Format> formats = EnumSet.of(Format.DOT_CODE);
@@ -132,7 +132,7 @@ inspection.diagnostics();  // unstable engine JSON
 ## Errors
 
 Calls throw `ScannerException`. Its `code` is the C status and `codeName()` is the
-name shared with the Python and JavaScript bindings: `"invalid_input"`, `"disposed"`
+name shared with the JavaScript binding: `"invalid_input"`, `"disposed"`
 or `"engine"`. Using a closed scanner throws `IllegalStateException`. No detection is
 an empty result, not an error.
 

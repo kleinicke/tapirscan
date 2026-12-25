@@ -10,15 +10,15 @@ from ._format_registry import (
     FORMAT_BITS,
     FORMAT_GROUPS,
     BarcodeFormat,
+    Format,
     FormatGroup,
-    FormatName,
 )
 
 FormatSelection: TypeAlias = (
-    FormatName
+    Format
     | BarcodeFormat
     | FormatGroup
-    | Iterable[FormatName | BarcodeFormat | FormatGroup]
+    | Iterable[Format | BarcodeFormat | FormatGroup]
 )
 """A format, a group such as `"1D"`, or any iterable of them."""
 

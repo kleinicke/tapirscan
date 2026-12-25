@@ -2215,7 +2215,6 @@ mod unread_copy_tests {
     use crate::types::EanAddOnPolicy;
 
     #[test]
-    #[cfg_attr(not(feature = "mode-medium"), ignore = "scans in Medium, the default")]
     fn a_data_matrix_of_small_dots_in_a_large_frame_reads() {
         const SIDE: usize = 1400;
         // Dots of 8 pixels every 16 pixels, from 572 to 828.

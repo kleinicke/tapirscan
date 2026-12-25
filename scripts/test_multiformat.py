@@ -66,7 +66,7 @@ class Formats(unittest.TestCase):
                         formats=["EAN13", "Code128", "QRCode"],
                     )
                     self.assertCountEqual(
-                        result.texts, ["TAPIR123", "TAPIR123", "Tapir matrix"]
+                        result.values, ["TAPIR123", "TAPIR123", "Tapir matrix"]
                     )
                     js = run(
                         "node",
@@ -90,7 +90,7 @@ class Formats(unittest.TestCase):
                     linear_only = scanner.inspect(
                         PixelImage(pixels, width=1000, height=700), formats=["Code128"]
                     )
-                    self.assertEqual(linear_only.texts, ["TAPIR123", "TAPIR123"])
+                    self.assertEqual(linear_only.values, ["TAPIR123", "TAPIR123"])
 
     def test_qr_pixel_layout_parity(self) -> None:
         """Direct WASM RGBA upload preserves conversion, alpha and padded layouts."""
@@ -141,7 +141,7 @@ class Formats(unittest.TestCase):
                                     stride=stride,
                                 )
                             )
-                            self.assertEqual(result.texts, [text])
+                            self.assertEqual(result.values, [text])
                             observed = [
                                 (b.text, b.support, b.polygon) for b in result.barcodes
                             ]
@@ -207,7 +207,7 @@ class Formats(unittest.TestCase):
                             PixelImage(pixels, width=width, height=height),
                             formats=[fmt],
                         )
-                        self.assertEqual(result.texts, [text])
+                        self.assertEqual(result.values, [text])
                         self.assertEqual(result.barcodes[0].format, fmt)
                         self.assertEqual(
                             result.barcodes[0].text.encode(), text.encode()

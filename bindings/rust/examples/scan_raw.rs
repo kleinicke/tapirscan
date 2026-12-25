@@ -12,7 +12,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let mode = match args[0].as_str() {
         "low" => Mode::Low,
-        "high" | "very-high" => Mode::High,
+        "high" => Mode::High,
         _ => Mode::Medium,
     };
     let data = std::fs::read(&args[5])?;

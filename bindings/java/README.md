@@ -9,6 +9,16 @@ var result = Tapirscan.scan(Image.gray(pixels, width, height));
 for (var barcode : result.barcodes()) System.out.println(barcode.text());
 ```
 
+An image file is decoded with `ImageIO`; drawing it once gives packed gray pixels:
+
+```java
+var picture = javax.imageio.ImageIO.read(new java.io.File("label.jpg"));
+int width = picture.getWidth(), height = picture.getHeight();
+var gray = new java.awt.image.BufferedImage(width, height, java.awt.image.BufferedImage.TYPE_BYTE_GRAY);
+gray.createGraphics().drawImage(picture, 0, 0, java.awt.Color.WHITE, null);
+byte[] pixels = ((java.awt.image.DataBufferByte) gray.getRaster().getDataBuffer()).getData();
+```
+
 Reuse `Scanner.scan` across images. Call `inspect` for an `InspectionResult`
 with unread regions, timing and diagnostics.
 
@@ -54,19 +64,20 @@ or use try-with-resources. Scans on one scanner serialize; separate scanners run
 concurrently.
 `Tapirscan.inspect(image, options)` uses a temporary scanner for one image.
 
-| Scanner option   | Default                  | Choices                                  |
-| ---------------- | ------------------------ | ---------------------------------------- |
-| `mode`           | `Mode.MEDIUM`            | `LOW`, `MEDIUM`, `HIGH`                  |
-| `formats`        | `Format.COMMON`          | Any nonempty `Set<Format>`, or a preset  |
-| `eanAddOnPolicy` | `EanAddOnPolicy.IGNORE`  | `IGNORE`, `READ`, `REQUIRE`              |
-| `parallel`       | `null` (process default) | `true`, `false`; set with `withParallel` |
+| Scanner option   | Default                 | Choices                                 |
+| ---------------- | ----------------------- | --------------------------------------- |
+| `mode`           | `Mode.MEDIUM`           | `LOW`, `MEDIUM`, `HIGH`                 |
+| `formats`        | `Format.COMMON`         | Any nonempty `Set<Format>`, or a preset |
+| `eanAddOnPolicy` | `EanAddOnPolicy.IGNORE` | `IGNORE`, `READ`, `REQUIRE`             |
+| `parallel`       | `true`                  | `true`, `false`                         |
 
 `parallel` runs one scan's formats on separate threads where the host allows it;
-results are identical either way. `null` is on unless the process environment sets
-`TAPIRSCAN_THREADS` to `0` or `1`.
+results are identical either way. Use `withParallel(false)` when you already run one
+scanner per core.
 
 Presets: `Format.RETAIL`, `COMMON_1D`, `COMMON`, `LINEAR`, `MATRIX`, `GS1` and
-`ALL`. Set the supplement policy with `withEanAddOnPolicy`. See
+`ALL`. `ALL` leaves out the opt-in formats, such as `DOT_CODE`, which are selected by
+name. Set the supplement policy with `withEanAddOnPolicy`. See
 [format and keyword-group matrix](https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md#format-matrix).
 Add formats to a group with a set of your own:
 
@@ -75,9 +86,10 @@ Set<Format> formats = EnumSet.of(Format.DOT_CODE);
 formats.addAll(Format.GS1);
 ```
 
-| Per-scan option | Default            | Meaning                                                |
-| --------------- | ------------------ | ------------------------------------------------------ |
-| `formats`       | `Optional.empty()` | Readers for this call, replacing the scanner's formats |
+| Per-scan option  | Default            | Meaning                                                           |
+| ---------------- | ------------------ | ----------------------------------------------------------------- |
+| `formats`        | `Optional.empty()` | Readers for this call, replacing the scanner's formats            |
+| `stopAfterFirst` | `false`            | Return at most one barcode and stop at the first that is accepted |
 
 Per-call options never change the scanner's configuration.
 
@@ -165,8 +177,7 @@ java --enable-native-access=ALL-UNNAMED -Dtapirscan.library=build/native/libtapi
 ```
 
 The library is located through the `tapirscan.library` system property (a
-file), the `TAPIRSCAN_LIBRARY_DIR` environment variable (a directory), or the
-operating system's library search path, in that order. If the library cannot be
+file) or the operating system's library search path. If the library cannot be
 found, creating the first scanner throws `IllegalArgumentException` from the
 JDK's library lookup; an incompatible build throws `IllegalStateException`
 ("Native ABI mismatch" or a missing symbol). Rebuild the library to match.

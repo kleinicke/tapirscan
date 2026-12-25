@@ -66,21 +66,23 @@ scanner for one image.
 | `mode`              | `Mode::Medium`           | `Low`, `Medium`, `High`                     |
 | `formats`           | `Formats::common()`      | One format, combinations with `\|`, presets |
 | `ean_add_on_policy` | `EanAddOnPolicy::Ignore` | `Ignore`, `Read`, `Require`                 |
-| `parallel`          | unset (process default)  | `true`, `false`; `std::optional<bool>`      |
+| `parallel`          | `true`                   | `true`, `false`                             |
 
 `parallel` runs one scan's formats on separate threads where the host allows it;
-results are identical either way. Unset is on unless the process environment sets
-`TAPIRSCAN_THREADS` to `0` or `1`.
+results are identical either way. Use `false` when you already run one scanner per
+core.
 
 `Formats::from_bits` rejects empty or unknown bits with `std::invalid_argument`.
 
 Presets: `Formats::retail()`, `common_1d()`, `common()`, `linear()`,
 `matrix()`, `gs1()` and `all()`. Add formats to them, as in
-`Formats::gs1() | Format::DotCode`. See [format and keyword-group matrix](https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md#format-matrix).
+`Formats::gs1() | Format::DotCode`. `all()` leaves out the opt-in formats, such as
+DotCode, which are selected by name. See [format and keyword-group matrix](https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md#format-matrix).
 
-| Per-scan option | Default        | Meaning                                                |
-| --------------- | -------------- | ------------------------------------------------------ |
-| `formats`       | `std::nullopt` | Readers for this call, replacing the scanner's formats |
+| Per-scan option    | Default        | Meaning                                                           |
+| ------------------ | -------------- | ----------------------------------------------------------------- |
+| `formats`          | `std::nullopt` | Readers for this call, replacing the scanner's formats            |
+| `stop_after_first` | `false`        | Return at most one barcode and stop at the first that is accepted |
 
 Per-call options never change the scanner's configuration.
 

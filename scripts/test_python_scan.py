@@ -82,13 +82,13 @@ class Results(unittest.TestCase):
         self.assertEqual(list(reversed(result)), [second, first])
         self.assertEqual(result.index(second), 1)
         self.assertIn(first, result)
-        self.assertEqual(result.texts, [TEXT, TEXT])
+        self.assertEqual(result.values, [TEXT, TEXT])
         self.assertEqual(result.image_size, (PAIR.width, PAIR.height))
         self.assertEqual(result, tapirscan.scan(PAIR))
         self.assertEqual(len({result, tapirscan.scan(PAIR)}), 1)
         blank = tapirscan.scan(BLANK)
         self.assertFalse(blank)
-        self.assertEqual((len(blank), blank.texts), (0, []))
+        self.assertEqual((len(blank), blank.values), (0, []))
         with self.assertRaises(FrozenInstanceError):
             first.text = "changed"  # ty: ignore[invalid-assignment]
 
@@ -172,7 +172,9 @@ class Results(unittest.TestCase):
         result = Scanner().inspect(IMAGE)
         exported = result.as_dict()
         self.assertEqual(json.loads(json.dumps(exported)), exported)
+        self.assertNotIn("diagnostics", exported)
         self.assertEqual(exported["image_size"], {"width": 480, "height": 180})
+        self.assertEqual(exported["values"], result.values)
         self.assertEqual(exported["barcodes"], [result[0].as_dict()])
         self.assertEqual(exported["barcodes"][0]["rect"], result[0].rect._asdict())
         text = "WIFI:S:Cafe;T:WPA;;"
@@ -212,6 +214,7 @@ class Results(unittest.TestCase):
             self.assertIs(type(other), type(error))
             self.assertEqual(str(other), str(error))
             self.assertEqual(vars(other), vars(error))
+            self.assertIn(type(error).__module__, ("tapirscan", "tapirscan.write"))
 
     def test_type_hints(self) -> None:
         """The types of the fields resolve at runtime, as Pydantic needs."""
@@ -349,7 +352,7 @@ class Scanners(unittest.TestCase):
         self.assertEqual((report.mode, report.image_size), ("high", (480, 180)))
         self.assertGreater(report.elapsed_ms, 0)
         engine = report.diagnostics["scan"]["barcodes"]
-        self.assertEqual(report.texts, [found["text"] for found in engine])
+        self.assertEqual(report.values, [found["text"] for found in engine])
         self.assertEqual(
             [barcode.polygon for barcode in report],
             [tuple(map(tuple, found["polygon"])) for found in engine],
@@ -373,7 +376,7 @@ class Scanners(unittest.TestCase):
         scanner = Scanner()
         library = scanner._library  # noqa: SLF001
         with patch.object(library, "tapirscan_result_copy_json") as report:
-            self.assertEqual(scanner.scan(IMAGE).texts, [TEXT])
+            self.assertEqual(scanner.scan(IMAGE).values, [TEXT])
         report.assert_not_called()
 
     def test_reduced_image(self) -> None:
@@ -388,7 +391,7 @@ class Scanners(unittest.TestCase):
         )
         large = PixelImage(data, width=480 * scale, height=180 * scale)
         report = Scanner().inspect(large)
-        self.assertEqual(report.texts, [TEXT])
+        self.assertEqual(report.values, [TEXT])
         self.assertLess(report.diagnostics["scannedImageSize"][0], large.width)
         small = tapirscan.scan(IMAGE)[0].center
         self.assertAlmostEqual(report[0].center.x / scale, small.x, delta=2)
@@ -402,8 +405,6 @@ class Scanners(unittest.TestCase):
             ("medium", "ignore", True),
         )
         self.assertEqual(scanner.formats, tapirscan.FORMAT_GROUPS["common"])
-        former: Any = "very-high"
-        self.assertEqual(Scanner(former).mode, "high")
         with self.assertRaises(AttributeError):
             scanner.mode = "low"  # ty: ignore[invalid-assignment]
         wrong: dict[str, Any] = {
@@ -442,7 +443,7 @@ class Scanners(unittest.TestCase):
         scene.paste(easy, (20, 40))
         scene.paste(hard.point([round(163 + 0.363 * v) for v in range(256)]), (380, 10))
         result = tapirscan.scan(scene, mode="high")
-        self.assertEqual(result.texts, ["TAPIR6711", "12345670"])
+        self.assertEqual(result.values, ["TAPIR6711", "12345670"])
         self.assertGreater(result[0].support, result[1].support)
 
     def test_native_numbers(self) -> None:
@@ -495,7 +496,7 @@ class Scanners(unittest.TestCase):
             self.assertEqual(repr(other), repr(scanner))
             scanner_idle, idle = scanner._idle, other._idle  # noqa: SLF001
             self.assertFalse(set(scanner_idle) & set(idle))
-            self.assertEqual(other.scan(IMAGE).texts, [TEXT])
+            self.assertEqual(other.scan(IMAGE).values, [TEXT])
 
     def test_threads_scan_at_once(self) -> None:
         """Scans of one scanner overlap, each in a native scanner of its own."""
@@ -527,7 +528,7 @@ class Scanners(unittest.TestCase):
             library.tapirscan_scan(*arguments)
 
         with _replaced(scanner, scan):
-            self.assertEqual(scanner.scan(IMAGE).texts, [TEXT])
+            self.assertEqual(scanner.scan(IMAGE).values, [TEXT])
         self.assertEqual(scanner._idle, [])  # noqa: SLF001
 
     def test_failed_scan(self) -> None:
@@ -544,7 +545,7 @@ class Scanners(unittest.TestCase):
             scanner.scan(IMAGE)
         self.assertEqual(raised.exception.status, 2)
         self.assertRegex(str(raised.exception), r"handle.* \(status 2\)")
-        self.assertEqual(scanner.scan(IMAGE).texts, [TEXT])
+        self.assertEqual(scanner.scan(IMAGE).values, [TEXT])
 
 
 class _replaced:  # noqa: N801
@@ -568,6 +569,26 @@ class _replaced:  # noqa: N801
         self.patch.stop()
 
 
+class FormerNames(unittest.TestCase):
+    """What 1.8.1 had under another name."""
+
+    def test_errors_name_the_new_way(self) -> None:
+        """The message holds what to write now, and it works."""
+        former = {
+            (tapirscan, "inspect"): "tapirscan.Scanner().inspect(image)",
+            (tapirscan, "linear_formats"): 'tapirscan.FORMAT_GROUPS["1D"]',
+            (tapirscan.scan(IMAGE), "best"): "result[0] if result else None",
+            (tapirscan.scan(IMAGE), "image"): "result.image_size",
+        }
+        for (owner, name), now in former.items():
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(AttributeError, re.escape(f"`{now}`")):
+                    getattr(owner, name)
+                self.assertFalse(hasattr(owner, name))
+        with self.assertRaisesRegex(AttributeError, "'scann'$"):
+            _ = typing.cast("Any", tapirscan).scann
+
+
 class ManyImages(unittest.TestCase):
     """`scan_many`."""
 
@@ -577,8 +598,10 @@ class ManyImages(unittest.TestCase):
         expected = [tapirscan.scan(image) for image in images]
         for workers in (1, 3, None):
             with self.subTest(workers=workers):
-                results = tapirscan.scan_many(iter(images), workers=workers)
-                self.assertEqual(list(results), expected)
+                pairs = list(tapirscan.scan_many(iter(images), workers=workers))
+                self.assertEqual([result for _, result in pairs], expected)
+                for (scanned, _), image in zip(pairs, images, strict=True):
+                    self.assertIs(scanned, image)
         self.assertEqual(list(tapirscan.scan_many([])), [])
 
     def test_early_stop(self) -> None:
@@ -592,7 +615,7 @@ class ManyImages(unittest.TestCase):
 
         results = tapirscan.scan_many(frames(), workers=2)
         self.assertEqual(taken, [])
-        self.assertEqual(next(results).texts, [TEXT])
+        self.assertEqual(next(results)[1].values, [TEXT])
         self.assertLessEqual(len(taken), 5)
         typing.cast("Any", results).close()
         self.assertLessEqual(len(taken), 5)
@@ -649,10 +672,12 @@ class ManyImages(unittest.TestCase):
         """A bad image ends the scan in its turn, or is a result of its own."""
         images = [IMAGE, WRONG, IMAGE]
         results = tapirscan.scan_many(images)
-        self.assertEqual(next(results).texts, [TEXT])
+        self.assertEqual(next(results)[1].values, [TEXT])
         with self.assertRaisesRegex(ImageError, "100x100"):
             next(results)
-        first, error, last = tapirscan.scan_many(images, return_exceptions=True)
+        pairs = list(tapirscan.scan_many(images, return_exceptions=True))
+        self.assertIs(pairs[1][0], WRONG)
+        first, error, last = [result for _, result in pairs]
         self.assertEqual(first, last)
         self.assertIsInstance(error, ImageError)
 
@@ -691,7 +716,8 @@ class ManyImages(unittest.TestCase):
 
         self.addCleanup(gc.enable)
         gc.disable()
-        errors = list(tapirscan.scan_many(images(), return_exceptions=True))
+        pairs = tapirscan.scan_many(images(), return_exceptions=True)
+        errors = [error for _, error in pairs]
         self.assertEqual([type(error) for error in errors], [ImageError] * 2)
         self.assertEqual([image() for image in kept], [None, None])
 
@@ -713,9 +739,9 @@ class ManyImages(unittest.TestCase):
 
     def test_forwarded_options(self) -> None:
         """Every option reaches the scans."""
-        [result] = tapirscan.scan_many([IMAGE], formats="QRCode")
+        [(_, result)] = tapirscan.scan_many([IMAGE], formats="QRCode")
         self.assertFalse(result)
-        [result] = tapirscan.scan_many([IMAGE], ean_add_on_policy="require")
+        [(_, result)] = tapirscan.scan_many([IMAGE], ean_add_on_policy="require")
         self.assertFalse(result)
 
 
@@ -751,7 +777,7 @@ class Formats(unittest.TestCase):
             self.assertEqual(Scanner(formats=name).formats, formats)
         self.assertEqual({str(name) for name in BarcodeFormat}, set(FORMAT_BITS))
         self.assertEqual(
-            set(typing.get_args(tapirscan.FormatName)), {*map(str, BarcodeFormat)}
+            set(typing.get_args(tapirscan.Format)), {*map(str, BarcodeFormat)}
         )
 
     def test_messages(self) -> None:
@@ -934,7 +960,7 @@ class CommandLine(unittest.TestCase):
         text = "\x1b[2J\x9b1m\r\n\u202eC:\\new\u3000Zoë"
         barcode = Barcode(text, BarcodeFormat.QR_CODE, polygon=SQUARE)
         result = ScanResult((barcode,), tapirscan.ImageSize(1, 1))
-        with patch("tapirscan.__main__.scan_many", return_value=[result]):
+        with patch("tapirscan.__main__.scan_many", return_value=[("-", result)]):
             _, output, _ = self.run_command("label.png")
         self.assertEqual(
             output, "QRCode\t\\x1b[2J\\x9b1m\\r\\n\\u202eC:\\\\new\u3000Zoë\n"
@@ -965,7 +991,7 @@ class Package(unittest.TestCase):
             "assert not tapirscan.scan(image)\n"
             "print({'PIL', 'numpy', 'torch', 'typing_extensions'} & {*sys.modules})\n"
             "from tapirscan import write\n"
-            "assert tapirscan.scan(write.image('QRCode', 'x')).texts == ['x']\n"
+            "assert tapirscan.scan(write.image('QRCode', 'x')).values == ['x']\n"
             "print({'PIL', 'numpy', 'torch', 'typing_extensions'} & {*sys.modules})"
         )
         output = subprocess.check_output(

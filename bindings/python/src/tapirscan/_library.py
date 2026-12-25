@@ -23,6 +23,8 @@ another build; a `Scanner` keeps the library that it was created with."""
 class ScannerError(RuntimeError):
     """The native scanner failed. The image is not the reason: see `ImageError`."""
 
+    __module__ = "tapirscan"  # What a traceback shows.
+
     def __init__(self, status: int, message: str) -> None:
         """Keep the native status beside the message."""
         super().__init__(status, message)

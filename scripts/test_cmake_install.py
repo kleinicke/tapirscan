@@ -14,7 +14,7 @@ CONSUMER = """#include <tapirscan.hpp>
 int main() {
     const std::vector<std::uint8_t> pixels(64 * 64, 255);
     const tapirscan::Mode modes[] = {tapirscan::Mode::Low, tapirscan::Mode::Medium,
-                                     tapirscan::Mode::High, tapirscan::Mode::VeryHigh};
+                                     tapirscan::Mode::High};
     std::cout << '[';
     for (auto mode : modes) {
         tapirscan::ScannerOptions options;
@@ -73,7 +73,7 @@ target_link_libraries(c_consumer PRIVATE tapirscan::native)
     run("cmake", "--build", build)
     run(build / "c_consumer")
     output = subprocess.check_output([str(build / "consumer")], text=True)
-    if json.loads(output) != ["low", "medium", "high", "high"]:
+    if json.loads(output) != ["low", "medium", "high"]:
         msg = f"Installed consumer returned unexpected modes: {output}"
         raise AssertionError(msg)
 

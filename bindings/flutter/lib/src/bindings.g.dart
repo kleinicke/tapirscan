@@ -396,7 +396,6 @@ sealed class tapirscan_mode {
   static const TAPIRSCAN_MODE_LOW = 0;
   static const TAPIRSCAN_MODE_MEDIUM = 1;
   static const TAPIRSCAN_MODE_HIGH = 2;
-  static const TAPIRSCAN_MODE_VERY_HIGH = 3;
 }
 
 sealed class tapirscan_parallel {

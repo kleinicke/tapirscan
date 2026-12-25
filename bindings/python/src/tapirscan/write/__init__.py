@@ -1021,7 +1021,7 @@ def verify(
     scanner = Scanner(mode=scanner_mode, formats=cast("Any", format))
     failures: list[VerifyFailure] = []
     for (size, rotate, blur), pixels in zip(tries, drawn, strict=True):
-        texts = scanner.scan(pixels).texts
+        texts = scanner.scan(pixels).values
         if expected in texts:
             continue
         reason = f"read {texts[0]!r}" if texts else "not decoded"

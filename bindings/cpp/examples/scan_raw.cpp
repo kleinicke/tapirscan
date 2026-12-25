@@ -48,7 +48,7 @@ std::string content(const tapirscan::Barcode& barcode) {
 
 tapirscan::Mode mode(std::string_view name) {
     if (name == "low") return tapirscan::Mode::Low;
-    if (name == "high" || name == "very-high") return tapirscan::Mode::High;
+    if (name == "high") return tapirscan::Mode::High;
     return tapirscan::Mode::Medium;
 }
 }  // namespace

@@ -78,14 +78,14 @@ def check(manifest_path: Path) -> list[dict[str, Any]]:
                 result = scanner.inspect(pixels)
                 check_geometry(result, case)
                 checks.assertCountEqual(
-                    result.texts,
+                    result.values,
                     [b["text"] for b in case["expected"]],
                     (mode, case["name"]),
                 )
                 exported = result.as_dict()
                 checks.assertEqual(json.loads(json.dumps(exported)), exported)
                 checks.assertEqual(
-                    [b["text"] for b in exported["barcodes"]], result.texts
+                    [b["text"] for b in exported["barcodes"]], result.values
                 )
                 actual = []
                 for read in result.barcodes:
@@ -130,7 +130,9 @@ def check(manifest_path: Path) -> list[dict[str, Any]]:
                         ],
                     }
                 )
-            checks.assertCountEqual(result.texts, [b["text"] for b in case["expected"]])
+            checks.assertCountEqual(
+                result.values, [b["text"] for b in case["expected"]]
+            )
     return observations
 
 

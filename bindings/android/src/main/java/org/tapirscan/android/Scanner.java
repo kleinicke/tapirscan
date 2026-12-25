@@ -23,8 +23,8 @@ public final class Scanner implements AutoCloseable {
         System.loadLibrary("tapirscan_jni");
     }
 
-    /** {@code tapirscan_parallel}: {@code DEFAULT} follows the process default. */
-    private static final int PARALLEL_DEFAULT = 0, PARALLEL_OFF = 1, PARALLEL_ON = 2;
+    /** {@code tapirscan_parallel} values. */
+    private static final int PARALLEL_OFF = 1, PARALLEL_ON = 2;
 
     private final ScannerOptions options;
     private long handle;
@@ -37,12 +37,7 @@ public final class Scanner implements AutoCloseable {
     public Scanner(ScannerOptions options) {
         this.options = Objects.requireNonNull(options);
         handle = nativeCreate(options.mode().code(), Format.mask(options.formats()),
-                options.eanAddOnPolicy().code(), parallelCode(options.parallel()));
-    }
-
-    /** The native tapirscan_parallel value: the process default, off or on. */
-    static int parallelCode(Boolean parallel) {
-        return parallel == null ? PARALLEL_DEFAULT : parallel ? PARALLEL_ON : PARALLEL_OFF;
+                options.eanAddOnPolicy().code(), options.parallel() ? PARALLEL_ON : PARALLEL_OFF);
     }
 
     public ScannerOptions options() {

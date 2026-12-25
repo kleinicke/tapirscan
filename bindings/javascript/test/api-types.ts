@@ -4,14 +4,14 @@ import {
   Scanner,
   type Barcode,
   type Format,
-  type Image,
   type InspectionResult,
+  type PixelImage,
   type ScanResult,
   type ScannerOptions,
 } from "../dist/index.js";
 
 export async function consumer(data: Uint8Array, imageData: ImageData) {
-  const image: Image = { data, width: 640, height: 480, channels: 1 };
+  const image: PixelImage = { data, width: 640, height: 480, channels: 1 };
   const scanner = await Scanner.create({
     mode: "high",
     formats: "1D",
@@ -38,6 +38,10 @@ export async function consumer(data: Uint8Array, imageData: ImageData) {
     for (const region of result.undecoded) {
       // @ts-expect-error Undecoded regions have no decoded text.
       region.text = "decoded";
+      // @ts-expect-error Region geometry is immutable.
+      region.polygon[0][0] = 0;
+      const seen: Format | undefined = region.format;
+      console.log(seen);
     }
     // @ts-expect-error Supplement policy is fixed at creation.
     scanner.eanAddOnPolicy = "ignore";
@@ -45,12 +49,8 @@ export async function consumer(data: Uint8Array, imageData: ImageData) {
     scanner.inspect(image, { eanAddOnPolicy: "require" });
     // @ts-expect-error Invalid supplement policy.
     await scan(image, { eanAddOnPolicy: "Read" });
-    for (const region of result.diagnostics.regions.undecoded) {
-      // @ts-expect-error Undecoded regions have geometry, not decoded text.
-      region.text = "decoded";
-      // @ts-expect-error Region geometry is immutable.
-      region.polygon[0][0] = 0;
-    }
+    const size: { readonly width: number; readonly height: number } = scanResult.imageSize;
+    console.log(size);
     const bytes: readonly number[] | undefined = best?.payloadBytes;
     if (bytes) {
       // @ts-expect-error Original payload bytes remain immutable.
@@ -99,7 +99,7 @@ import {
   type ScanResult as BrowserScanResult,
 } from "../dist/browser.js";
 
-export async function browserConsumer(file: File, video: HTMLVideoElement, image: Image) {
+export async function browserConsumer(file: File, video: HTMLVideoElement, image: PixelImage) {
   const scanner = new BrowserScanner({ mode: "low", formats: "retail" });
   try {
     await scanner.ready;
@@ -128,7 +128,7 @@ import {
 } from "../dist/browser-low.js";
 import { CameraScanner } from "../dist/camera.js";
 
-export async function cameraConsumer(video: HTMLVideoElement, image: Image) {
+export async function cameraConsumer(video: HTMLVideoElement, image: PixelImage) {
   const scanner = new LowScanner({ formats: ["EAN13", "QRCode"] });
   new LowScanner({ mode: "medium" });
   await scanLow(image, { transfer: true });
@@ -177,7 +177,7 @@ import {
   type ScanResult as RetailResult,
 } from "../dist/browser-retail.js";
 
-export async function retailConsumer(video: HTMLVideoElement, image: Image) {
+export async function retailConsumer(video: HTMLVideoElement, image: PixelImage) {
   const formats: RetailFormat[] = ["EAN13", "UPCA"];
   const options: RetailOptions = { mode: "low", formats, eanAddOnPolicy: "read" };
   const oneShot: RetailOneShotOptions = { ...options, transfer: true };

@@ -748,7 +748,6 @@ mod bounded_work_tests {
         })
     }
     #[test]
-    #[cfg_attr(not(feature = "mode-medium"), ignore = "scans in Medium, the default")]
     fn blurred_symbols_read() {
         // Rings of 3, 4.6 and 7.6 pixels blurred by a standard deviation of 2, 3.5 and 4.5. The
         // last frame is halved.

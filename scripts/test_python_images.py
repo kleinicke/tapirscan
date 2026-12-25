@@ -62,7 +62,7 @@ class Files(unittest.TestCase):
                 for source in (*sources, file, BytesIO(data)):
                     with self.subTest(type=type(source).__name__):
                         result = SCANNER.scan(source)
-                        self.assertEqual(result.texts, [TEXT])
+                        self.assertEqual(result.values, [TEXT])
                         self.assertEqual(result.image_size, (WIDTH, HEIGHT))
                 self.assertFalse(file.closed)
 
@@ -75,7 +75,7 @@ class Files(unittest.TestCase):
             upright = ImageOps.exif_transpose(Image.open(BytesIO(data)))
             with self.subTest(orientation=orientation):
                 result = SCANNER.scan(data)
-                self.assertEqual(result.texts, [TEXT])
+                self.assertEqual(result.values, [TEXT])
                 self.assertEqual(result.image_size, upright.size)
                 self.assertEqual(result, SCANNER.scan(upright))
                 given = SCANNER.scan(Image.open(BytesIO(data)))
@@ -94,7 +94,7 @@ class Files(unittest.TestCase):
                 data = saved(Image.fromarray(GRAY), file_type, exif=exif)
                 with self.subTest(file_type), warnings.catch_warnings():
                     warnings.simplefilter("ignore")
-                    self.assertEqual(SCANNER.scan(data).texts, [TEXT])
+                    self.assertEqual(SCANNER.scan(data).values, [TEXT])
 
     def test_unreadable_data(self) -> None:
         """What is no image raises ImageError, a ValueError, with the reason."""
@@ -208,7 +208,7 @@ class PillowImages(unittest.TestCase):
         for mode in ("L", "1", "RGB", "RGBA", "P", "CMYK", "YCbCr", "I", "F"):
             with self.subTest(mode=mode):
                 image = Image.fromarray(GRAY).convert(mode)
-                self.assertEqual(SCANNER.scan(image).texts, [TEXT])
+                self.assertEqual(SCANNER.scan(image).values, [TEXT])
 
     def test_16_bit_modes(self) -> None:
         """The variants of I;16 hold the same values."""
@@ -234,7 +234,7 @@ class PillowImages(unittest.TestCase):
             image.quantize(4),
         ):
             with self.subTest(mode=transparent.mode):
-                self.assertEqual(SCANNER.scan(transparent).texts, [TEXT])
+                self.assertEqual(SCANNER.scan(transparent).values, [TEXT])
 
     def test_converted_images_keep_their_ink(self) -> None:
         """Pillow keeps the clear color of a GIF, here black, in a converted copy."""
@@ -244,7 +244,7 @@ class PillowImages(unittest.TestCase):
         for mode in ("P", "RGB", "L"):
             with self.subTest(mode=mode):
                 image = Image.open(BytesIO(data)).convert(mode)
-                self.assertEqual(SCANNER.scan(image).texts, [TEXT])
+                self.assertEqual(SCANNER.scan(image).values, [TEXT])
 
     def test_values_outside_the_range(self) -> None:
         """Deep images must fit in 0 to 255 or come with a range."""
@@ -407,16 +407,16 @@ class Arrays(unittest.TestCase):
         on_white = WrittenImage(WIDTH, HEIGHT, 4, clear.tobytes())
         for image in (Foreign(), written, on_white, GRAY.data):
             with self.subTest(type=type(image).__name__):
-                self.assertEqual(SCANNER.scan(image).texts, [TEXT])
+                self.assertEqual(SCANNER.scan(image).values, [TEXT])
 
     def test_tensors(self) -> None:
         """Gradients stay, and types that NumPy lacks are read."""
         leaf = torch.from_numpy(GRAY.copy()).float().requires_grad_()
         image = leaf / 255
-        self.assertEqual(SCANNER.scan(image).texts, [TEXT])
+        self.assertEqual(SCANNER.scan(image).values, [TEXT])
         self.assertTrue(image.requires_grad)
         image.sum().backward()
-        self.assertEqual(SCANNER.scan(image.detach().bfloat16()).texts, [TEXT])
+        self.assertEqual(SCANNER.scan(image.detach().bfloat16()).values, [TEXT])
 
     @unittest.skipUnless(torch.backends.mps.is_available(), "needs MPS")
     def test_mps(self) -> None:
@@ -425,7 +425,7 @@ class Arrays(unittest.TestCase):
             image = torch.from_numpy(GRAY.copy()).to("mps").float() / 255
         except RuntimeError as reason:
             self.skipTest(f"no MPS memory on this host: {reason}")
-        self.assertEqual(SCANNER.scan(image).texts, [TEXT])
+        self.assertEqual(SCANNER.scan(image).values, [TEXT])
 
 
 class Pixels(unittest.TestCase):
@@ -438,7 +438,7 @@ class Pixels(unittest.TestCase):
         buffers = ((RAW, None), (bytearray(RAW), WIDTH), (padded.data, WIDTH + 5))
         for data, stride in buffers:
             image = PixelImage(data, width=WIDTH, height=HEIGHT, stride=stride)
-            self.assertEqual(SCANNER.scan(image).texts, [TEXT])
+            self.assertEqual(SCANNER.scan(image).values, [TEXT])
 
     def test_wrong_storage(self) -> None:
         """What doesn't fit is an ImageError that names the size and the reason."""

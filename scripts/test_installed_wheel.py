@@ -21,13 +21,13 @@ for mode in ('low', 'medium', 'high'):
         result = scanner.scan(
             tapirscan.PixelImage(pixels, width=480, height=180)
         )
-        if result.texts != [sys.argv[2]]:
+        if result.values != [sys.argv[2]]:
             raise AssertionError((mode, result))
 from tapirscan.write import image
 written = image('QRCode', 'tapirscan.write', module_size=3)
 written.save('code.png')
 result = tapirscan.scan('code.png')
-if result.texts != ['tapirscan.write']:
+if result.values != ['tapirscan.write']:
     raise AssertionError(('write', result))
 print(json.dumps({
     'package': tapirscan.__file__, 'modes': 3, 'bundled': True, 'write': True

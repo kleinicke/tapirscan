@@ -7,8 +7,13 @@ The scanner's native ABI is unchanged.
 - Barcodes gain the optional `symbologyIdentifier` (`symbology_identifier`), and C the
   copy field `TAPIRSCAN_FIELD_SYMBOLOGY_IDENTIFIER`. Java record patterns of `Barcode`
   need the new last component, while its previous constructors remain.
-- High and Very High are one mode. Both names are still accepted, and results
-  report High.
+- High and Very High are one mode, named High. The name `very-high` is gone in every
+  language; write `high`.
+- `parallel` is on or off, and on by default (JavaScript has no such option). The environment variable
+  `TAPIRSCAN_THREADS` no longer changes the default: servers that set it to `0` or `1`
+  switch `parallel` off when they create a scanner.
+- The sequence id of a Macro PDF417 code, `id` of the structured append, has new values:
+  `027` where it was `A`. If you store ids, don't compare old with new ones.
 - JavaScript: one scanner WASM file, `medium.wasm`, has every mode and format.
   The import names of single modes, such as `tapirscan/browser/low` and
   `tapirscan/wasm/low.wasm`, still work and load that file: 3.2 MB (1.3 MB with
@@ -21,38 +26,35 @@ The scanner's native ABI is unchanged.
 - The preview `ScanSession` is only in JavaScript, where nothing changes. In the other
   languages, keep the format and text of each accepted barcode in a set, or in a map
   to its quantity.
-- Rust: every build has all modes. The `mode-*` features are still accepted, without
-  effect.
-- Python: the API is new; see the next section.
+- [Python](#python), [JavaScript](#javascript) and the
+  [other languages](#rust-c-c-java-android-swift-and-dart) rename or remove a few things.
 
 The [release notes](../CHANGELOG.md#unreleased) have the details.
 
 ### Python
 
-The old names are gone, without a period in which both work. Most programs need
-one change: `result.values` is now `result.texts`. Python 3.10 is still supported.
+Programs that use `scan`, `result.values` and `result.barcodes` run unchanged. The other
+old names are gone. The error for a missing attribute, such as `result.best` or
+`tapirscan.inspect`, names the new one. Python 3.10 is still supported.
 
 | In 1.8.1                                                                                        | Now                                                                                                                |
 | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `result.values`                                                                                 | `result.texts`                                                                                                     |
 | `result.best`                                                                                   | `result[0] if result else None`; the barcodes are sorted by `support`                                              |
 | `for barcode in result.barcodes`                                                                | `for barcode in result` also works, as do `len(result)` and `result[0]`                                            |
 | A result is always true                                                                         | `if result:` is false when nothing was read                                                                        |
 | `result.image` of `inspect`                                                                     | `result.image_size`, also of `scan`                                                                                |
-| `result.as_dict()`: `values`, `best`, `image`                                                   | `barcodes` and `image_size`                                                                                        |
-| `inspect(...).as_dict()` without the diagnostics                                                | The key `diagnostics` has them; delete it if you store the dict                                                    |
+| `result.as_dict()`: `best`, `image`                                                             | `barcodes[0]` of the dictionary, if there is one; `image_size`                                                     |
 | `tapirscan.inspect(image, mode=...)`                                                            | `Scanner(mode).inspect(image)`                                                                                     |
 | `result.diagnostics.to_raw_dict()`                                                              | `result.diagnostics`, a plain dict; its typed fields are gone                                                      |
 | `region.format == "Unknown"`                                                                    | `region.format is None`                                                                                            |
 | `scan(image, stop_after_first=True)`                                                            | `scan_first(image)`, which returns a `Barcode` or None; also `Scanner.scan_first`                                  |
 | `inspect(..., stop_after_first=True)`, `scan_many(..., stop_after_first=True)`                  | Removed                                                                                                            |
-| `scan_many(images)` returns a list                                                              | It returns an iterator: `list(scan_many(images))`                                                                  |
+| `scan_many(images)` returns a list of results                                                   | It yields pairs, each when it is due: `for image, result in scan_many(images)`                                     |
 | `scan_many(..., parallel=True)`                                                                 | Removed; set the number of threads with `workers`                                                                  |
-| `parallel=None`                                                                                 | `parallel=True`, the default; Python no longer asks for `TAPIRSCAN_THREADS`                                        |
-| `layout="CHW"`                                                                                  | Delete it; the shape decides, and one that fits both, such as (3, 640, 3), is read as height, width, channels      |
-| `value_range="0_255"`, `"0_1"`                                                                  | `value_range=(0, 255)`, `(0, 1)`                                                                                   |
+| `parallel=None`                                                                                 | `parallel=True`, the default                                                                                       |
+| `layout="auto"`, `"CHW"`                                                                        | Delete it; the shape decides, and one that fits both, such as (3, 640, 3), is read as height, width, channels      |
+| `value_range="auto"`, `"0_255"`, `"0_1"`                                                        | Delete `"auto"`; `value_range=(0, 255)`, `(0, 1)`                                                                  |
 | `retail_formats`, `common_linear_formats`, `common_formats`, `linear_formats`, `matrix_formats` | `FORMAT_GROUPS["retail"]`, `["common1D"]`, `["common"]`, `["1D"]`, `["2D"]`; or the name of the group in `formats` |
-| `Format` (type)                                                                                 | `FormatName`; `FormatGroup` for the groups                                                                         |
 | `for field in content`, `field.name`, `field.value`                                             | `for name, value in content.fields`; iterating over `content` gives the names, as with a dict                      |
 | `Barcode(text, polygon, format)`                                                                | `Barcode(text, format, polygon=polygon)`                                                                           |
 | `ScanResult(barcodes)`                                                                          | `ScanResult(barcodes, image_size)`                                                                                 |
@@ -62,7 +64,7 @@ one change: `result.values` is now `result.texts`. Python 3.10 is still supporte
 | `ScannerError` for pixels that can't be scanned                                                 | `ImageError`, a `ValueError`                                                                                       |
 | `ScannerError.code`                                                                             | `ScannerError.status`                                                                                              |
 | An `OSError` or `RuntimeError` for a missing or unsuitable native library                       | `ImportError`                                                                                                      |
-| `Mode` includes `"very-high"`                                                                   | `"high"`; `"very-high"` is still accepted and means the same                                                       |
+| `mode="very-high"`                                                                              | `mode="high"`                                                                                                      |
 | `ContentField`, `Diagnostics`, `Layout`, `ValueRange` (types)                                   | Removed                                                                                                            |
 | `from tapirscan.results import ...`, `.formats`, `.content`, `.inputs`                          | `from tapirscan import ...`                                                                                        |
 | `write.VerifyOptions` (type)                                                                    | `write.RenderOptions`                                                                                              |
@@ -73,6 +75,36 @@ one change: `result.values` is now `result.texts`. Python 3.10 is still supporte
 turned upright as their EXIF orientation says, and positions refer to the upright image;
 a Pillow image is still scanned as it is. `rect` no longer starts below 0 when a corner
 lies outside the image.
+
+### JavaScript
+
+TypeScript reports every use of an old name. Plain JavaScript doesn't, so search your code for
+`inspection.image`, `"Unknown"` and `diagnostics.regions`: they give `undefined`, or never match.
+
+| In 1.8.1                                                                                  | Now                                                                                                      |
+| ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `inspection.image`                                                                        | `result.imageSize`, also of `scan`                                                                       |
+| `region.format === "Unknown"`                                                             | `region.format === undefined`                                                                            |
+| `inspection.diagnostics.regions.searchWindows`                                            | Removed; it was always `null`                                                                            |
+| `inspection.diagnostics.regions.undecoded`                                                | `inspection.undecoded`                                                                                   |
+| `inspection.diagnostics.regions.proposals`                                                | `inspection.diagnostics.localization?.proposals`                                                         |
+| `retailFormats`, `commonLinearFormats`, `commonFormats`, `linearFormats`, `matrixFormats` | `formatGroups.retail`, `.common1D`, `.common`, `["1D"]`, `["2D"]`; or the name of the group in `formats` |
+| `mode: "very-high"`                                                                       | `mode: "high"`                                                                                           |
+| `tapirscan/browser/very-high`, `tapirscan/wasm/very-high.wasm`                            | `tapirscan/browser/high`, `tapirscan/wasm/medium.wasm`                                                   |
+| `Image`, `RegionEvidence` (types)                                                         | `PixelImage`; `RegionEvidence` is gone                                                                   |
+| The error codes `"abi_mode"`, `"abi_turbo"`                                               | `"abi_version"` for every WASM file of another version                                                   |
+| `experimentalTurbo: 2`                                                                    | `mode: "low"`                                                                                            |
+
+### Rust, C, C++, Java, Android, Swift and Dart
+
+| In 1.8.1                                                                    | Now                                                                                                  |
+| --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `VeryHigh`, `VERY_HIGH`, `veryHigh`                                         | `High`, `HIGH`, `high`. A C program that still passes 3 gets the error "unknown scanner mode"        |
+| `parallel` left unset or null in C++, Java, Android, Swift and Dart         | It is a plain boolean, `true` by default. In C, zero still means the default                         |
+| Rust: the features `mode-low`, `mode-medium`, `mode-high`, `mode-very-high` | Delete them; every build has all modes                                                               |
+| Rust: a `match` on `Mode` or `EanAddOnPolicy`                               | Add a `_` arm: later versions can add values                                                         |
+| Rust: `Error::Engine`                                                       | Removed, as no function returned it. `Error` is `#[non_exhaustive]`: a `match` on it needs a `_` arm |
+| Java: the environment variable `TAPIRSCAN_LIBRARY_DIR`                      | `-Dtapirscan.library=FILE`, or the library search path of the system                                 |
 
 ## Upgrading from 1.7.0
 

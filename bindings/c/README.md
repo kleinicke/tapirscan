@@ -98,20 +98,23 @@ tapirscan_inspect(scanner, &image, &scan, &result, NULL);
 
 `parallel` runs one scan's formats on separate threads where the host allows it;
 results are identical either way. Use `TAPIRSCAN_PARALLEL_OFF` when you already
-run one scanner per core. `_DEFAULT` (also selected by `NULL` options) is on
-unless the process environment sets `TAPIRSCAN_THREADS` to `0` or `1`. It is
-zero, so a designated initializer that leaves `parallel` out keeps the default.
+run one scanner per core. `_DEFAULT` means on.
+
+Start from `TAPIRSCAN_SCANNER_OPTIONS_INIT`, which has these defaults, and change
+fields. In an initializer of your own, a `mode` that is left out is zero, which is Low.
 
 Presets: `TAPIRSCAN_FORMATS_RETAIL`, `_COMMON_1D`, `_COMMON`, `_LINEAR`,
 `_MATRIX`, `_GS1` and `_ALL`, from the generated `tapirscan_formats.h`. Add formats
-to them, as in `TAPIRSCAN_FORMATS_GS1 | TAPIRSCAN_FORMAT_DOT_CODE`. See
+to them, as in `TAPIRSCAN_FORMATS_GS1 | TAPIRSCAN_FORMAT_DOT_CODE`. `_ALL` leaves out
+the opt-in formats, such as DotCode, which are selected by name. See
 [format and keyword-group matrix](https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md#format-matrix).
 
-| Per-scan option | Default | Meaning                                                      |
-| --------------- | ------- | ------------------------------------------------------------ |
-| `formats`       | `0`     | Readers for this call, replacing the scanner's; 0 keeps them |
+| Per-scan option    | Default | Meaning                                                               |
+| ------------------ | ------- | --------------------------------------------------------------------- |
+| `formats`          | `0`     | Readers for this call, replacing the scanner's; 0 keeps them          |
+| `stop_after_first` | `0`     | 1 returns at most one barcode and stops at the first that is accepted |
 
-`NULL` scan options equal `TAPIRSCAN_SCAN_OPTIONS_INIT`. Set `scan.stop_after_first = 1` to return at most one accepted barcode for this call.
+`NULL` scan options equal `TAPIRSCAN_SCAN_OPTIONS_INIT`.
 
 ## Structure sizes
 

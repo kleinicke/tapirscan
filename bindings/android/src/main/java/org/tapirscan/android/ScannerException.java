@@ -19,7 +19,7 @@ public final class ScannerException extends RuntimeException {
     }
 
     /**
-     * The failure name shared with the Python and JavaScript bindings: {@code "invalid_input"}
+     * The failure name shared with the JavaScript binding: {@code "invalid_input"}
      * (status 1), {@code "disposed"} (2) or {@code "engine"} (3 and 4).
      */
     public String codeName() {

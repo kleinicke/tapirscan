@@ -22,11 +22,5 @@ image = { version = "0.25.10", default-features = false, optional = true }
 default = ["image"]
 image = ["dep:image"]
 
-# Every build has all modes. Dependents may still name the features that once chose them.
-mode-low = []
-mode-medium = []
-mode-high = []
-mode-very-high = []
-
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(tapirscan_retail)"] }

@@ -40,14 +40,6 @@
       "types": "./dist/browser-worker.d.ts",
       "import": "./dist/browser-worker.js"
     },
-    "./browser/very-high": {
-      "types": "./dist/browser-high.d.ts",
-      "import": "./dist/browser-high.js"
-    },
-    "./browser/very-high/worker": {
-      "types": "./dist/browser-worker.d.ts",
-      "import": "./dist/browser-worker.js"
-    },
     "./browser/retail": {
       "types": "./dist/browser-retail.d.ts",
       "import": "./dist/browser-retail.js"
@@ -75,7 +67,6 @@
     "./wasm/low.wasm": "./wasm/medium.wasm",
     "./wasm/medium.wasm": "./wasm/medium.wasm",
     "./wasm/high.wasm": "./wasm/medium.wasm",
-    "./wasm/very-high.wasm": "./wasm/medium.wasm",
     "./wasm/retail.wasm": "./wasm/retail.wasm",
     "./wasm/write.wasm": "./wasm/write.wasm"
   },

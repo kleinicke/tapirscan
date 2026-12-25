@@ -376,30 +376,22 @@ fn store_error(session: &mut Session, message: &str) -> i32 {
 }
 
 fn wire_result(result: &InspectionResult) -> serde_json::Value {
-    let best_index = result.best().and_then(|best| {
-        result
-            .barcodes
-            .iter()
-            .position(|barcode| std::ptr::eq(barcode, best))
-    });
     let barcodes = result.barcodes.iter().map(wire_barcode).collect::<Vec<_>>();
     let undecoded = result
         .undecoded
         .iter()
         .map(|region| {
-            serde_json::json!({
-                "format": region.format.map_or("Unknown", tapirscan::Format::as_str),
-                "polygon": region.polygon,
-            })
+            let mut value = serde_json::json!({ "polygon": region.polygon });
+            if let Some(format) = region.format {
+                value["format"] = format.as_str().into();
+            }
+            value
         })
         .collect::<Vec<_>>();
     let mut wire = serde_json::json!({
         "barcodes": barcodes,
-        "bestIndex": best_index,
         "undecoded": undecoded,
-        "image": { "width": result.image_size[0], "height": result.image_size[1] },
         "mode": result.mode.as_str(),
-        "elapsedMs": result.elapsed.as_secs_f64() * 1000.0,
     });
     if let Some(debug) = &result.diagnostics {
         wire["debug"] = debug.raw.clone();

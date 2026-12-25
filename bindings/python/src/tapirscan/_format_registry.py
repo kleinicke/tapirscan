@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from enum import Enum
 from typing import Literal, TypeAlias
 
-FormatName: TypeAlias = Literal[
+Format: TypeAlias = Literal[
     "EAN13",
     "UPCA",
     "EAN8",

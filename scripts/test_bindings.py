@@ -159,7 +159,7 @@ class Bindings(unittest.TestCase):
                                 self.assertEqual(
                                     scanner.scan(image).barcodes, result.barcodes
                                 )
-                                self.assertEqual(result.texts, [TEXT] * expected)
+                                self.assertEqual(result.values, [TEXT] * expected)
                                 reference = typed(result)
                                 raw = result.diagnostics
                                 for language, other in harnesses(
@@ -325,7 +325,7 @@ class Bindings(unittest.TestCase):
             self.assertEqual(
                 scanner.inspect(
                     PixelImage(bytes([255]) * len(pixels), width=w, height=h)
-                ).texts,
+                ).values,
                 [],
             )
             scanner.close()
@@ -355,10 +355,7 @@ class Bindings(unittest.TestCase):
         self.assertEqual(
             [r.mode for r in results], ["medium", "high", "medium", "high"]
         )
-        with Scanner("very-high") as former_fourth_mode:  # ty: ignore[invalid-argument-type]
-            image = PixelImage(pixels, width=w, height=h)
-            self.assertEqual(former_fourth_mode.inspect(image).mode, "high")
-        self.assertTrue(all(r.texts == [TEXT] for r in results))
+        self.assertTrue(all(r.values == [TEXT] for r in results))
 
 
 class WasmParityComparison(unittest.TestCase):

@@ -17,7 +17,7 @@ async function createAndDispose(wasmBaseUrl) {
 }
 
 test("stable exports resolve to a working scanner for each mode", async () => {
-  for (const mode of ["low", "medium", "high", "very-high"]) {
+  for (const mode of ["low", "medium", "high"]) {
     const scanner = await Scanner.create({
       mode,
       loadWasm: async () => {
@@ -28,8 +28,7 @@ test("stable exports resolve to a working scanner for each mode", async () => {
     try {
       const result = scanner.inspect(image);
       assert.deepEqual(result.values, []);
-      // The former fourth mode means High.
-      assert.equal(result.mode, mode === "very-high" ? "high" : mode);
+      assert.equal(result.mode, mode);
     } finally {
       scanner.dispose();
     }

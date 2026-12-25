@@ -41,8 +41,7 @@ for barcode in result.barcodes {
 `ScannerOptions` holds `mode` (default `.medium`), `formats` (default `.common`),
 `eanAddOnPolicy` (default `.ignore`) and `parallel`, fixed when the scanner is
 created. `parallel: false` keeps each scan on the calling thread, for apps that
-already scan on several threads; `nil` uses the
-[process default](../../docs/PERFORMANCE.md#threads-and-servers).
+already [scan on several threads](../../docs/PERFORMANCE.md#threads-and-servers).
 `Formats` is an option set of the `Format` cases with the presets `retail`,
 `common1D`, `common`, `linear`, `matrix`, `gs1` and `all`; all of them are generated from
 `config/formats.json`. A per-call `ScanOptions(formats:)` overrides the scanner's
@@ -51,7 +50,7 @@ formats for that call only. Pass `ScanOptions(stopAfterFirst: true)` to return a
 For example, `ScannerOptions(formats: .common)` selects the common group and
 `[.gs1, .dotCode]` the GS1 formats and DotCode.
 See the [format and keyword-group matrix](../../docs/FORMATS.md#format-matrix)
-for group membership and opt-in formats.
+for group membership and the opt-in formats, which `all` leaves out.
 
 ```swift
 let qrOnly = try scanner.scan(cgImage, options: ScanOptions(formats: .qrCode))
@@ -93,7 +92,7 @@ print(inspection.undecoded.count, inspection.elapsedMs, inspection.diagnostics)
 ## Errors
 
 Calls throw `TapirscanError` with the library's `message`, the C `status` and a
-`code` shared with the Python and JavaScript bindings: `.invalidInput`
+`code` shared with the JavaScript binding: `.invalidInput`
 (`"invalid_input"`), `.disposed` or `.engine`. No detection is an empty result, not
 an error.
 

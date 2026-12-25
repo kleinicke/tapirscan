@@ -89,23 +89,20 @@ impl EngineScan {
     }
 }
 
-/// Work effort. Medium is the default, matching Python and JavaScript.
+/// Work effort. Medium is the default, matching Python and JavaScript. The numbers are those of C.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum Mode {
     /// Least work, intended for clear images and inexpensive retries.
-    Low,
+    Low = 0,
     /// Default balance of work and recovery.
     #[default]
-    Medium,
+    Medium = 1,
     /// Everything Medium does, then again on altered copies of the image: a few more
     /// codes in difficult images for about three times the time.
-    High,
+    High = 2,
 }
 impl Mode {
-    /// The former fourth mode, now the same as [`Mode::High`].
-    #[allow(non_upper_case_globals)] // Keeps the name of the former variant.
-    pub const VeryHigh: Self = Self::High;
-
     /// Stable schema name used by language adapters.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -119,6 +116,7 @@ impl Mode {
 
 /// Whether to read the adjacent two/five-digit EAN/UPC supplement.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum EanAddOnPolicy {
     /// Decode the main retail value without searching for a supplement (default).
     #[default]
@@ -150,21 +148,10 @@ pub struct ScannerOptions {
     pub ean_add_on_policy: EanAddOnPolicy,
     /// Run one scan's formats on separate threads where the host allows it.
     ///
-    /// Results are identical either way. Set `false` when you already run one
-    /// scanner per core. The default is `true` unless the process environment sets
-    /// `TAPIRSCAN_THREADS` to `0` or `1`. WebAssembly is single-threaded and
-    /// ignores the option.
+    /// Results are identical either way. The default is `true`; set `false` when you
+    /// already run one scanner per core. WebAssembly is single-threaded and ignores
+    /// the option.
     pub parallel: bool,
-}
-/// The process-wide default of [`ScannerOptions::parallel`].
-fn default_parallel() -> bool {
-    static DEFAULT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *DEFAULT.get_or_init(|| {
-        std::env::var("TAPIRSCAN_THREADS")
-            .ok()
-            .and_then(|value| value.trim().parse::<usize>().ok())
-            .is_none_or(|threads| threads > 1)
-    })
 }
 impl Default for ScannerOptions {
     fn default() -> Self {
@@ -172,7 +159,7 @@ impl Default for ScannerOptions {
             mode: Mode::Medium,
             formats: Formats::COMMON,
             ean_add_on_policy: EanAddOnPolicy::Ignore,
-            parallel: default_parallel(),
+            parallel: true,
         }
     }
 }
@@ -562,19 +549,17 @@ fn best(barcodes: &[Barcode]) -> Option<&Barcode> {
 
 /// Invalid caller input. No detection is a successful empty result.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum Error {
     /// Invalid dimensions, stride or buffer size; carries a descriptive message.
     InvalidImage(&'static str),
     /// Invalid format selection or incompatible options; carries a descriptive message.
     InvalidOptions(&'static str),
-    /// Unused: no function returns it.
-    Engine(String),
 }
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidImage(message) | Self::InvalidOptions(message) => f.write_str(message),
-            Self::Engine(message) => write!(f, "scanner failed: {message}"),
         }
     }
 }

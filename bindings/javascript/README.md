@@ -113,7 +113,8 @@ Your build gets one worker and [one WASM file](https://github.com/kleinicke/tapi
 with every `mode`.
 
 For products only, import from `tapirscan/browser/retail` instead. It has the same API and
-modes, reads EAN-13, EAN-8, UPC-A and UPC-E, and loads 0.9 MB of WASM instead of 3.2 MB:
+modes, reads EAN-13, EAN-8, UPC-A and UPC-E, and loads 0.9 MB of WASM instead of 3.2 MB.
+`formats` takes these four names or `"retail"`, the default:
 
 ```js
 import { Scanner } from "tapirscan/browser/retail";
@@ -353,6 +354,9 @@ function draw({ barcodes }) {
 }
 // new CameraScanner(video, scanner, { onScan: draw, onError })
 ```
+
+Over a photo, draw the same way on a canvas of `result.imageSize`, the size of the
+upright photo in pixels.
 
 Give the canvas the video's `object-fit` and any mirroring `transform` (for
 example `scaleX(-1)` on a front camera preview).
@@ -687,7 +691,8 @@ import { Scanner } from "tapirscan";
 
 const scanner = await Scanner.create({ formats: ["EAN13", "QRCode"] });
 for (const file of files) {
-  const { data, info } = await sharp(file).raw().toBuffer({ resolveWithObject: true });
+  const picture = sharp(file).removeAlpha().raw();
+  const { data, info } = await picture.toBuffer({ resolveWithObject: true });
   const result = scanner.scan({
     data,
     width: info.width,
@@ -763,10 +768,10 @@ custom loaders manage their own caching. Each scanner owns its own WASM instance
 
 `"retail"` selects EAN13, UPCA, EAN8 and UPCE. `"common1D"` adds Code128,
 Code39 and ITF; `"common"` adds QRCode and DataMatrix. `"1D"` and `"2D"`
-enable linear or 2D formats, `"gs1"` GS1's formats. A list can hold groups:
-`formats: ["gs1", "DotCode"]`. The `tapirscan` entry exports `retailFormats`,
-`commonLinearFormats`, `commonFormats`, `linearFormats`, `matrixFormats` and `gs1Formats` to
-compose custom selections; the browser entries do not. See
+enable linear or 2D formats, `"gs1"` GS1's formats. `"all"` leaves out the opt-in formats,
+such as DotCode, which are selected by name. A list can hold groups:
+`formats: ["gs1", "DotCode"]`. The formats of each group are in
+`formatGroups`, for example `formatGroups.retail`. See
 [format and keyword-group matrix](https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md#format-matrix) for identifiers and variants.
 
 ## Image input
@@ -774,12 +779,12 @@ compose custom selections; the browser entries do not. See
 The core accepts `ImageData` (or an object with its `data`, `width` and `height`)
 or an explicit pixel buffer:
 
-| Field             | Type          | Meaning                                                                              |
-| ----------------- | ------------- | ------------------------------------------------------------------------------------ |
-| `data`            | `Uint8Array`  | Decoded pixels. `ImageData` uses `Uint8ClampedArray` with tightly packed RGBA.       |
-| `width`, `height` | `number`      | Integer dimensions, at least 3 pixels each.                                          |
-| `channels`        | `1 \| 3 \| 4` | Grayscale, RGB or RGBA. Alpha is ignored. Required for explicit buffers.             |
-| `stride`          | `number`      | Bytes between row starts; defaults to width × channels. Larger values allow padding. |
+| Field             | Type                                | Meaning                                                                                      |
+| ----------------- | ----------------------------------- | -------------------------------------------------------------------------------------------- |
+| `data`            | `Uint8Array` or `Uint8ClampedArray` | Decoded pixels. Without `channels`, a `Uint8ClampedArray` of packed RGBA, as in `ImageData`. |
+| `width`, `height` | `number`                            | Integer dimensions, at least 3 pixels each.                                                  |
+| `channels`        | `1 \| 3 \| 4`                       | Grayscale, RGB or RGBA. Alpha is ignored. Required for explicit buffers.                     |
+| `stride`          | `number`                            | Bytes between row starts; defaults to width × channels. Larger values allow padding.         |
 
 Input is limited to 65,535 pixels per side, 256 megapixels and 1 GiB of addressed pixels.
 Images above 32 megapixels are scanned as a reduced copy; results stay in source
@@ -817,7 +822,7 @@ same fields plus the ones marked _inspect_.
 | `result.values`                | `readonly string[]`                                            | Decoded strings, one per barcode.                                           |
 | `result.barcodes`              | `readonly Barcode[]`                                           | Decoded barcodes with format and geometry.                                  |
 | `result.best`                  | `Barcode \| undefined`                                         | Highest-support barcode, first on ties.                                     |
-| `result.image`                 | `{ width, height }`                                            | _inspect_: dimensions of the supplied pixels.                               |
+| `result.imageSize`             | `{ width, height }`                                            | Size in pixels of the scanned image, which all coordinates refer to.        |
 | `result.mode`                  | `Mode`                                                         | _inspect_: effort mode used.                                                |
 | `result.elapsedMs`             | `number`                                                       | _inspect_: scan time, excluding image loading and scanner creation.         |
 | `result.undecoded`             | `readonly UndecodedRegion[]`                                   | _inspect_: [regions without a decode](#undecoded-regions).                  |
@@ -831,6 +836,7 @@ same fields plus the ones marked _inspect_.
 | `barcode.gs1`                  | `boolean \| undefined`                                         | GS1 indicator, when supplied by the reader.                                 |
 | `barcode.readerInitialization` | `boolean \| undefined`                                         | Data Matrix, PDF417, Aztec, MaxiCode and Code 128 reader-initialization.    |
 | `barcode.structuredAppend`     | `StructuredAppend \| undefined`                                | Multipart metadata: one-based `index`, `count`, optional `id` and `parity`. |
+| `barcode.composite`            | `Composite \| undefined`                                       | The linear and the 2D part of a `GS1Composite` code.                        |
 | `barcode.eanAddOn`             | `string \| undefined`                                          | EAN/UPC supplement, with `eanAddOnPolicy` `"read"` or `"require"`.          |
 | `barcode.codabarStartStop`     | `string \| undefined`                                          | Codabar start and stop characters, such as `"AB"`; `text` omits them.       |
 | `barcode.symbologyIdentifier`  | `string \| undefined`                                          | [ISO/IEC 15424 identifier][identifiers]; `"]E0"` needs 13 digits.           |
@@ -891,23 +897,20 @@ decoding work. Retail reads rejected by `"require"` appear in `result.undecoded`
 ## Undecoded regions
 
 `inspect` results list `undecoded` regions: localized proposals without an
-accepted decode, each with a source-image `polygon` and a `format` hint. They
-can overlap or be false candidates, and an empty list does not prove that every
+accepted decode, each with a source-image `polygon` and, if it is known, the
+`format` it looks like. They can overlap or be false candidates, and an empty list does not prove that every
 barcode was found.
 
 ## Diagnostics
 
 ```js
 const report = scanner.inspect(image);
-console.log(report.diagnostics.regions.proposals, report.diagnostics.regions.searchWindows);
+console.log(report.diagnostics.localization?.proposals);
 console.log(report.diagnostics.scan.barcodes);
 ```
 
-`diagnostics.regions` has a stable shape: `proposals` and `searchWindows` are
-`null` when a reader does not expose them, and empty arrays when it found nothing.
-The other fields are the engine's own evidence; they vary by reader and may
-change between releases. Candidate indices inside recovery crops are local to
-the crop, not identifiers for tracking between frames.
+These are the engine's own records. They vary by reader and may change in every
+release.
 
 ## Errors
 

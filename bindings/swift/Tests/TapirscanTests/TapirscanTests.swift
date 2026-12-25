@@ -166,12 +166,13 @@ final class TapirscanTests: XCTestCase {
     func testParallelOptionLeavesResultsUnchanged() throws {
         let (pixels, width, height) = ean13(text)
         let formats: Formats = [.ean13, .qrCode, .dataMatrix]
-        let reads = try [nil, false, true].map { parallel in
+        let reads = try [false, true].map { parallel in
             try BarcodeScanner(options: ScannerOptions(formats: formats, parallel: parallel))
                 .scan(pixels, width: width, height: height, channels: 1).values
         }
-        XCTAssertEqual(reads, [[text], [text], [text]])
-        // Native options whose parallel field is left zero keep the process default.
+        XCTAssertEqual(reads, [[text], [text]])
+        XCTAssertTrue(ScannerOptions().parallel)
+        // Native options whose parallel field is left zero keep the default.
         var native = tapirscan_scanner_options()
         native.mode = Mode.medium.rawValue
         native.formats = Formats.ean13.rawValue

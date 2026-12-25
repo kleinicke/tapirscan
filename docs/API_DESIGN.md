@@ -118,8 +118,8 @@ Python follows the rules above, but where the language has a usual form for some
 it uses that:
 
 - A `ScanResult` is a sequence of its barcodes: loop over it, index it, take its
-  length, or test it with `if`. The strings are in `texts`, because `values` is a
-  method of dicts, and there is no `best`: the barcodes are sorted by `support`.
+  length, or test it with `if`. There is no `best`: the barcodes are sorted by
+  `support`, so that `result[0]` is the best one.
 - `Content` is a mapping from field name to value.
 - `scan` opens image files itself and turns photos upright as their EXIF orientation
   says. Images that are already decoded are scanned as they are.
@@ -129,7 +129,8 @@ it uses that:
   and not a result.
 - One `Scanner` can be shared by threads, and its scans run at the same time. It
   keeps one native scanner for each scan that runs at once.
-- `scan_many` is an iterator, so that a folder of any size needs little memory.
+- `scan_many` is an iterator, so that a folder of any size needs little memory. It
+  yields each image with its result.
 
 ## Ownership and lifetime
 

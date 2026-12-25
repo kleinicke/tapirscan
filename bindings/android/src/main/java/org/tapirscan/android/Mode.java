@@ -12,9 +12,6 @@ public enum Mode {
      */
     HIGH(2, "high");
 
-    /** The former fourth mode, now the same as {@link #HIGH}. */
-    public static final Mode VERY_HIGH = HIGH;
-
     private final int code;
     private final String schemaName;
 

@@ -7,21 +7,15 @@ import {
 } from "./multiformat/formats.js";
 import type { ContentKind } from "./content-kind.js";
 import { freeze, type ReadonlyDeep } from "./freeze.js";
-import { pixelLayout } from "./layout.js";
-import { registerRowScan } from "./row-scan.js";
+import { pixelLayout, type PixelImage } from "./layout.js";
+import { registerRowScan, type RowImage } from "./row-scan.js";
 import { type RowReader, RustScannerSession, ScannerError } from "./rust-session.js";
 import { wasmSupported } from "./support.js";
 
-export {
-  commonFormats,
-  commonLinearFormats,
-  gs1Formats,
-  linearFormats,
-  matrixFormats,
-  retailFormats,
-} from "./multiformat/formats.js";
+export { formatGroups } from "./multiformat/formats.js";
 export type { Format, FormatGroup, FormatSelection } from "./multiformat/formats.js";
 export type { ContentKind } from "./content-kind.js";
+export type { PixelImage } from "./layout.js";
 export { ScannerError } from "./rust-session.js";
 
 export type Quad = readonly [
@@ -30,14 +24,7 @@ export type Quad = readonly [
   readonly [number, number],
   readonly [number, number],
 ];
-export interface Image {
-  readonly data: Uint8Array;
-  readonly width: number;
-  readonly height: number;
-  readonly channels: 1 | 3 | 4;
-  readonly stride?: number;
-}
-export type Mode = "low" | "medium" | "high" | "very-high";
+export type Mode = "low" | "medium" | "high";
 export interface ScanOptions {
   /** Stop once a selected reader accepts a barcode. Defaults to scanning all. */
   stopAfterFirst?: boolean;
@@ -66,16 +53,12 @@ interface RawDiagnosticBarcode {
 }
 export type DiagnosticBarcode = ReadonlyDeep<RawDiagnosticBarcode>;
 export interface UndecodedRegion {
-  readonly format: Format | "Unknown";
+  /** The format it looks like; absent when that is not known. */
+  readonly format?: Format;
   readonly polygon: Quad;
 }
-export interface RegionEvidence {
-  readonly proposals: ReadonlyDeep<NonNullable<RawDiagnostics["localization"]>["proposals"]> | null;
-  /** Always null: no reader reports its search areas any more. */
-  readonly searchWindows: null;
-  readonly undecoded: readonly UndecodedRegion[];
-}
-export type Diagnostics = ReadonlyDeep<RawDiagnostics> & { readonly regions: RegionEvidence };
+/** The engine's own report. Its content can change in every release. */
+export type Diagnostics = ReadonlyDeep<RawDiagnostics>;
 export interface StructuredAppend {
   readonly index: number;
   readonly count: number;
@@ -108,7 +91,6 @@ export interface Barcode {
   /** Payload bytes before character-set interpretation; absent when unavailable. */
   readonly payloadBytes?: readonly number[];
   readonly text: string;
-  /** Decoded barcodes always have a known format; only undecoded regions report "Unknown". */
   readonly format: Format;
   /** Reader-specific ranking evidence, not a probability or cross-reader confidence. */
   readonly support: number;
@@ -138,9 +120,10 @@ export interface ScanResult {
   readonly values: readonly string[];
   /** Largest reader-specific support; not a cross-format confidence comparison. */
   readonly best: Barcode | undefined;
+  /** Size in pixels of the scanned image, which all coordinates refer to. */
+  readonly imageSize: { readonly width: number; readonly height: number };
 }
 export interface InspectionResult extends ScanResult {
-  readonly image: { readonly width: number; readonly height: number };
   /** Effort mode used. */
   readonly mode: Mode;
   /** Whole synchronous WASM call time measured by the JavaScript host. */
@@ -159,7 +142,6 @@ export interface ScannerOptions {
   /** Advanced loader, receiving URLs resolved against wasmBaseUrl. */
   loadWasm?: (url: URL) => Promise<ArrayBuffer>;
 }
-export type PixelImage = Image | Pick<ImageData, "data" | "width" | "height">;
 
 interface PreparedImage {
   data: Uint8Array;
@@ -168,18 +150,14 @@ interface PreparedImage {
   channels: 1 | 3 | 4;
   stride: number;
 }
-type WireBarcode = Barcode;
 interface WireResult {
-  barcodes: WireBarcode[];
-  undecoded: { format?: Format | null; polygon: Quad }[];
-  image: { width: number; height: number };
+  barcodes: Barcode[];
+  undecoded: UndecodedRegion[];
   mode: Mode;
-  elapsedMs: number;
   debug?: RawDiagnostics;
 }
 
-// "very-high", the former fourth mode, means High.
-const modes: Record<Mode, number> = { low: 0, medium: 1, high: 2, "very-high": 2 };
+const modes: Record<Mode, number> = { low: 0, medium: 1, high: 2 };
 /** The scanner's WASM file, which has every mode. */
 const wasmFile = "medium.wasm";
 const addOnPolicies: Record<EanAddOnPolicy, number> = { ignore: 0, read: 1, require: 2 };
@@ -250,9 +228,6 @@ function wireResult(value: unknown): WireResult {
     !Array.isArray(value.barcodes) ||
     !("undecoded" in value) ||
     !Array.isArray(value.undecoded) ||
-    !("image" in value) ||
-    value.image === null ||
-    typeof value.image !== "object" ||
     !("mode" in value) ||
     typeof value.mode !== "string" ||
     !hasKey(modes, value.mode)
@@ -260,28 +235,11 @@ function wireResult(value: unknown): WireResult {
     throw new ScannerError("invalid_output", "Scanner returned an invalid result");
   return value as WireResult;
 }
-function publicResult(raw: WireResult, elapsedMs: number): InspectionResult {
-  if (!raw.debug) throw new ScannerError("invalid_output", "Scanner omitted requested diagnostics");
-  const barcodes = raw.barcodes;
-  const undecoded = raw.undecoded.map(({ format, polygon }) => ({
-    format: format ?? ("Unknown" as const),
-    polygon,
-  }));
-  const regions = {
-    proposals: raw.debug.localization?.proposals ?? null,
-    searchWindows: null,
-    undecoded,
-  };
-  return freeze({
-    barcodes,
-    values: barcodes.map((b) => b.text),
-    best: bestOf(barcodes),
-    image: raw.image,
-    mode: raw.mode,
-    elapsedMs,
-    undecoded,
-    diagnostics: { ...raw.debug, regions },
-  });
+function inspectionResult(raw: WireResult, image: RowImage, elapsedMs: number): InspectionResult {
+  const { mode, undecoded, debug: diagnostics } = raw;
+  if (!diagnostics)
+    throw new ScannerError("invalid_output", "Scanner omitted requested diagnostics");
+  return freeze({ ...scanResult(raw, image), mode, elapsedMs, undecoded, diagnostics });
 }
 
 /** A reusable scanner. Results own their data and remain valid after later scans or disposal. */
@@ -310,8 +268,8 @@ export class Scanner {
       const start = performance.now();
       const raw = this.host.scanRows(image, timedRead, ...scanArguments(options, inspect));
       return inspect
-        ? publicResult(wireResult(raw), Math.max(0, performance.now() - start - reading))
-        : scanResult(raw);
+        ? inspectionResult(wireResult(raw), image, Math.max(0, performance.now() - start - reading))
+        : scanResult(raw, image);
     });
   }
   /** Default formats, fixed at creation; individual scans may override them. */
@@ -332,7 +290,7 @@ export class Scanner {
       options.mode !== undefined &&
       (typeof options.mode !== "string" || !hasKey(modes, options.mode))
     )
-      throw new TypeError("Unknown scanner mode");
+      throw new TypeError('mode must be "low", "medium" or "high"');
     const mode = options.mode ?? "medium";
     const formats = resolveFormats(options.formats);
     const addOnPolicy = options.eanAddOnPolicy === undefined ? "ignore" : options.eanAddOnPolicy;
@@ -380,14 +338,16 @@ export class Scanner {
 
   /** Decode barcodes with positions. Use inspect() for diagnostic evidence. */
   scan(inputImage: PixelImage, options: ScanOptions = {}): ScanResult {
-    return scanResult(this.host.scan(pixels(inputImage), ...scanArguments(options, false)));
+    const image = pixels(inputImage);
+    return scanResult(this.host.scan(image, ...scanArguments(options, false)), image);
   }
 
   /** Inspect barcodes, unread regions, timing and engine diagnostics. */
   inspect(inputImage: PixelImage, options: ScanOptions = {}): InspectionResult {
     const start = performance.now();
-    const raw = wireResult(this.host.scan(pixels(inputImage), ...scanArguments(options, true)));
-    return publicResult(raw, performance.now() - start);
+    const image = pixels(inputImage);
+    const raw = wireResult(this.host.scan(image, ...scanArguments(options, true)));
+    return inspectionResult(raw, image, performance.now() - start);
   }
 
   /** Release the WASM session. Repeated disposal is safe; scanning afterward fails. */
@@ -416,7 +376,7 @@ function scanArguments(options: ScanOptions, inspect: boolean): [flags: number, 
   ];
 }
 
-function scanResult(raw: unknown): ScanResult {
+function scanResult(raw: unknown, { width, height }: RowImage): ScanResult {
   if (
     raw === null ||
     typeof raw !== "object" ||
@@ -429,6 +389,7 @@ function scanResult(raw: unknown): ScanResult {
     barcodes,
     values: barcodes.map((barcode) => barcode.text),
     best: bestOf(barcodes),
+    imageSize: { width, height },
   });
 }
 

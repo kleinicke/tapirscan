@@ -7,9 +7,6 @@ import { performance } from "node:perf_hooks";
 import { isDeepStrictEqual } from "node:util";
 
 const config = JSON.parse(readFileSync(process.argv[2], "utf8"));
-const api = await import(
-  pathToFileURL(path.join(config.candidate, "bindings/javascript/dist/index.js"))
-);
 const timingKeys = new Set([
   "elapsedMs",
   "extraMs",
@@ -32,7 +29,7 @@ function variants(image) {
   const selections = image.formats ? [image.formats] : config.formats;
   return selections.map((selection) => ({
     label: JSON.stringify(selection),
-    formats: selection === "retail" ? api.retailFormats : selection,
+    formats: selection,
   }));
 }
 const browser =
@@ -56,7 +53,7 @@ async function pair(mode, addon) {
       instances.push(
         await host.Scanner.create({
           mode,
-          formats: [...host.linearFormats, ...host.matrixFormats],
+          formats: "all",
           eanAddOnPolicy: addon,
           wasmBaseUrl: pathToFileURL(config[`${label}Assets`]),
         }),

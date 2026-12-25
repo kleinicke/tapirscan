@@ -4,9 +4,12 @@
 options. `tapirscan.write` makes barcodes, and the command `tapirscan` reads files.
 """
 
+import sys as _sys
+import typing as _typing
+
 from ._content import Content, parse_content
 from ._content_registry import ContentKind
-from ._format_registry import FORMAT_GROUPS, BarcodeFormat, FormatGroup, FormatName
+from ._format_registry import FORMAT_GROUPS, BarcodeFormat, Format, FormatGroup
 from ._formats import FormatSelection
 from ._inputs import ImageError, ImageInput, PixelImage
 from ._library import ScannerError
@@ -38,8 +41,8 @@ __all__ = [
     "Content",
     "ContentKind",
     "EanAddOnPolicy",
+    "Format",
     "FormatGroup",
-    "FormatName",
     "FormatSelection",
     "ImageError",
     "ImageInput",
@@ -60,3 +63,19 @@ __all__ = [
     "scan_first",
     "scan_many",
 ]
+
+if not _typing.TYPE_CHECKING:  # A type checker reports these names itself.
+
+    def __getattr__(name: str) -> object:
+        """Say what replaced a name of 1.8.1."""
+        now = {
+            "inspect": "Scanner().inspect(image)",
+            "retail_formats": 'FORMAT_GROUPS["retail"]',
+            "common_linear_formats": 'FORMAT_GROUPS["common1D"]',
+            "common_formats": 'FORMAT_GROUPS["common"]',
+            "linear_formats": 'FORMAT_GROUPS["1D"]',
+            "matrix_formats": 'FORMAT_GROUPS["2D"]',
+        }.get(name)
+        hint = f"; use `tapirscan.{now}`" if now else ""
+        msg = f"module 'tapirscan' has no attribute {name!r}{hint}"
+        raise AttributeError(msg, name=name, obj=_sys.modules[__name__])

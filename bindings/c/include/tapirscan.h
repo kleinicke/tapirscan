@@ -46,8 +46,7 @@ typedef enum tapirscan_status {
 typedef enum tapirscan_mode {
     TAPIRSCAN_MODE_LOW = 0,
     TAPIRSCAN_MODE_MEDIUM = 1,
-    TAPIRSCAN_MODE_HIGH = 2,
-    TAPIRSCAN_MODE_VERY_HIGH = 3 /* the same as HIGH; results report HIGH */
+    TAPIRSCAN_MODE_HIGH = 2
 } tapirscan_mode;
 
 /* Whether to read the adjacent two/five-digit EAN/UPC supplement. REQUIRE
@@ -60,9 +59,8 @@ typedef enum tapirscan_ean_add_on_policy {
 } tapirscan_ean_add_on_policy;
 
 /* Whether one scan runs its formats on separate threads where the host allows
-   it. Results are identical either way. Use OFF when you already run one
-   scanner per core. DEFAULT is ON unless the process environment sets
-   TAPIRSCAN_THREADS to 0 or 1. */
+   it. Results are identical either way. DEFAULT means ON. Use OFF when you
+   already run one scanner per core. */
 typedef enum tapirscan_parallel {
     TAPIRSCAN_PARALLEL_DEFAULT = 0,
     TAPIRSCAN_PARALLEL_OFF = 1,

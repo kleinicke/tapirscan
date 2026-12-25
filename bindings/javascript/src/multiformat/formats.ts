@@ -1,41 +1,13 @@
 /** Format presets and validation of format selections. */
-import {
-  commonFormats,
-  commonLinearFormats,
-  formatBits,
-  gs1Formats,
-  linearFormats,
-  matrixFormats,
-  retailFormats,
-  type Format,
-} from "./format-registry.js";
+import { formatBits, formatGroups, type Format, type FormatGroup } from "./format-registry.js";
 
-export {
-  commonFormats,
-  commonLinearFormats,
-  formatBits,
-  gs1Formats,
-  linearFormats,
-  matrixFormats,
-  retailFormats,
-  type Format,
-};
+export { formatGroups, type Format, type FormatGroup } from "./format-registry.js";
 /** Own-property check that works in Chrome 91 (`Object.hasOwn` needs Chrome 93). */
 export function hasKey(object: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(object, key);
 }
-export type FormatGroup = "retail" | "common1D" | "common" | "1D" | "2D" | "gs1" | "all";
 /** A format, a group of formats, or a list of both. */
 export type FormatSelection = Format | FormatGroup | readonly (Format | FormatGroup)[];
-const formatGroups: Record<FormatGroup, readonly Format[]> = {
-  retail: retailFormats,
-  common1D: commonLinearFormats,
-  common: commonFormats,
-  "1D": linearFormats,
-  "2D": matrixFormats,
-  gs1: gs1Formats,
-  all: [...linearFormats, ...matrixFormats],
-};
 export function resolveFormats(input: readonly string[] | string = "common"): Format[] {
   const names: readonly unknown[] = typeof input === "string" ? [input] : input;
   if (!Array.isArray(names) || names.length === 0)
@@ -44,9 +16,21 @@ export function resolveFormats(input: readonly string[] | string = "common"): Fo
     if (typeof name !== "string") throw new TypeError("Barcode format must be a string.");
     if (hasKey(formatGroups, name)) return formatGroups[name as FormatGroup];
     if (hasKey(formatBits, name)) return [name as Format];
-    throw new TypeError(`Unsupported barcode format or preset: ${name}`);
+    throw new TypeError(`Unsupported barcode format or preset: ${name}. ${hintFor(name)}`);
   });
   return [...new Set(formats)];
+}
+/** The known name that `name` most likely means: `qr`, `EAN-13` and `code_128` are common. */
+function hintFor(name: string): string {
+  const plain = (text: string) => text.toLowerCase().replaceAll(/[^a-z\d]/g, "");
+  const wanted = plain(name);
+  const known = [...Object.keys(formatGroups), ...Object.keys(formatBits)];
+  const meant =
+    known.find((each) => plain(each) === wanted) ??
+    (wanted && known.find((each) => plain(each).startsWith(wanted)));
+  return meant
+    ? `Did you mean "${meant}"?`
+    : "See https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md#format-matrix";
 }
 /** Exact 64-bit mask as a number: format bits stay below 2^53, beyond 32-bit operators. */
 export function maskFor(formats: readonly Format[]): number {

@@ -60,7 +60,7 @@ export async function browserComparison(config) {
               const host = await import(`/${label}/dist/index.js`);
               const scanner = await host.Scanner.create({
                 mode,
-                formats: [...host.linearFormats, ...host.matrixFormats],
+                formats: "all",
                 eanAddOnPolicy: addon,
                 wasmBaseUrl: `/${label}/wasm/`,
               });

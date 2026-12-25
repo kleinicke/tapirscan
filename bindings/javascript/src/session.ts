@@ -1,6 +1,7 @@
 // Workflow state only: no camera, decoder, DOM or persistent storage dependency.
 import type { Barcode } from "./index.js";
-import { formatBits, hasKey } from "./multiformat/formats.js";
+import { formatBits } from "./multiformat/format-registry.js";
+import { hasKey } from "./multiformat/formats.js";
 
 /** A decoded identity. Format and text together distinguish list entries. */
 export type ScanIdentity = Pick<Barcode, "format" | "text">;

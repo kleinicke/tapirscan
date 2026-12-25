@@ -36,9 +36,8 @@ try {
           symbologyIdentifier: symbologyIdentifier ?? null,
         }),
       ),
-      undecoded: result.undecoded.map(({ format, polygon }) => ({ format, polygon })),
-      // Drop the JS-only regions view so the raw engine JSON is comparable.
-      debug: debug === "1" ? (({ regions: _, ...raw }) => raw)(result.diagnostics) : null,
+      undecoded: result.undecoded.map(({ format = "Unknown", polygon }) => ({ format, polygon })),
+      debug: debug === "1" ? result.diagnostics : null,
     }),
   );
 } finally {

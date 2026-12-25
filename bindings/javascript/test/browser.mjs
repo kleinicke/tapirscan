@@ -144,6 +144,8 @@ test("a reusable scanner queues concurrent scans and freezes results", async () 
       return {
         texts: reads.map((result) => result.values),
         best: reads[0].best?.text,
+        sizes: [reads[0], reads[1], report].map(({ imageSize }) => imageSize),
+        expectedSize: { width: canvas.width, height: canvas.height },
         frozen: Object.isFrozen(reads[0]) && Object.isFrozen(reads[0].barcodes[0].polygon),
         report: [report.mode, report.values, Boolean(report.diagnostics)],
       };
@@ -154,6 +156,7 @@ test("a reusable scanner queues concurrent scans and freezes results", async () 
   const text = await page.evaluate(() => globalThis.fixture.text);
   assert.deepEqual(outcome.texts, [[text], [text], [text]]);
   assert.equal(outcome.best, text);
+  assert.deepEqual(outcome.sizes, Array(3).fill(outcome.expectedSize));
   assert.equal(outcome.frozen, true);
   assert.deepEqual(outcome.report, ["low", [text], true]);
 });
@@ -197,7 +200,10 @@ test("errors keep their types, and disposal rejects queued work", async () => {
   assert.deepEqual(outcome.unknownGeneric, ["TypeError", "Unknown scanner option: transferr"]);
   assert.equal(outcome.badMode[0], "TypeError");
   assert.deepEqual(outcome.badModeScan, outcome.badMode);
-  assert.match(outcome.badFormat.join(" "), /^TypeError Unsupported barcode format or preset: QR/);
+  assert.match(
+    outcome.badFormat.join(" "),
+    /^TypeError Unsupported barcode format or preset: QR\. Did you mean "QRCode"\?/,
+  );
   assert.equal(outcome.tiny[0], "TypeError");
   assert.deepEqual(outcome.notImage, ["TypeError", "Expected an image source"]);
   assert.match(outcome.missingWasm.join(" "), /^Error .*404/);
@@ -371,8 +377,8 @@ test("images above the working size decode in bands with the same result", async
       const compactPixels = await scanner.scan(pixels);
       const compactBlob = await scanner.scan(blob);
       const strip = ({ elapsedMs: _elapsed, diagnostics: _diagnostics, ...rest }) => rest;
-      // Diagnostic regions share the source coordinates of barcodes and undecoded regions.
-      const { proposals } = fromBlob.diagnostics.regions;
+      // Proposals share the source coordinates of barcodes and undecoded regions.
+      const { proposals } = fromBlob.diagnostics.localization;
       const points = proposals.flatMap(({ polygon }) => polygon);
       return {
         megapixels: (large.width * large.height) / 2 ** 20,
@@ -380,9 +386,9 @@ test("images above the working size decode in bands with the same result", async
         sameCompact:
           JSON.stringify(compactPixels.barcodes) === JSON.stringify(fromPixels.barcodes) &&
           JSON.stringify(compactBlob.barcodes) === JSON.stringify(fromBlob.barcodes),
-        sameRegions:
-          JSON.stringify(fromBlob.diagnostics.regions) ===
-          JSON.stringify(fromPixels.diagnostics.regions),
+        sameProposals:
+          JSON.stringify(proposals) ===
+          JSON.stringify(fromPixels.diagnostics.localization.proposals),
         proposals: proposals.length,
         inside: points.every(
           ([x, y]) => x >= -1 && y >= -1 && x <= large.width + 1 && y <= large.height + 1,
@@ -398,9 +404,9 @@ test("images above the working size decode in bands with the same result", async
   assert.deepEqual(outcome.values, [text]);
   assert.ok(outcome.same, "banded Blob decoding changed the result");
   assert.ok(outcome.sameCompact, "compact scanning changed reduced-image barcodes");
-  assert.ok(outcome.sameRegions, "banded Blob decoding changed the diagnostic regions");
+  assert.ok(outcome.sameProposals, "banded Blob decoding changed the proposals");
   assert.ok(outcome.proposals > 0, "expected localization proposals");
-  assert.ok(outcome.inside, "diagnostic regions outside the source image");
+  assert.ok(outcome.inside, "proposals outside the source image");
 });
 
 test("browser worker and one-shot entry forward the first-hit option", async () => {

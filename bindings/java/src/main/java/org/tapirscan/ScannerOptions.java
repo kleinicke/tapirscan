@@ -8,9 +8,8 @@ import java.util.Set;
  *
  * <p>{@code parallel} runs one scan's formats on separate threads where the host allows it;
  * results are identical either way. Use {@code false} when you already run one scanner per core.
- * {@code null} follows the process default: on unless {@code TAPIRSCAN_THREADS} is 0 or 1.
  */
-public record ScannerOptions(Mode mode, Set<Format> formats, EanAddOnPolicy eanAddOnPolicy, Boolean parallel) {
+public record ScannerOptions(Mode mode, Set<Format> formats, EanAddOnPolicy eanAddOnPolicy, boolean parallel) {
     public ScannerOptions {
         Objects.requireNonNull(mode, "mode");
         Objects.requireNonNull(eanAddOnPolicy, "eanAddOnPolicy");
@@ -18,14 +17,14 @@ public record ScannerOptions(Mode mode, Set<Format> formats, EanAddOnPolicy eanA
         if (formats.isEmpty()) throw new IllegalArgumentException("formats must not be empty");
     }
 
-    /** Scanner configuration with the process-default threading. */
+    /** Scanner configuration with {@code parallel} on. */
     public ScannerOptions(Mode mode, Set<Format> formats, EanAddOnPolicy eanAddOnPolicy) {
-        this(mode, formats, eanAddOnPolicy, null);
+        this(mode, formats, eanAddOnPolicy, true);
     }
 
-    /** Medium effort, Common formats, ignored supplements and the process-default threading. */
+    /** Medium effort, Common formats, ignored supplements and {@code parallel} on. */
     public static ScannerOptions defaults() {
-        return new ScannerOptions(Mode.MEDIUM, Format.COMMON, EanAddOnPolicy.IGNORE, null);
+        return new ScannerOptions(Mode.MEDIUM, Format.COMMON, EanAddOnPolicy.IGNORE, true);
     }
 
     public ScannerOptions withMode(Mode value) {

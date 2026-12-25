@@ -649,8 +649,7 @@ All modes use the same readers. They differ in how much work a scan may take:
 
 High's first copy is sharpened. Only if nothing is read by then, two more follow: one with
 lifted shadows, and one turned by 10 degrees, at 0.7 times the size (1.2 times for images up
-to 0.5 megapixels). Their reads are added where nothing was read before. `very-high`, a
-fourth mode of earlier versions, is still accepted and means `high`.
+to 0.5 megapixels). Their reads are added where nothing was read before.
 
 - **Linear formats:** every mode localizes symbols on a 768-pixel raster. Low reads
   the thresholded rows of the boxes, then the strongest unread boxes from their gray

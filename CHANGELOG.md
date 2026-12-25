@@ -3,9 +3,9 @@
 ## Unreleased
 
 Many more codes are read, above all small, blurred, tilted, curved and damaged ones, for much less
-work. The API gains symbology identifiers and a GS1 format group. High and Very High are one mode,
-and JavaScript's experimental Turbo presets are gone. **Python programs need a change**, as Python has
-a new API; see
+work. The API gains symbology identifiers and a GS1 format group, and Python a new one. High and Very
+High are one mode, and JavaScript's experimental Turbo presets are gone. `scan` with its `values` and
+`barcodes` works as before in every language; some other names have changed, see
 [upgrading from 1.8.1](docs/API_MIGRATION.md#upgrading-from-181).
 
 ### Codes read
@@ -96,16 +96,16 @@ Processor instructions for a picture, compared with 1.8.1 on 74 photos:
 
 ### Python
 
-- **The Python API is new, and most programs need a change:** `result.values` is now
-  `result.texts`. The [migration guide](docs/API_MIGRATION.md#python) lists every old name.
+- **The Python API is new.** Programs that use `scan`, `result.values` and `result.barcodes` run
+  unchanged; the [migration guide](docs/API_MIGRATION.md#python) lists the names that changed.
   - `scan` opens files itself: `tapirscan.scan("label.jpg")`. It also takes the bytes of a file
     or an open file, and turns photos upright as their EXIF orientation says. Pillow is
     installed with the package.
   - A result is a sequence: `for barcode in result`, `len(result)`, `result[0]`, `if result`.
     `Barcode` has a `center`, `Rect` has `right`, `bottom` and `box` for cropping, and
     structured content is a mapping: `barcode.content["ssid"]`.
-  - `scan_many` yields each result as soon as it is due instead of returning a list at the
-    end, takes generators of any length, stops when the loop is left, and can return the
+  - `scan_many` yields each image with its result as soon as it is due instead of returning a
+    list at the end, takes generators of any length, stops when the loop is left, and can return the
     errors of single images with `return_exceptions=True`.
   - Threads can share one `Scanner`, whose scans then run at the same time. Scanners can be
     copied and pickled.
@@ -115,8 +115,7 @@ Processor instructions for a picture, compared with 1.8.1 on 74 photos:
   - An image that can't be scanned raises `ImageError`, a `ValueError`, and a missing native
     library an `ImportError`.
   - The command `tapirscan label.jpg` prints the barcodes of image files.
-  - `ScanSession`, `library_dir` and `TAPIRSCAN_LIBRARY_DIR` are gone, and `parallel` is on or
-    off, whatever `TAPIRSCAN_THREADS` says.
+  - `ScanSession`, `library_dir` and `TAPIRSCAN_LIBRARY_DIR` are gone.
   - The MCP server turns photos upright.
   - The [API reference](bindings/python/API.md) is sorted by topic, with links between the names,
     the arguments and errors of every function, and a separate page for generating barcodes.
@@ -137,21 +136,25 @@ Processor instructions for a picture, compared with 1.8.1 on 74 photos:
   EAN-13, EAN-8, UPC-A and UPC-E with the same results in every mode, and
   [loads 0.9 MB](docs/BROWSER_DEPLOYMENT.md#what-a-build-contains) of WASM (0.35 MB with gzip)
   instead of 3.2 MB (1.3 MB). Its file is `tapirscan/wasm/retail.wasm`.
-- JavaScript: a list of formats can hold groups, as in `formats: ["gs1", "DotCode"]`.
+- JavaScript: a list of formats can hold groups, as in `formats: ["gs1", "DotCode"]`, and
+  `formatGroups` has the formats of each group. It replaces `retailFormats`, `commonLinearFormats`,
+  `commonFormats`, `linearFormats` and `matrixFormats`.
+- JavaScript: every result has an `imageSize`, so that a page can draw outlines over a picture it
+  never decoded itself.
 - `parse_content` accepts a text behind any symbology identifier. Before, it knew five of the GS1
   ones, without the `]z1` of Aztec Codes, and found no web address behind `]Q1`.
 - The writer API (`tapirscan/write`, `tapirscan.write`) is no longer a preview.
 
 ### Changed
 
-- **High and Very High are one mode.** Both names are accepted everywhere and mean High; results
-  report `high`. High reads everything that Medium reads, then scans a sharpened copy of the image
-  and, if nothing is read by then, one with lifted shadows and a turned one.
+- **High and Very High are one mode, High.** The name `very-high` is gone in every language. High
+  reads everything that Medium reads, then scans a sharpened copy of the image and, if nothing is
+  read by then, one with lifted shadows and a turned one.
 - **JavaScript: one WASM file, `medium.wasm`, has every mode.** Use `tapirscan/browser` with its
   `mode` option: a build then contains 3.2 MB of WASM instead of 24 MB. The entries for single modes
   still work, but only change the default mode, and load 3.2 MB, which is more than before for Low
-  (2.7 MB) and less for Medium and High (3.3 and 3.4 MB). `low.wasm`,
-  `high.wasm` and `very-high.wasm` under `tapirscan/wasm/` lead to the same file. If you serve the
+  (2.7 MB) and less for Medium and High (3.3 and 3.4 MB). `low.wasm` and
+  `high.wasm` under `tapirscan/wasm/` lead to the same file. If you serve the
   files yourself, copy `medium.wasm` of this version: older files are refused with `abi_version`. The
   error code `abi_mode` and the WASM export `tapirscan_mode` are gone.
 - **Removed: the experimental Turbo presets** (`experimentalTurbo: 2 | 4 | 8 | 16` in JavaScript,
@@ -159,7 +162,14 @@ Processor instructions for a picture, compared with 1.8.1 on 74 photos:
   `tapirscan_experimental_turbo`). Use `mode: "low"`.
 - **The preview `ScanSession` is only in JavaScript** (`tapirscan/session`) from now on. In the other
   languages, keep a set or a count of each read's format and text.
-- Rust: every build of the crate has all modes; the `mode-*` features are still accepted.
+- **`parallel` is a plain yes or no in every language, and on by default.** The environment variable
+  `TAPIRSCAN_THREADS` is gone, as is Java's `TAPIRSCAN_LIBRARY_DIR`: use `-Dtapirscan.library=FILE`.
+- JavaScript: `inspect` leaves the `format` of a region out where it is not known, instead of
+  `"Unknown"`, as the other languages do. The type `Image` is now `PixelImage`, and
+  `diagnostics.regions`, which repeated `undecoded`, is gone. A wrong format name gets a suggestion,
+  and the error of a wrong image says which of its fields is wrong.
+- Rust: every build of the crate has all modes, and the `mode-*` features are gone. `Error` is
+  `#[non_exhaustive]`, like `Mode` and `EanAddOnPolicy`, and no longer has the unused `Engine`.
 - The sequence id of a Macro PDF417 code is its file id as digits, three for each codeword, as
   ISO/IEC 15438 (H.2.2) asks. Before, the codewords were read as text, so that different files could
   have the same id: both 27 and 28 gave `A`, and now give `027` and `028`.

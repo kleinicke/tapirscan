@@ -47,6 +47,5 @@ An ordinary scan outputs `{"barcodes": [...]}`. Each entry includes its `rect`;
 unavailable metadata is omitted. A barcode with structured text also has
 `content`, `{"kind", "fields": [{"name", "value"}]}`; see
 [structured content](https://github.com/kleinicke/tapirscan/blob/main/docs/CONTENT.md).
-An inspection also contains `bestIndex`,
-`undecoded`, `image`, `mode`, `elapsedMs` and the engine diagnostics under
-`debug`.
+An inspection also contains `undecoded` (without `format` where it is not known), `mode`
+and the engine diagnostics under `debug`.

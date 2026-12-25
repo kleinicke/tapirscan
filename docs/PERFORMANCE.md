@@ -101,7 +101,7 @@ example `sharp(file).raw()` with `channels: info.channels`.
 - **OpenCV** images are BGR. `cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)`
   avoids reordering through the Python `color_order="BGR"` adapter.
 - **Batches:** `tapirscan.scan_many(images, formats=...)` scans on all CPU cores and
-  yields the results in input order. Given paths, it also decodes the files on these
+  yields each image with its result, in input order. Given paths, it also decodes the files on these
   threads.
 - **Threads and servers:** scanning releases the GIL. Share one `Scanner` between all
   threads; its scans run at the same time and throughput scales with cores. In async frameworks such as
@@ -143,10 +143,8 @@ servers that already run one scanner per core, create the scanner with the
 `parallel` option off (`parallel=False` in Python, `ScannerOptions { parallel:
 false, ..ScannerOptions::default() }` in Rust, `withParallel(false)` in Java and Android, `parallel = false`
 in C++, `parallel: false` in Swift, `TAPIRSCAN_PARALLEL_OFF` in C) to avoid nesting
-reader threads inside worker threads. Results are identical either way. Without the option,
-`TAPIRSCAN_THREADS=0` or `1` in the process environment is the default for every
-scanner, except in Python; it is read once, at the first use. WebAssembly scans always use one
-thread and ignore the option.
+reader threads inside worker threads. Results are identical either way. WebAssembly scans
+always use one thread and ignore the option.
 
 ## Mobile apps
 

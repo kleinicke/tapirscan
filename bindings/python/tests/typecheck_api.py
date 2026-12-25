@@ -71,12 +71,13 @@ def results(scanner: tapirscan.Scanner, image: PixelImage, several: bool) -> Non
     assert_type(scanner.scan(image), ScanResult)
     assert_type(tapirscan.scan_first(image), Barcode | None)
     assert_type(scanner.scan_first(image), Barcode | None)
-    assert_type(tapirscan.scan_many([image]), Iterator[ScanResult])
+    assert_type(tapirscan.scan_many([image]), Iterator[tuple[PixelImage, ScanResult]])
+    mixed: list[str | PixelImage] = ["a.png", image]
     assert_type(
-        tapirscan.scan_many(["a.png", image], return_exceptions=several),
-        Iterator[ScanResult | Exception],
+        tapirscan.scan_many(mixed, return_exceptions=several),
+        Iterator[tuple[str | PixelImage, ScanResult | Exception]],
     )
-    assert_type(result.texts, list[str])
+    assert_type(result.values, list[str])
     assert_type(result.image_size.width, int)
     assert_type(result[0], Barcode)
     assert_type(result[1:], tuple[Barcode, ...])

@@ -8,7 +8,7 @@ from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from functools import partial
-from typing import TYPE_CHECKING, Any, Literal, cast, get_args, overload
+from typing import TYPE_CHECKING, Any, Literal, TypeVar, get_args, overload
 
 from . import _images
 from . import _library as native
@@ -31,6 +31,8 @@ if TYPE_CHECKING:
 _MODES = get_args(Mode)
 _POLICIES = get_args(EanAddOnPolicy)
 _INVALID_ARGUMENT = 1
+
+_Image = TypeVar("_Image", bound="ImageInput")
 
 
 class Scanner:
@@ -55,7 +57,7 @@ class Scanner:
     Example:
         >>> scanner = tapirscan.Scanner(formats=["retail", "QRCode"])
         >>> for frame in frames:
-        ...     print(scanner.scan(frame, color_order="BGR").texts)
+        ...     print(scanner.scan(frame, color_order="BGR").values)
 
     """
 
@@ -72,12 +74,11 @@ class Scanner:
         # A native scanner runs one scan at a time. These are the ones not in use;
         # list.pop and list.append are atomic.
         self._idle: list[int] = []
-        former = {"very-high": "high"}
-        self._mode = cast("Mode", former.get(mode, mode))
+        self._mode = mode
         self._formats = resolve_formats(formats)
         self._ean_add_on_policy = ean_add_on_policy
         self._parallel = parallel
-        _check("mode", self._mode, _MODES)
+        _check("mode", mode, _MODES)
         _check("ean_add_on_policy", ean_add_on_policy, _POLICIES)
         _check("parallel", parallel, (False, True))
         self._library = native.scanner_library()
@@ -221,7 +222,7 @@ class Scanner:
             mode=_MODES.index(self._mode),
             formats=format_mask(self._formats),
             ean_add_on_policy=_POLICIES.index(self._ean_add_on_policy),
-            parallel=2 if self._parallel else 1,  # 0 would ask the environment.
+            parallel=2 if self._parallel else 1,
         )
         scanner = c.c_uint64()
         error = c.create_string_buffer(native.ERROR_SIZE)
@@ -364,7 +365,7 @@ def scan_first(
 
 @overload
 def scan_many(
-    images: Iterable[ImageInput],
+    images: Iterable[_Image],
     *,
     formats: FormatSelection | None = ...,
     mode: Mode = ...,
@@ -373,10 +374,10 @@ def scan_many(
     value_range: tuple[float, float] | None = ...,
     workers: int | None = ...,
     return_exceptions: Literal[False] = ...,
-) -> Iterator[ScanResult]: ...
+) -> Iterator[tuple[_Image, ScanResult]]: ...
 @overload
 def scan_many(
-    images: Iterable[ImageInput],
+    images: Iterable[_Image],
     *,
     formats: FormatSelection | None = ...,
     mode: Mode = ...,
@@ -385,9 +386,9 @@ def scan_many(
     value_range: tuple[float, float] | None = ...,
     workers: int | None = ...,
     return_exceptions: bool,
-) -> Iterator[ScanResult | Exception]: ...
+) -> Iterator[tuple[_Image, ScanResult | Exception]]: ...
 def scan_many(
-    images: Iterable[ImageInput],
+    images: Iterable[_Image],
     *,
     formats: FormatSelection | None = None,
     mode: Mode = "medium",
@@ -396,8 +397,8 @@ def scan_many(
     value_range: tuple[float, float] | None = None,
     workers: int | None = None,
     return_exceptions: bool = False,
-) -> Iterator[ScanResult | Exception]:
-    """Scan many images on several threads and yield the results in input order.
+) -> Iterator[tuple[_Image, ScanResult | Exception]]:
+    """Scan many images on several threads and yield each with its result, in order.
 
     The iterable is read ahead by at most two images per worker, so a generator needs
     little memory. An array must not change until its result is there. To stop early,
@@ -422,12 +423,11 @@ def scan_many(
         ImportError: The native library is missing or damaged.
 
     Example:
-        >>> paths = sorted(Path("labels").glob("*.jpg"))
-        >>> for path, result in zip(paths, tapirscan.scan_many(paths)):
-        ...     print(path.name, result.texts)
+        >>> for path, result in tapirscan.scan_many(Path("labels").glob("*.jpg")):
+        ...     print(path.name, result.values)
         >>> with Image.open("pages.tiff") as file:  # Every page.
         ...     pages = (page.copy() for page in ImageSequence.Iterator(file))
-        ...     results = list(tapirscan.scan_many(pages))
+        ...     results = [result for _, result in tapirscan.scan_many(pages)]
 
     """
     if isinstance(images, (str, bytes, os.PathLike)):
@@ -449,29 +449,33 @@ def scan_many(
 
 def _in_order(
     scan_one: Callable[[Any], ScanResult],
-    images: Iterator[ImageInput],
+    images: Iterator[_Image],
     workers: int,
     return_exceptions: bool,  # noqa: FBT001
-) -> Iterator[ScanResult | Exception]:
+) -> Iterator[tuple[_Image, ScanResult | Exception]]:
     pool = ThreadPoolExecutor(workers, thread_name_prefix="tapirscan")
-    waiting: deque[Future[ScanResult]] = deque()
+    waiting: deque[tuple[_Image, Future[ScanResult]]] = deque()
     failure: Exception | None = None
 
-    def submitted() -> Iterator[Future[ScanResult]]:
+    def submitted() -> Iterator[tuple[_Image, Future[ScanResult]]]:
         nonlocal failure
         try:
             for image in images:
-                yield pool.submit(scan_one, image)
+                yield image, pool.submit(scan_one, image)
         except Exception as error:  # noqa: BLE001 - raised below, after the results.
             failure = error
 
+    def due() -> tuple[_Image, ScanResult | Exception]:
+        image, future = waiting.popleft()
+        return image, _outcome(future, return_exceptions)
+
     try:
-        for future in submitted():
-            waiting.append(future)
-            while waiting and (len(waiting) == 2 * workers or waiting[0].done()):
-                yield _outcome(waiting.popleft(), return_exceptions)
+        for pair in submitted():
+            waiting.append(pair)
+            while waiting and (len(waiting) == 2 * workers or waiting[0][1].done()):
+                yield due()
         while waiting:
-            yield _outcome(waiting.popleft(), return_exceptions)
+            yield due()
         if failure:
             raise failure
     finally:  # Also when the caller leaves the loop.

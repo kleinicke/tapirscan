@@ -43,8 +43,7 @@ public final class ApiTest {
         check(Native.SCANNER_OPTIONS.byteSize() == 24 && Native.SCAN_OPTIONS.byteSize() == 24);
         check(Native.offset(Native.SCAN_OPTIONS, "stopAfterFirst") == 16);
         check(ScanOptions.defaults().withStopAfterFirst(true).withFormats(java.util.Set.of(Format.EAN13)).stopAfterFirst());
-        // tapirscan_parallel: 0 is the default, so zeroed native options keep it.
-        check(Scanner.parallelCode(null) == 0 && Scanner.parallelCode(false) == 1 && Scanner.parallelCode(true) == 2);
+        check(ScannerOptions.defaults().parallel() && !ScannerOptions.defaults().withParallel(false).parallel());
         check(Native.offset(Native.IMAGE, "channels") == 4 && Native.offset(Native.IMAGE, "stride") == 32);
         check(Native.offset(Native.IMAGE, "data") == 40);
         check(Native.offset(Native.SCANNER_OPTIONS, "formats") == 8 && Native.offset(Native.SCAN_OPTIONS, "formats") == 8);

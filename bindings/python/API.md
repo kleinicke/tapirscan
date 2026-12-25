@@ -13,7 +13,7 @@ Generating barcodes has [its own reference](API_WRITE.md).
 **[Scanning](#scanning)**
 
 - [`scan`](#scan): Read the barcodes of one image.
-- [`scan_many`](#scan_many): Scan many images on several threads and yield the results in input order.
+- [`scan_many`](#scan_many): Scan many images on several threads and yield each with its result, in order.
 - [`Scanner`](#scanner): Options for many scans, checked once.
 - [`scan_first`](#scan_first): Return one barcode, the first one that is read, or None.
 
@@ -38,7 +38,7 @@ Generating barcodes has [its own reference](API_WRITE.md).
 - [`BarcodeFormat`](#barcodeformat): The format names as an enum, each member equal to its name.
 - [`FORMAT_GROUPS`](#format_groups): The formats of each group.
 - [`FormatSelection`](#formatselection): A format, a group such as `"1D"`, or any iterable of them.
-- [`FormatName`](#formatname): The name of one format.
+- [`Format`](#format): The name of one format.
 - [`FormatGroup`](#formatgroup): The name of a group in `FORMAT_GROUPS`.
 
 **[Images and options](#images-and-options)**
@@ -121,10 +121,10 @@ Use a [`Scanner`](#scanner) or [`scan_many`](#scan_many) for many images.
 tapirscan.scan_many(
     images, *, formats=None, mode="medium", ean_add_on_policy="ignore",
     color_order="RGB", value_range=None, workers=None, return_exceptions=False
-) -> Iterator[ScanResult | Exception]
+) -> Iterator[tuple[ImageInput, ScanResult | Exception]]
 ```
 
-Scan many images on several threads and yield the results in input order.
+Scan many images on several threads and yield each with its result, in order.
 
 The iterable is read ahead by at most two images per worker, so a generator needs
 little memory. An array must not change until its result is there. To stop early,
@@ -144,7 +144,7 @@ the next image arrives.
 - `return_exceptions` (`bool`): Yield the exception of an image that can't be scanned instead
   of raising it, which ends the scan.
 
-**Returns** [`Iterator[ScanResult | Exception]`](#scanresult)
+**Returns** [`Iterator[tuple[ImageInput, ScanResult | Exception]]`](#imageinput)
 
 **Raises**
 
@@ -153,12 +153,11 @@ the next image arrives.
 - `ImportError`: The native library is missing or damaged.
 
 ```python
->>> paths = sorted(Path("labels").glob("*.jpg"))
->>> for path, result in zip(paths, tapirscan.scan_many(paths)):
-...     print(path.name, result.texts)
+>>> for path, result in tapirscan.scan_many(Path("labels").glob("*.jpg")):
+...     print(path.name, result.values)
 >>> with Image.open("pages.tiff") as file:  # Every page.
 ...     pages = (page.copy() for page in ImageSequence.Iterator(file))
-...     results = list(tapirscan.scan_many(pages))
+...     results = [result for _, result in tapirscan.scan_many(pages)]
 ```
 
 ### Scanner
@@ -192,7 +191,7 @@ the native scanners at once, not when the object goes.
 ```python
 >>> scanner = tapirscan.Scanner(formats=["retail", "QRCode"])
 >>> for frame in frames:
-...     print(scanner.scan(frame, color_order="BGR").texts)
+...     print(scanner.scan(frame, color_order="BGR").values)
 ```
 
 **Fields**
@@ -317,7 +316,7 @@ Barcodes with more `support` come first.
 
 - `barcodes` ([`tuple[Barcode, ...]`](#barcode)): The barcodes as a tuple.
 - `image_size` ([`ImageSize`](#imagesize)): Size of the scanned image; of a file, after it was turned upright.
-- `texts` (`list[str]`): The text of every barcode.
+- `values` (`list[str]`): The text of every barcode.
 
 #### ScanResult.as_dict
 
@@ -325,7 +324,9 @@ Barcodes with more `support` come first.
 ScanResult.as_dict() -> dict[str, Any]
 ```
 
-Return every field as values for JSON; see [`Barcode.as_dict`](#barcodeas_dict).
+Return `values` and the fields as values for JSON, without `diagnostics`.
+
+See [`Barcode.as_dict`](#barcodeas_dict).
 
 ### Barcode
 
@@ -557,9 +558,9 @@ the opt-in GS1 Composite but without DotCode, and `"all"` is `"1D"` and `"2D"`;
 
 A format, a group such as `"1D"`, or any iterable of them.
 
-Type: [`FormatName`](#formatname), [`BarcodeFormat`](#barcodeformat), [`FormatGroup`](#formatgroup) or [`Iterable[FormatName | BarcodeFormat | FormatGroup]`](#formatname).
+Type: [`Format`](#format), [`BarcodeFormat`](#barcodeformat), [`FormatGroup`](#formatgroup) or [`Iterable[Format | BarcodeFormat | FormatGroup]`](#format).
 
-### FormatName
+### Format
 
 The name of one format.
 

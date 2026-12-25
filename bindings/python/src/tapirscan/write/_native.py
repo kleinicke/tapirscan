@@ -18,6 +18,8 @@ if TYPE_CHECKING:
 class WriteError(ValueError):
     """The writer rejects a payload or an option."""
 
+    __module__ = "tapirscan.write"  # What a traceback shows.
+
     def __init__(self, code: WriteErrorCode, message: str) -> None:
         """Keep the stable `code` beside the message."""
         super().__init__(code, message)

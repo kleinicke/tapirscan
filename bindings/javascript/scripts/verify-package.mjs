@@ -53,7 +53,7 @@ export async function verifyPackage() {
   if (packed.join() !== expected.join())
     throw Error("Package file list must include exactly the public WASM files and build.json");
   const { exports } = packageMetadata;
-  for (const mode of ["low", "medium", "high", "very-high", "retail"])
+  for (const mode of ["low", "medium", "high", "retail"])
     for (const name of [`browser/${mode}`, `browser/${mode}/worker`, `wasm/${mode}.wasm`])
       if (!(`./${name}` in exports)) throw Error(`Missing package export: ${name}`);
   for (const [name, worker] of Object.entries(wasmFiles)) {

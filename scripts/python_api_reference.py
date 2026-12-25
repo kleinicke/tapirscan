@@ -41,7 +41,7 @@ Generating barcodes has [its own reference](API_WRITE.md).
                 "Results": "ScanResult Barcode Rect Point ImageSize StructuredAppend "
                 "Composite",
                 "Structured content": "Content parse_content ContentKind",
-                "Formats": "BarcodeFormat FORMAT_GROUPS FormatSelection FormatName "
+                "Formats": "BarcodeFormat FORMAT_GROUPS FormatSelection Format "
                 "FormatGroup",
                 "Images and options": "ImageInput PixelImage ColorOrder Mode "
                 "EanAddOnPolicy",
@@ -113,7 +113,7 @@ def target(obj: griffe.Object | griffe.Alias) -> griffe.Object:
 
 def quoted(value: object) -> str:
     """Write a value with the double quotes that the source has."""
-    text = str(value)
+    text = str(value).replace("_Image", "ImageInput")  # The bound of the type variable.
     return text if '"' in text else text.replace("'", '"')
 
 
@@ -155,7 +155,7 @@ def signature(name: str, function: griffe.Function, *, typed: bool) -> str:
         if param.default is not None:
             text += f"{' = ' if typed else '='}{quoted(param.default)}"
         params.append(text)
-    returns = str(function.returns)
+    returns = quoted(function.returns)
     end = "" if returns == "None" else f" -> {returns}"
     line = f"{name}({', '.join(params)}){end}"
     if len(line) <= WIDTH:
@@ -316,7 +316,7 @@ def alias_lines(attribute: griffe.Attribute, exports: set[str]) -> list[str]:
     if value.startswith("Literal["):
         names = value.removeprefix("Literal[").removesuffix("]").split(", ")
         text = "One of " + ", ".join(f"`{name}`" for name in names) + "."
-        if attribute.name == "FormatName":
+        if attribute.name == "Format":
             text = "The names are in the table of `BarcodeFormat`."
         lines += [textwrap.fill(text, WIDTH, break_on_hyphens=False), ""]
     elif value.startswith('"'):

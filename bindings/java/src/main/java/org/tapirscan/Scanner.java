@@ -24,8 +24,8 @@ import java.util.OptionalInt;
 public final class Scanner implements AutoCloseable {
     private static final int TEXT = 0, PAYLOAD_BYTES = 1, EAN_ADD_ON = 2, STRUCTURED_APPEND_ID = 3,
             CODABAR_START_STOP = 4, SYMBOLOGY_IDENTIFIER = 5;
-    /** {@code tapirscan_parallel}: {@code DEFAULT} follows the process default. */
-    private static final int PARALLEL_DEFAULT = 0, PARALLEL_OFF = 1, PARALLEL_ON = 2;
+    /** {@code tapirscan_parallel} values. */
+    private static final int PARALLEL_OFF = 1, PARALLEL_ON = 2;
     private final Native lib = Native.get();
     private final ScannerOptions options;
     private long handle;
@@ -45,17 +45,12 @@ public final class Scanner implements AutoCloseable {
             config.set(JAVA_INT, offset(Native.SCANNER_OPTIONS, "mode"), options.mode().code());
             config.set(JAVA_LONG, offset(Native.SCANNER_OPTIONS, "formats"), Format.mask(options.formats()));
             config.set(JAVA_INT, offset(Native.SCANNER_OPTIONS, "addonPolicy"), options.eanAddOnPolicy().code());
-            config.set(JAVA_INT, offset(Native.SCANNER_OPTIONS, "parallel"), parallelCode(options.parallel()));
+            config.set(JAVA_INT, offset(Native.SCANNER_OPTIONS, "parallel"), options.parallel() ? PARALLEL_ON : PARALLEL_OFF);
             MemorySegment out = arena.allocate(JAVA_LONG);
             MemorySegment error = arena.allocate(Native.ERROR);
             lib.check(Native.call(lib.create, config, out, error), error);
             handle = out.get(JAVA_LONG, 0);
         }
-    }
-
-    /** The native tapirscan_parallel value: the process default, off or on. */
-    static int parallelCode(Boolean parallel) {
-        return parallel == null ? PARALLEL_DEFAULT : parallel ? PARALLEL_ON : PARALLEL_OFF;
     }
 
     public ScannerOptions options() {

@@ -80,15 +80,20 @@ final class Native {
 
     // Loading the native scanner library is this binding's purpose.
     @SuppressWarnings("restricted")
-    private Native() {
+    private static SymbolLookup library() {
         String file = System.getProperty("tapirscan.library");
-        String directory = System.getenv("TAPIRSCAN_LIBRARY_DIR");
-        String name = System.mapLibraryName("tapirscan");
-        SymbolLookup symbols = file != null
-                ? SymbolLookup.libraryLookup(Path.of(file), Arena.global())
-                : directory != null
-                        ? SymbolLookup.libraryLookup(Path.of(directory).resolve(name), Arena.global())
-                        : SymbolLookup.libraryLookup(name, Arena.global());
+        try {
+            return file != null
+                    ? SymbolLookup.libraryLookup(Path.of(file), Arena.global())
+                    : SymbolLookup.libraryLookup(System.mapLibraryName("tapirscan"), Arena.global());
+        } catch (IllegalArgumentException missing) {
+            throw new IllegalArgumentException(
+                    missing.getMessage() + ". Name the library's file with -Dtapirscan.library=FILE.", missing);
+        }
+    }
+
+    private Native() {
+        SymbolLookup symbols = library();
         int abi = (int) call(bind(symbols, "tapirscan_abi_version", FunctionDescriptor.of(JAVA_INT)));
         if (abi != ABI_VERSION) {
             throw new IllegalStateException("Native ABI mismatch: expected " + ABI_VERSION + ", got "

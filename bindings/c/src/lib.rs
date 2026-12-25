@@ -89,8 +89,8 @@ fn status_text(code: i32) -> &'static std::ffi::CStr {
     }
 }
 
-/// `tapirscan_scanner_options.parallel` values. Zero is the process default,
-/// as zero is the previous behavior for every field a later version appends.
+/// `tapirscan_scanner_options.parallel` values. Zero is the default, as it is the
+/// previous behavior for every field a later version appends.
 const PARALLEL_DEFAULT: u32 = 0;
 const PARALLEL_OFF: u32 = 1;
 const PARALLEL_ON: u32 = 2;
@@ -374,16 +374,8 @@ fn mode_from(value: u32) -> Result<Mode, i32> {
     match value {
         0 => Ok(Mode::Low),
         1 => Ok(Mode::Medium),
-        // 3 is the former fourth mode.
-        2 | 3 => Ok(Mode::High),
+        2 => Ok(Mode::High),
         _ => Err(ARG),
-    }
-}
-fn mode_id(mode: Mode) -> u32 {
-    match mode {
-        Mode::Low => 0,
-        Mode::Medium => 1,
-        Mode::High => 2,
     }
 }
 
@@ -463,9 +455,8 @@ pub unsafe extern "C" fn tapirscan_scanner_create(
                     _ => return Err(invalid("unknown EAN add-on policy")),
                 },
                 parallel: match options.parallel {
-                    PARALLEL_DEFAULT => ScannerOptions::default().parallel,
+                    PARALLEL_DEFAULT | PARALLEL_ON => true,
                     PARALLEL_OFF => false,
-                    PARALLEL_ON => true,
                     _ => return Err(invalid("unknown parallel setting")),
                 },
             },
@@ -630,7 +621,7 @@ pub unsafe extern "C" fn tapirscan_result_info(result: u64, out: *mut ResultInfo
             let r = output.report.as_ref().ok_or(ARG)?;
             Ok(ResultInfoC {
                 struct_size: 0,
-                mode: mode_id(r.mode),
+                mode: r.mode as u32,
                 barcode_count: output.barcodes.len() as u64,
                 undecoded_count: r.undecoded.len() as u64,
                 width: r.image_size[0] as u64,

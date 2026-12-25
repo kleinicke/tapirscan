@@ -8,9 +8,6 @@ public enum Mode: UInt32, CaseIterable, Sendable, CustomStringConvertible {
     /// codes in difficult images for about three times the time.
     case high
 
-    /// The former fourth mode, now the same as `high`.
-    public static let veryHigh = Mode.high
-
     /// Stable name shared with the other language bindings, such as `"medium"`.
     public var name: String {
         switch self {
@@ -40,14 +37,14 @@ public struct ScannerOptions: Equatable, Sendable {
     public var formats: Formats
     public var eanAddOnPolicy: EanAddOnPolicy
     /// Run one scan's formats on separate threads; results are identical either way.
-    /// `nil` follows the process default: on unless `TAPIRSCAN_THREADS` is 0 or 1.
-    public var parallel: Bool?
+    /// Use `false` when you already scan on several threads.
+    public var parallel: Bool
 
     public init(
         mode: Mode = .medium,
         formats: Formats = .common,
         eanAddOnPolicy: EanAddOnPolicy = .ignore,
-        parallel: Bool? = nil
+        parallel: Bool = true
     ) {
         self.mode = mode
         self.formats = formats

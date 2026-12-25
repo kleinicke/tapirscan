@@ -100,11 +100,6 @@ export async function runApiChecks(Scanner, fixtures, options = {}) {
           "scan/inspect parity",
         );
         if (fixture.expectUnread) check(result.undecoded.length > 0, "public undecoded regions");
-        if (fixture.expectUnread)
-          check(
-            result.diagnostics.regions.undecoded.length > 0,
-            `${fixture.name}: unread evidence`,
-          );
         observations.push({
           mode,
           name: fixture.name,

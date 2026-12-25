@@ -45,14 +45,13 @@ if result:
     print(barcode.text, barcode.rect, barcode.polygon)
 ```
 
-`scan_many` uses all CPU cores and yields the results in the order of the images:
+`scan_many` uses all CPU cores and yields each image with its result, in order:
 
 ```python
 from pathlib import Path
 
-paths = sorted(Path("labels").glob("*.jpg"))
-for path, result in zip(paths, tapirscan.scan_many(paths)):
-    print(path.name, result.texts)
+for path, result in tapirscan.scan_many(Path("labels").glob("*.jpg")):
+    print(path.name, result.values)
 ```
 
 A `Scanner` keeps its options for many scans, and several threads can share it:
@@ -60,7 +59,7 @@ A `Scanner` keeps its options for many scans, and several threads can share it:
 ```python
 scanner = tapirscan.Scanner("low", formats=["EAN13", "QRCode"])
 for frame in frames:
-    print(scanner.scan(frame).texts)
+    print(scanner.scan(frame).values)
 ```
 
 A web service gets files that may be anything. `ImageError`, a `ValueError`, says that one
@@ -118,7 +117,7 @@ from PIL import Image, ImageSequence
 
 with Image.open("label.tif") as file:
     pages = (page.copy() for page in ImageSequence.Iterator(file))
-    results = list(tapirscan.scan_many(pages))
+    results = [result for _, result in tapirscan.scan_many(pages)]
 ```
 
 For types that Pillow doesn't know, scan the array:
@@ -152,12 +151,12 @@ runs on the CPU.
 `scan` returns a `ScanResult`, a sequence of `Barcode`. Two labels with the same text are
 two barcodes.
 
-| `ScanResult` | Meaning                                                  |
-| ------------ | -------------------------------------------------------- |
-| `texts`      | The text of every barcode, as a list.                    |
-| `barcodes`   | The barcodes as a tuple.                                 |
-| `image_size` | `ImageSize(width, height)` of the scanned image.         |
-| `as_dict()`  | Every field as values for JSON; `bytes` become integers. |
+| `ScanResult` | Meaning                                                   |
+| ------------ | --------------------------------------------------------- |
+| `values`     | The text of every barcode, as a list.                     |
+| `barcodes`   | The barcodes as a tuple.                                  |
+| `image_size` | `ImageSize(width, height)` of the scanned image.          |
+| `as_dict()`  | All of these as values for JSON; `bytes` become integers. |
 
 | `Barcode`           | Meaning                                                                                                                  |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------ |

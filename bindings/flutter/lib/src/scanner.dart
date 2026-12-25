@@ -18,9 +18,6 @@ enum Mode {
 
   const Mode(this._native);
 
-  /// The former fourth mode, now the same as [high].
-  static const veryHigh = Mode.high;
-
   final int _native;
 }
 
@@ -41,16 +38,16 @@ final class ScannerOptions {
     this.mode = Mode.medium,
     this.formats = Format.common,
     this.eanAddOnPolicy = EanAddOnPolicy.ignore,
-    this.parallel,
+    this.parallel = true,
   });
 
   final Mode mode;
   final Set<Format> formats;
   final EanAddOnPolicy eanAddOnPolicy;
 
-  /// Whether one scan runs its formats on separate threads; null uses the
-  /// process default.
-  final bool? parallel;
+  /// Whether one scan runs its formats on separate threads. Results are
+  /// identical either way.
+  final bool parallel;
 }
 
 /// Why a call failed, named as in the other bindings (`invalid_input`,
@@ -124,11 +121,9 @@ final class Scanner {
         ..mode = options.mode._native
         ..formats = _mask(options.formats)
         ..ean_add_on_policy = options.eanAddOnPolicy._native
-        ..parallel = switch (options.parallel) {
-          null => tapirscan_parallel.TAPIRSCAN_PARALLEL_DEFAULT,
-          false => tapirscan_parallel.TAPIRSCAN_PARALLEL_OFF,
-          true => tapirscan_parallel.TAPIRSCAN_PARALLEL_ON,
-        };
+        ..parallel = options.parallel
+            ? tapirscan_parallel.TAPIRSCAN_PARALLEL_ON
+            : tapirscan_parallel.TAPIRSCAN_PARALLEL_OFF;
       final out = arena<Uint64>();
       final error = arena<tapirscan_error>();
       _check(tapirscan_scanner_create(native, out, error), error);

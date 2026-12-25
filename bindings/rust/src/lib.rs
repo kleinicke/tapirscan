@@ -1,4 +1,5 @@
-#![doc = include_str!("../README.md")]
+// One example needs the `image` feature.
+#![cfg_attr(any(not(doctest), feature = "image"), doc = include_str!("../README.md"))]
 #![deny(missing_docs)]
 
 mod code39_variants;

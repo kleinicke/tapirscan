@@ -2,6 +2,7 @@
 export { ScannerError } from "./rust-session.js";
 export type {
   Barcode,
+  Composite,
   Content,
   ContentField,
   ContentKind,
@@ -11,11 +12,9 @@ export type {
   Format,
   FormatGroup,
   FormatSelection,
-  Image,
   Mode,
   PixelImage,
   Quad,
-  RegionEvidence,
   InspectionResult,
   ScanResult,
   StructuredAppend,

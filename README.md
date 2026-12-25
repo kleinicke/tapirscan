@@ -231,8 +231,7 @@ quickly get extra recovery work and can take several times longer, so the
 Start with `medium`. Try `low` if scanning slows down your camera preview, or
 `high` when an image is difficult to read. Measure on your own images and devices:
 higher effort does not guarantee more reads on every image. Effort modes tune every
-format; see [effort levels](docs/FORMATS.md#effort-levels). `very-high`, a fourth mode
-of earlier versions, is still accepted and means `high`.
+format; see [effort levels](docs/FORMATS.md#effort-levels).
 
 ## Scan fast
 

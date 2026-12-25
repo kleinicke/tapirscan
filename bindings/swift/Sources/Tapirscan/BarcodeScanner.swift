@@ -37,8 +37,7 @@ public final class BarcodeScanner: @unchecked Sendable {
             mode: options.mode.rawValue,
             formats: options.formats.rawValue,
             ean_add_on_policy: options.eanAddOnPolicy.rawValue,
-            parallel: (options.parallel.map { $0 ? TAPIRSCAN_PARALLEL_ON : TAPIRSCAN_PARALLEL_OFF }
-                ?? TAPIRSCAN_PARALLEL_DEFAULT).rawValue
+            parallel: (options.parallel ? TAPIRSCAN_PARALLEL_ON : TAPIRSCAN_PARALLEL_OFF).rawValue
         )
         var out = tapirscan_scanner()
         var error = tapirscan_error()

@@ -14,6 +14,8 @@ class ImageError(ValueError):
     the expected range.
     """
 
+    __module__ = "tapirscan"  # What a traceback shows.
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class PixelImage:

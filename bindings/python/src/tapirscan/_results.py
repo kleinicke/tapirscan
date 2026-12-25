@@ -5,7 +5,15 @@ from __future__ import annotations
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, fields, is_dataclass
 from math import ceil, floor
-from typing import Any, Literal, NamedTuple, TypeAlias, cast, overload
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Literal,
+    NamedTuple,
+    TypeAlias,
+    cast,
+    overload,
+)
 
 # Needed at runtime too: typing.get_type_hints() and Pydantic resolve the fields.
 from ._content import Content
@@ -183,13 +191,16 @@ class ScanResult(Sequence[Barcode]):
     """Size of the scanned image; of a file, after it was turned upright."""
 
     @property
-    def texts(self) -> list[str]:
+    def values(self) -> list[str]:
         """The text of every barcode."""
         return [barcode.text for barcode in self.barcodes]
 
     def as_dict(self) -> dict[str, Any]:
-        """Return every field as values for JSON; see `Barcode.as_dict`."""
-        return cast("dict[str, Any]", _plain(self))
+        """Return `values` and the fields as values for JSON, without `diagnostics`.
+
+        See `Barcode.as_dict`.
+        """
+        return {"values": self.values, **cast("dict[str, Any]", _plain(self))}
 
     def __len__(self) -> int:
         """Return the number of barcodes."""
@@ -206,6 +217,18 @@ class ScanResult(Sequence[Barcode]):
     def __getitem__(self, index: int | slice) -> Barcode | tuple[Barcode, ...]:
         """Return one barcode, or a tuple for a slice."""
         return self.barcodes[index]
+
+    if not TYPE_CHECKING:  # A type checker reports these names itself.
+
+        def __getattr__(self, name: str) -> object:
+            """Say what replaced an attribute of 1.8.1."""
+            now = {
+                "best": "result[0] if result else None",
+                "image": "result.image_size",
+            }.get(name)
+            hint = f"; use `{now}`" if now else ""
+            msg = f"{type(self).__name__!r} object has no attribute {name!r}{hint}"
+            raise AttributeError(msg, name=name, obj=self)
 
     def __repr__(self) -> str:
         """Return one line for each barcode."""
@@ -252,7 +275,8 @@ def _plain(value: object) -> object:
         return str(value)
     if not is_dataclass(value):
         return value
-    plain = {f.name: _plain(getattr(value, f.name)) for f in fields(value)}
+    names = [f.name for f in fields(value) if f.name != "diagnostics"]
+    plain = {name: _plain(getattr(value, name)) for name in names}
     if isinstance(value, Barcode):
         plain["rect"] = _plain(value.rect)
     return plain

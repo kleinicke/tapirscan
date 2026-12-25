@@ -5,14 +5,7 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  Scanner,
-  scan,
-  retailFormats,
-  commonFormats,
-  commonLinearFormats,
-  gs1Formats,
-} from "../dist/index.js";
+import { Scanner, scan, formatGroups } from "../dist/index.js";
 const loadWasm = async (url) => {
   const b = await readFile(url);
   return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
@@ -40,9 +33,10 @@ for (const mode of ["low", "medium", "high"]) {
       assert.throws(() => scanner.inspect(image, { extendedBudget: true }), /Unknown scan option/);
       const result = scanner.inspect(image, {});
       assert.deepEqual(compact.barcodes, result.barcodes);
+      for (const { imageSize } of [compact, result])
+        assert.deepEqual(imageSize, { width: image.width, height: image.height });
       assert.equal(compact.best, compact.barcodes[0]);
       assert.ok(Object.isFrozen(compact.values));
-      assert.deepEqual(result.undecoded, result.diagnostics.regions.undecoded);
       assert.ok(result.diagnostics.scan.barcodes.some((b) => b.text === text));
       assert.ok(result.diagnostics.scan.barcodes.every((b) => b.text === text));
       const raw = join(temp, "image.gray");
@@ -104,7 +98,7 @@ test("images above 32 megapixels scan as a reduced copy in source coordinates", 
 
 test("invalid mode fails before loading", async () => {
   // null and objects that stringify to a mode are rejected, not coerced.
-  for (const mode of ["invalid", null, { toString: () => "medium" }])
+  for (const mode of ["very-high", null, { toString: () => "medium" }])
     await assert.rejects(
       Scanner.create({
         mode,
@@ -112,7 +106,7 @@ test("invalid mode fails before loading", async () => {
           throw Error("must not load");
         },
       }),
-      /Unknown scanner mode/,
+      /mode must be "low", "medium" or "high"/,
     );
   await assert.rejects(
     Scanner.create({ eanAddOnPolicy: { toString: () => "ignore" }, loadWasm: () => {} }),
@@ -135,16 +129,15 @@ test("default Node loader, ImageData input and one-shot scan", async () => {
   assert.equal(result.barcodes[0].polygon.length, 4);
 });
 test("format presets and invalid format validation", async () => {
-  assert.deepEqual(retailFormats, ["EAN13", "UPCA", "EAN8", "UPCE"]);
-  assert.deepEqual(commonLinearFormats, [...retailFormats, "Code128", "Code39", "ITF"]);
-  assert.deepEqual(commonFormats, [...commonLinearFormats, "QRCode", "DataMatrix"]);
-  for (const formats of ["retail", "common1D", "common", "1D", "2D", "gs1", "all"]) {
+  const { retail, common1D, common, gs1 } = formatGroups;
+  assert.deepEqual(retail, ["EAN13", "UPCA", "EAN8", "UPCE"]);
+  assert.deepEqual(common1D, [...retail, "Code128", "Code39", "ITF"]);
+  assert.deepEqual(common, [...common1D, "QRCode", "DataMatrix"]);
+  assert.deepEqual(formatGroups.all, [...formatGroups["1D"], ...formatGroups["2D"]]);
+  for (const [formats, members] of Object.entries(formatGroups)) {
     const scanner = await Scanner.create({ formats });
     try {
-      if (formats === "retail") assert.deepEqual(scanner.formats, retailFormats);
-      if (formats === "common1D") assert.deepEqual(scanner.formats, commonLinearFormats);
-      if (formats === "common") assert.deepEqual(scanner.formats, commonFormats);
-      if (formats === "gs1") assert.deepEqual(scanner.formats, gs1Formats);
+      assert.deepEqual(scanner.formats, members);
       const result = scanner.inspect(fixture().image);
       assert.deepEqual(result.values, formats === "2D" ? [] : [fixture().text]);
     } finally {
@@ -152,8 +145,8 @@ test("format presets and invalid format validation", async () => {
     }
   }
   const mixed = await Scanner.create({ formats: ["QRCode", "gs1", "DotCode"] });
-  assert.deepEqual(new Set(mixed.formats), new Set([...gs1Formats, "DotCode"]));
-  assert.equal(mixed.formats.length, gs1Formats.length + 1);
+  assert.deepEqual(new Set(mixed.formats), new Set([...gs1, "DotCode"]));
+  assert.equal(mixed.formats.length, gs1.length + 1);
   mixed.dispose();
   for (const formats of ["typo", ["gs1", "typo"]])
     await assert.rejects(
@@ -215,16 +208,23 @@ test("explicit buffers default stride and validate storage across engine paths",
     const scanner = await Scanner.create({ mode: "low", formats });
     try {
       assert.deepEqual(scanner.inspect(packed).values, [text]);
-      for (const invalid of [
-        null,
-        {},
-        { ...image, channels: 2 },
-        { ...image, width: 2 },
-        { ...image, stride: image.width - 1 },
-        { ...image, stride: 1024 * 1024 * 1024 },
-        { ...image, data: new Uint8Array(1) },
+      for (const [invalid, message] of [
+        [null, /./],
+        [{}, /^Expected ImageData or decoded pixels$/],
+        [{ ...image, data: [...image.data] }, /^data must be a Uint8Array/],
+        [{ ...image, channels: 2 }, /^channels must be 1, 3 or 4, not 2$/],
+        [{ ...image, width: 2 }, /^width and height .* not 2 x /],
+        [{ ...image, stride: image.width - 1 }, /^stride must be/],
+        [{ ...image, stride: 1024 * 1024 * 1024 }, /1 GiB/],
+        [{ ...image, data: new Uint8Array(1) }, /^data must have \d+ bytes, not 1$/],
       ])
-        assert.throws(() => scanner.inspect(invalid), TypeError);
+        assert.throws(() => scanner.inspect(invalid), { name: "TypeError", message });
+      for (const [formats, message] of [
+        ["EAN-13", /: EAN-13\. Did you mean "EAN13"\?$/],
+        [["qr"], /: qr\. Did you mean "QRCode"\?$/],
+        ["DotMatrix", /: DotMatrix\. See https:/],
+      ])
+        assert.throws(() => scanner.inspect(image, { formats }), { name: "TypeError", message });
       for (const options of [{ multiple: false }, { includeRegions: true }, { debug: 1 }])
         assert.throws(() => scanner.inspect(image, options), TypeError);
     } finally {
@@ -344,9 +344,7 @@ test("public results preserve semantic metadata independently of diagnostics", a
         },
       ],
       undecoded: [],
-      image: { width: 480, height: 180 },
       mode: "medium",
-      elapsedMs: 0,
       ...(flags & 2 ? { debug: { scan: { barcodes: [], unfinished: true } } } : {}),
     });
     {
@@ -382,9 +380,7 @@ test("inspection reports localization limits", async () => {
       scanner.host.scan = (_image, flags) => ({
         barcodes: [],
         undecoded: [],
-        image: { width: 480, height: 180 },
         mode: "low",
-        elapsedMs: 0,
         ...(flags & 2
           ? {
               debug: {
@@ -425,19 +421,20 @@ test("EAN evidence stays available when creation enables additional formats", as
       try {
         const result = scanner.inspect(fixture().image, { formats: "EAN13" });
         results.push(result);
-        assert.ok(Object.isFrozen(result.diagnostics.regions.undecoded));
+        assert.ok(Object.isFrozen(result.undecoded));
       } finally {
         scanner.dispose();
       }
     }
-    assert.deepEqual(results[0].diagnostics.regions, results[1].diagnostics.regions);
+    assert.deepEqual(results[0].undecoded, results[1].undecoded);
+    const [one, all] = results.map(({ diagnostics }) => diagnostics.localization);
+    assert.deepEqual(one, all);
     assert.deepEqual(results[0].values, results[1].values);
   }
   const scanner = await Scanner.create({ formats: "QRCode" });
   try {
     const result = scanner.inspect(fixture().image, {});
-    assert.equal(result.diagnostics.regions.proposals, null);
-    assert.ok(Array.isArray(result.diagnostics.regions.undecoded));
+    assert.equal(result.diagnostics.localization?.proposals, undefined);
   } finally {
     scanner.dispose();
   }
@@ -492,14 +489,13 @@ test("one-shot accepts creation options", async () => {
   ]);
 });
 
-test("shared format presets cannot be changed by callers", async () => {
-  for (const preset of [retailFormats, commonLinearFormats, commonFormats]) {
-    assert.ok(Object.isFrozen(preset));
-    assert.throws(() => preset.push("QRCode"), TypeError);
-  }
+test("format groups cannot be changed by callers", async () => {
+  assert.ok(Object.isFrozen(formatGroups));
+  for (const group of Object.values(formatGroups))
+    assert.throws(() => group.push("QRCode"), TypeError);
   const scanner = await Scanner.create();
   try {
-    assert.deepEqual(scanner.formats, commonFormats);
+    assert.deepEqual(scanner.formats, formatGroups.common);
   } finally {
     scanner.dispose();
   }

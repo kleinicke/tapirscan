@@ -1328,8 +1328,6 @@ fn high_reads_a_large_blurred_data_matrix() {
     });
     let result = scanner.scan(Image::gray(&pixels, size, size)).unwrap();
     assert_eq!(result.values().collect::<Vec<_>>(), ["TAPIRSCAN-DM-42"]);
-    // The former fourth mode is an alias.
-    assert_eq!(Mode::VeryHigh, Mode::High);
 }
 
 /// The 16x16 Data Matrix "TAPIRSCAN-DM-42" with a three-module quiet zone, drawn with
