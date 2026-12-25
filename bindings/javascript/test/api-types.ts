@@ -167,6 +167,32 @@ export async function cameraConsumer(video: HTMLVideoElement, image: Image) {
   return [started, torch, focus, zoomed, zoom, track, camera.running, values, detected];
 }
 
+// tapirscan/browser/retail: the same names with EAN and UPC alone.
+import {
+  Scanner as RetailScanner,
+  scan as scanRetail,
+  type OneShotOptions as RetailOneShotOptions,
+  type RetailFormat,
+  type ScannerOptions as RetailOptions,
+  type ScanResult as RetailResult,
+} from "../dist/browser-retail.js";
+
+export async function retailConsumer(video: HTMLVideoElement, image: Image) {
+  const formats: RetailFormat[] = ["EAN13", "UPCA"];
+  const options: RetailOptions = { mode: "low", formats, eanAddOnPolicy: "read" };
+  const oneShot: RetailOneShotOptions = { ...options, transfer: true };
+  const result: RetailResult = await scanRetail(image, oneShot);
+  // @ts-expect-error Its WASM file has no QR Code reader.
+  new RetailScanner({ formats: ["EAN13", "QRCode"] });
+  // @ts-expect-error Nor one for a wider preset.
+  await scanRetail(image, { formats: "common" });
+  const scanner = new RetailScanner({ formats: "retail" });
+  await scanner.scan(image, { formats: "UPCE", transfer: true });
+  // @ts-expect-error Nor for one call.
+  await scanner.inspect(image, { formats: "QRCode" });
+  return [result.values, new CameraScanner(video, scanner)];
+}
+
 // tapirscan/support and a worker started by the application.
 import { browserSupported, wasmSupported } from "../dist/support.js";
 

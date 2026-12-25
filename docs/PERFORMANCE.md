@@ -71,6 +71,8 @@ start-up, with measurements. In short:
 - **One long-lived `Scanner`** from `tapirscan/browser/<mode>`, created when the
   app starts or the scanning view opens, and kept when a dialog closes. It runs in
   its own worker, so scans never block the page.
+- **Only products?** `tapirscan/browser/retail` reads EAN and UPC alone and
+  [loads a third](BROWSER_DEPLOYMENT.md#what-a-build-contains) of the WASM.
 - **Camera loops:** [`tapirscan/camera`](../bindings/javascript/README.md#camera-scanning)
   or a loop that scans the next frame when a scan finishes, passing the `<video>`
   itself. It scans one frame at a time at 1280×720 by default.

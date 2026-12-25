@@ -198,6 +198,10 @@ pub fn parse_content(text: &str, gs1: bool) -> Option<Content> {
 /// GS1 wins when both check digits of a 14-digit ITF hold.
 #[must_use]
 pub fn parse_barcode_content(format: crate::Format, text: &str, gs1: bool) -> Option<Content> {
+    if crate::multiformat::RETAIL_ONLY {
+        // The digits of EAN and UPC can only be an ISBN.
+        return isbn(text);
+    }
     if format == crate::Format::Itf {
         let digits = text.bytes().all(|b| b.is_ascii_digit());
         match text.len() {

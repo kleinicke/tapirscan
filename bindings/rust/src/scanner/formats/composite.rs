@@ -699,9 +699,6 @@ fn matches(
 /// the reads of the selection `mask`. Unpaired components become undecoded
 /// regions when `include_regions` asks for them.
 pub(super) fn pair(scan: &mut EngineScan, mask: u64, include_regions: bool) {
-    if mask & GS1_COMPOSITE == 0 {
-        return;
-    }
     let barcodes = std::mem::take(&mut scan.barcodes);
     let mut linear: Vec<(usize, String, Frame)> = barcodes
         .iter()

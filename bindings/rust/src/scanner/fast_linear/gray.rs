@@ -2,7 +2,7 @@
 //! pixel-scale modules that thresholded runs miss.
 use super::{point, quad};
 use crate::Format;
-use crate::multiformat::{blur, fast_profile::Sampler, numeric::usize_f64};
+use crate::multiformat::{RETAIL_ONLY, blur, fast_profile::Sampler, numeric::usize_f64};
 use crate::multiformat::{
     formats::{
         CODABAR, CODE11, CODE39, CODE93, CODE128, DATALOGIC25, EAN8, EAN13, IATA25, INDUSTRIAL25,
@@ -1029,6 +1029,9 @@ pub(crate) fn recover_gray_linear<'a>(
     sampler: &mut Sampler,
 ) -> Vec<Read> {
     let mut reads: Vec<Read> = Vec::new();
+    if RETAIL_ONLY {
+        return reads;
+    }
     let taken = |reads: &[Read], q: &Quad, share: f64| {
         let mut all = known.iter().chain(reads);
         all.any(|read| overlap_quads(q, &read.polygon).1 > share)

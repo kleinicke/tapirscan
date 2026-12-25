@@ -112,6 +112,13 @@ scanner.dispose(); // stops the worker
 Your build gets one worker and [one WASM file](https://github.com/kleinicke/tapirscan/blob/main/docs/BROWSER_DEPLOYMENT.md#what-a-build-contains)
 with every `mode`.
 
+For products only, import from `tapirscan/browser/retail` instead. It has the same API and
+modes, reads EAN-13, EAN-8, UPC-A and UPC-E, and loads 0.9 MB of WASM instead of 3.2 MB:
+
+```js
+import { Scanner } from "tapirscan/browser/retail";
+```
+
 ### Scan one or build a list
 
 `tapirscan/session` is an optional preview workflow helper. It accepts decoded
@@ -711,7 +718,8 @@ const bytes = await response.arrayBuffer();
 const scanner = await Scanner.create({ loadWasm: async () => bytes });
 ```
 
-The file has every mode. `?url` is Vite syntax. In SvelteKit,
+The file has every mode and format. For `formats: "retail"`, the smaller
+`tapirscan/wasm/retail.wasm` is enough. `?url` is Vite syntax. In SvelteKit,
 create core scanners in browser code such as `onMount`, not during server rendering.
 
 ### Other browser setups

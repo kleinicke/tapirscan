@@ -27,3 +27,6 @@ mode-low = []
 mode-medium = []
 mode-high = []
 mode-very-high = []
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(tapirscan_retail)"] }

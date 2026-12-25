@@ -34,35 +34,42 @@ export async function sourceDigest() {
   return sha256(JSON.stringify(entries));
 }
 
-// The scanner's one WASM file. The mode names are exported for it, too.
-const wasmFile = "medium.wasm";
+// The scanner's WASM files and the workers that load them. The mode names are exported for
+// medium.wasm, too, which has every format.
+const wasmFiles = { "medium.wasm": "browser-worker.js", "retail.wasm": "browser-worker-retail.js" };
 export async function verifyPackage() {
   const manifest = JSON.parse(await readFile(new URL("wasm/build.json", pkg), "utf8"));
   if (manifest.schema !== 2) throw Error("Unsupported WASM build manifest");
   if ((await sourceDigest()) !== manifest.sourceDigest)
-    throw Error("The WASM file is stale: rebuild it with scripts/build_wasm.py");
-  const record = manifest.files[wasmFile];
-  if (!record || Object.keys(manifest.files).length !== 1)
-    throw Error(`WASM build manifest must list exactly ${wasmFile}`);
+    throw Error("The WASM files are stale: rebuild them with scripts/build_wasm.py");
+  const names = Object.keys(wasmFiles);
+  if (Object.keys(manifest.files).sort().join() !== names.join())
+    throw Error(`WASM build manifest must list exactly ${names.join(" and ")}`);
 
   const packageMetadata = JSON.parse(await readFile(new URL("package.json", pkg), "utf8"));
   // The barcode writer (tapirscan/write) ships its own module, checked below.
   const packed = packageMetadata.files.filter((file) => file.startsWith("wasm/")).sort();
-  if (packed.join() !== `wasm/build.json,wasm/${wasmFile},wasm/write.wasm`)
+  const expected = ["build.json", ...names, "write.wasm"].map((name) => `wasm/${name}`);
+  if (packed.join() !== expected.join())
     throw Error("Package file list must include exactly the public WASM files and build.json");
   const { exports } = packageMetadata;
-  for (const mode of ["low", "medium", "high", "very-high"])
+  for (const mode of ["low", "medium", "high", "very-high", "retail"])
     for (const name of [`browser/${mode}`, `browser/${mode}/worker`, `wasm/${mode}.wasm`])
       if (!(`./${name}` in exports)) throw Error(`Missing package export: ${name}`);
-  // tapirscan/browser needs a literal URL so bundlers emit the file.
-  const worker = await readFile(new URL("dist/browser-worker.js", pkg), "utf8");
-  if (!worker.includes(`new URL("../wasm/${wasmFile}", import.meta.url)`))
-    throw Error("Missing WASM URL in the browser worker");
+  for (const [name, worker] of Object.entries(wasmFiles)) {
+    // Workers need a literal URL so bundlers emit the file.
+    const source = await readFile(new URL(`dist/${worker}`, pkg), "utf8");
+    if (!source.includes(`"${name}", () => new URL("../wasm/${name}", import.meta.url)`))
+      throw Error(`Missing WASM URL in ${worker}`);
+    const record = manifest.files[name];
+    const binary = await readFile(new URL(`wasm/${name}`, pkg));
+    if (binary.byteLength !== record.bytes || sha256(binary) !== record.sha256)
+      throw Error(`WASM does not match build.json: ${name}`);
+  }
+  const { "medium.wasm": all, "retail.wasm": retail } = manifest.files;
+  if (retail.bytes > 0.35 * all.bytes) throw Error("retail.wasm holds more than its readers");
   const core = await readFile(new URL("dist/index.js", pkg), "utf8");
-  if (!core.includes(`"${wasmFile}"`)) throw Error(`The core must load ${wasmFile}`);
-  const binary = await readFile(new URL(`wasm/${wasmFile}`, pkg));
-  if (binary.byteLength !== record.bytes || sha256(binary) !== record.sha256)
-    throw Error(`WASM does not match build.json: ${wasmFile}`);
+  if (!core.includes('"medium.wasm"')) throw Error("The core must load medium.wasm");
   await verifyWriter(packageMetadata);
   const targets = Object.values(exports).flatMap((target) =>
     typeof target === "string" ? target : Object.values(target),

@@ -6,8 +6,8 @@ use crate::multiformat::linear_tables::{C39, C93, C128, CODA};
 use crate::multiformat::numeric::usize_f32;
 use crate::multiformat::syntax::Syntax;
 use crate::multiformat::{
-    code11, databar, databar_limited, expanded, formats, industrial25, korea_post, pharmacode,
-    telepen, two_of_five,
+    BUILT, code11, databar, databar_limited, expanded, formats, industrial25, korea_post,
+    pharmacode, telepen, two_of_five,
 };
 
 pub use formats::{
@@ -1968,6 +1968,7 @@ fn decode_impl(
     retain_failed: bool,
     limited: &mut bool,
 ) -> Vec<Read> {
+    let mask = mask & BUILT;
     let mut out = Vec::new();
     let mut s = usize::from(!first_black);
     let minimum_runs = if mask & !15 == 0 {

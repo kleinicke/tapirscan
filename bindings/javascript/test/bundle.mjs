@@ -1,10 +1,10 @@
 // Usage: node test/bundle.mjs package.tgz
-// Builds the Vite example against a packed tarball, which must emit one worker and
-// the scanner's WASM file. Serves the build and scans a barcode photo through the
-// page in installed Google Chrome.
+// Builds the Vite example against a packed tarball, once per browser entry. Each build
+// must emit one worker and that entry's WASM file. Serves the builds and scans a barcode
+// photo through the page in installed Google Chrome.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cp, mkdtemp, readdir, readFile, realpath, rm } from "node:fs/promises";
+import { cp, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fixture } from "./fixtures.mjs";
@@ -18,16 +18,24 @@ try {
   const npm = (...args) => execFileSync("npm", args, { cwd: app, stdio: "inherit" });
   npm("install", "--no-audit", "--no-fund", tarball);
 
-  npm("run", "build");
-  const assets = await readdir(join(app, "dist/assets"));
-  const workers = assets.filter(
-    (name) => name.startsWith("browser-worker") && name.endsWith(".js"),
-  );
-  const wasm = assets.filter((file) => file.endsWith(".wasm"));
-  assert.deepEqual([workers.length, wasm.length], [1, 1], `Vite emitted ${assets.join(", ")}`);
-  const source = await readFile(join(app, "dist/assets", workers[0]), "utf8");
-  assert.ok(source.includes(wasm[0]), `The worker does not reference ${wasm[0]}`);
-  await scanThroughPage(join(app, "dist"));
+  const page = await readFile(join(app, "main.js"), "utf8");
+  for (const [entry, file] of [
+    ["tapirscan/browser", "medium"],
+    ["tapirscan/browser/retail", "retail"],
+  ]) {
+    await writeFile(join(app, "main.js"), page.replace('"tapirscan/browser"', `"${entry}"`));
+    npm("run", "build");
+    const assets = await readdir(join(app, "dist/assets"));
+    const workers = assets.filter(
+      (name) => name.startsWith("browser-worker") && name.endsWith(".js"),
+    );
+    const wasm = assets.filter((name) => name.endsWith(".wasm"));
+    assert.deepEqual([workers.length, wasm.length], [1, 1], `Vite emitted ${assets.join(", ")}`);
+    assert.ok(wasm[0].startsWith(file), `${entry} loads ${wasm[0]}`);
+    const source = await readFile(join(app, "dist/assets", workers[0]), "utf8");
+    assert.ok(source.includes(wasm[0]), `The worker does not reference ${wasm[0]}`);
+    await scanThroughPage(join(app, "dist"));
+  }
 } finally {
   await rm(app, { recursive: true, force: true });
 }

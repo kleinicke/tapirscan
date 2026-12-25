@@ -59,7 +59,7 @@ use crate::multiformat::formats::{
 };
 use crate::multiformat::numeric::{f32_u8, f32_usize, usize_f32, usize_f64};
 use crate::multiformat::{
-    DetectorMode, Request, Scan, dm_detect, linear, pharmacode, qr_frontend, regions,
+    BUILT, DetectorMode, Request, Scan, dm_detect, linear, pharmacode, qr_frontend, regions,
     scan_with_images,
 };
 use crate::scanner::geometry::{lerp, middle, overlap_quads};
@@ -134,7 +134,7 @@ impl Scanner {
         addons: EanAddOnPolicy,
     ) -> EngineScan {
         matrix_frontend::with_parallel(options.parallel, || {
-            let paired = mask & GS1_COMPOSITE != 0;
+            let paired = mask & BUILT & GS1_COMPOSITE != 0;
             if addons == EanAddOnPolicy::Ignore && !paired {
                 return self.scan_formats_inner(image, options, mask);
             }
@@ -148,8 +148,8 @@ impl Scanner {
             let mut scan = self.scan_formats_inner(image, all, composite::scan_mask(mask));
             if paired {
                 composite::locate(image, options.effort, &mut scan);
+                composite::pair(&mut scan, mask, options.include_regions);
             }
-            composite::pair(&mut scan, mask, options.include_regions);
             supplements::apply(image, options, addons, &mut scan);
             scan
         })
@@ -971,7 +971,7 @@ impl<'a> WholeImage<'a> {
     /// The [`reader_groups`] for the `formats` among the selected ones. A first-hit scan stops
     /// after a 2D read: QR Code, the most common, comes first and the linear formats last.
     fn groups(&self, formats: u64) -> Vec<(u64, usize)> {
-        let matrix = self.mask & !LINEAR_MASK;
+        let matrix = self.mask & BUILT & !LINEAR_MASK;
         let [swept, matrix] = [self.swept, matrix].map(|selected| selected & formats);
         let mut groups = reader_groups(swept, matrix, self.options.effort);
         if self.options.stop_after_first {
@@ -1024,11 +1024,15 @@ impl<'a> WholeImage<'a> {
     /// What the `first_scans` of the `groups` left unread again: with them, the scans of altered
     /// copies and of places in the image.
     fn retries(&self, groups: &[(u64, usize)], first_scans: Vec<Scan>) -> Vec<Scan> {
-        let (image, effort, matrix) = (self.image, self.options.effort, self.mask & !LINEAR_MASK);
+        let matrix = self.mask & BUILT & !LINEAR_MASK;
+        if matrix == 0 {
+            return first_scans;
+        }
+        let (image, effort) = (self.image, self.options.effort);
         let (pixels, size) = (image.data, [image.width, image.height]);
         let mut scans = Vec::new();
         // Noise splits the large modules of a symbol, and halving the frame averages it out.
-        let unread = matrix != 0 && !first_scans.iter().any(reads_matrix);
+        let unread = !first_scans.iter().any(reads_matrix);
         if effort.is_medium() && unread && noisy(image) {
             let (w, h, copy) = halved_frame(pixels, size[0], size[1]);
             let matrix_groups = groups.iter().filter(|group| group.0 & LINEAR_MASK == 0);
@@ -1129,7 +1133,7 @@ const UNREAD_COPY_SIDE: usize = 1024;
 /// expects. The darkest pixels of the copy join the dots.
 fn unread_copies(image: Gray<'_>, mask: u64, scans: &mut Vec<Scan>) {
     let is_unread = scans.iter().all(|scan| scan.barcodes.is_empty());
-    if mask & (MAXI_CODE | DATA_MATRIX) == 0 || !is_unread {
+    if mask & BUILT & (MAXI_CODE | DATA_MATRIX) == 0 || !is_unread {
         return;
     }
     let mut size = [image.width, image.height];
@@ -1966,7 +1970,7 @@ fn scan_reader_with(
     request: Request,
     binary_images: &mut Thresholds<'_>,
 ) -> Scan {
-    let ([width, height], mask) = (size, request.mask);
+    let ([width, height], mask) = (size, request.mask & BUILT);
     if mask & AZTEC != 0 && mask & !MATRIX_MASK == 0 {
         matrix_frontend::scan(pixels, size, request, binary_images)
     } else if mask == QR_CODE {

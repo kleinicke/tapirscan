@@ -9,9 +9,12 @@ const root = new URL("../", import.meta.url);
 let server, browser, page;
 /** A Content-Security-Policy that every response carries while it is set. */
 let csp = "";
+/** The paths that the page has requested. */
+const requested = [];
 
 before(async () => {
   server = await serve(async (path, response) => {
+    requested.push(path);
     const policy = csp ? { "content-security-policy": csp } : {};
     if (path === "/csp") {
       response.writeHead(200, { "content-type": "text/html", ...policy }).end("<title>t</title>");
@@ -23,7 +26,8 @@ before(async () => {
         .end("<!doctype html><title>t</title>");
       return;
     }
-    const body = await readFile(new URL(`.${path}`, root));
+    const file = path.replace(/^\/hosted\//, "/wasm/");
+    const body = await readFile(new URL(`.${file}`, root));
     response.writeHead(200, { "content-type": contentType(path), ...policy }).end(body);
   });
   browser = await launchChrome();
@@ -266,6 +270,65 @@ test("the low and high entries only change the default mode", async () => {
     ...["low", "low", "medium", "medium", ...refused],
     ...["high", "high", "medium", "medium", ...refused],
   ]);
+});
+
+test("the retail entry loads only retail.wasm and reads EAN and UPC in every mode", async () => {
+  requested.length = 0;
+  const outcome = await page.evaluate(async () => {
+    const { canvas } = globalThis.fixture;
+    const entry = await import("/dist/browser-retail.js");
+    const attempt = async (run) => {
+      try {
+        return await run();
+      } catch (error) {
+        return [error.name, error.message];
+      }
+    };
+    const found = [];
+    for (const options of [undefined, { mode: "low" }, { mode: "high", formats: "EAN13" }]) {
+      const scanner = new entry.Scanner(options);
+      const { mode, values } = await scanner.inspect(canvas);
+      found.push([mode, values, (await entry.scan(canvas, options)).values]);
+      scanner.dispose();
+    }
+    const scanner = new entry.Scanner();
+    const refused = [
+      await attempt(() => scanner.scan(canvas, { formats: "QRCode" })),
+      await attempt(() => entry.scan(canvas, { formats: ["EAN13", "MSIPlessey"] })),
+      await attempt(() => new entry.Scanner([])),
+    ];
+    const afterwards = (await scanner.scan(canvas)).values;
+    scanner.dispose();
+    return { found, refused, afterwards };
+  });
+  const files = requested.filter((path) => path.endsWith(".wasm"));
+  assert.deepEqual([...new Set(files)], ["/wasm/retail.wasm"]);
+  const text = await page.evaluate(() => globalThis.fixture.text);
+  assert.deepEqual(outcome.found, [
+    ["medium", [text], [text]],
+    ["low", [text], [text]],
+    ["high", [text], [text]],
+  ]);
+  for (const [name, message] of outcome.refused.slice(0, 2)) {
+    assert.equal(name, "TypeError");
+    assert.match(message, /read only EAN13, EAN8, UPCA and UPCE; use tapirscan\/browser/);
+  }
+  assert.deepEqual(outcome.refused[2], ["TypeError", "Invalid scanner options"]);
+  assert.deepEqual(outcome.afterwards, [text]);
+});
+
+test("the retail worker loads retail.wasm from wasmBaseUrl", async () => {
+  requested.length = 0;
+  const values = await page.evaluate(async () => {
+    const { canvas } = globalThis.fixture;
+    const { scan } = await import("/dist/browser-retail.js");
+    return (await scan(canvas, { wasmBaseUrl: "/hosted/" })).values;
+  });
+  assert.equal(values.length, 1);
+  assert.deepEqual(
+    requested.filter((path) => path.endsWith(".wasm")),
+    ["/hosted/retail.wasm"],
+  );
 });
 
 test("browser scans snapshot reusable pixels before loading or yielding", async () => {
@@ -635,6 +698,32 @@ test("the core scanner loads when inlined into a blob: worker", async () => {
     }
   });
   assert.deepEqual(outcome, ["medium", "medium"]);
+});
+
+test("the workers of both entries start when inlined into a blob: URL", async () => {
+  const outcome = await page.evaluate(async () => {
+    const { canvas, text } = globalThis.fixture;
+    const found = [];
+    for (const [entry, file] of [
+      ["browser", "browser-worker"],
+      ["browser-retail", "browser-worker-retail"],
+    ]) {
+      const { Scanner } = await import(`/dist/${entry}.js`);
+      const source = await (await fetch(`/dist/${file}.js`)).text();
+      const inlined = source.replaceAll('from "./', `from "${location.origin}/dist/`);
+      const url = URL.createObjectURL(new Blob([inlined], { type: "text/javascript" }));
+      const worker = () => new Worker(url, { type: "module" });
+      const scanner = new Scanner({ worker, wasmBaseUrl: "/wasm/" });
+      try {
+        found.push((await scanner.scan(canvas)).best?.text === text);
+      } catch (error) {
+        found.push(error.message);
+      }
+      scanner.dispose();
+    }
+    return found;
+  });
+  assert.deepEqual(outcome, [true, true]);
 });
 
 test("a custom worker that imports the worker module asynchronously still loads", async () => {

@@ -133,6 +133,10 @@ Processor instructions for a picture, compared with 1.8.1 on 74 photos:
 - `formats="gs1"` selects GS1's formats, with the opt-in GS1 Composite; add DotCode by name. Every
   binding has the group, such as `Formats::GS1` in Rust. Codes without GS1
   data are reported too; the [format guide](docs/FORMATS.md#format-matrix) shows how to leave them out.
+- `tapirscan/browser/retail` is `tapirscan/browser` for pages that scan only products. It reads
+  EAN-13, EAN-8, UPC-A and UPC-E with the same results in every mode, and
+  [loads 0.9 MB](docs/BROWSER_DEPLOYMENT.md#what-a-build-contains) of WASM (0.35 MB with gzip)
+  instead of 3.2 MB (1.3 MB). Its file is `tapirscan/wasm/retail.wasm`.
 - JavaScript: a list of formats can hold groups, as in `formats: ["gs1", "DotCode"]`.
 - `parse_content` accepts a text behind any symbology identifier. Before, it knew five of the GS1
   ones, without the `]z1` of Aztec Codes, and found no web address behind `]Q1`.
@@ -144,8 +148,9 @@ Processor instructions for a picture, compared with 1.8.1 on 74 photos:
   report `high`. High reads everything that Medium reads, then scans a sharpened copy of the image
   and, if nothing is read by then, one with lifted shadows and a turned one.
 - **JavaScript: one WASM file, `medium.wasm`, has every mode.** Use `tapirscan/browser` with its
-  `mode` option: a build then contains 3.2 MB of WASM instead of 18 MB. The entries for single modes
-  still work, but only change the default mode, and load 3.2 MB instead of 2.0-2.7 MB. `low.wasm`,
+  `mode` option: a build then contains 3.2 MB of WASM instead of 24 MB. The entries for single modes
+  still work, but only change the default mode, and load 3.2 MB, which is more than before for Low
+  (2.7 MB) and less for Medium and High (3.3 and 3.4 MB). `low.wasm`,
   `high.wasm` and `very-high.wasm` under `tapirscan/wasm/` lead to the same file. If you serve the
   files yourself, copy `medium.wasm` of this version: older files are refused with `abi_version`. The
   error code `abi_mode` and the WASM export `tapirscan_mode` are gone.

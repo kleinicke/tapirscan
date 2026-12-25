@@ -2,7 +2,7 @@
 use crate::multiformat::databar_gray::{self, same_symbol};
 use crate::multiformat::formats::{DATA_BAR, DATA_BAR_EXPANDED};
 use crate::multiformat::numeric::f64_f32;
-use crate::multiformat::{Detection, Scan, bar_patches};
+use crate::multiformat::{BUILT, Detection, Scan, bar_patches};
 use crate::scanner::Effort;
 use crate::scanner::read::Read;
 
@@ -24,7 +24,7 @@ pub(super) fn read<'a>(
     reads: impl IntoIterator<Item = &'a Read>,
     scans: &[Scan],
 ) -> Option<Scan> {
-    let formats = selected & (DATA_BAR | DATA_BAR_EXPANDED);
+    let formats = selected & BUILT & (DATA_BAR | DATA_BAR_EXPANDED);
     if formats == 0 {
         return None;
     }

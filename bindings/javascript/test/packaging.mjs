@@ -53,22 +53,22 @@ test("package verification rejects WASM files built from different source", asyn
     const source = join(temporary, "bindings/rust/src/lib.rs");
     const original = await readFile(source);
     await writeFile(source, Buffer.concat([original, Buffer.from("\n// changed\n")]));
-    assert.throws(verify, /WASM file is stale/);
+    assert.throws(verify, /WASM files are stale/);
     await writeFile(source, original);
 
     // A new source file also changes the digest.
     const added = join(temporary, "bindings/rust/src/added.rs");
     await writeFile(added, "// new module\n");
-    assert.throws(verify, /WASM file is stale/);
+    assert.throws(verify, /WASM files are stale/);
     await rm(added);
     assert.match(verify(), /Package inputs verified/);
 
-    await writeFile(join(temporary, "bindings/javascript/wasm/medium.wasm"), "tampered binary");
-    assert.throws(verify, /WASM does not match build.json/);
-    await copyFile(
-      new URL("bindings/javascript/wasm/medium.wasm", repository),
-      join(temporary, "bindings/javascript/wasm/medium.wasm"),
-    );
+    for (const name of Object.keys(manifest.files)) {
+      const file = `bindings/javascript/wasm/${name}`;
+      await writeFile(join(temporary, file), "tampered binary");
+      assert.throws(verify, /WASM does not match build.json/);
+      await copyFile(new URL(file, repository), join(temporary, file));
+    }
 
     await writeFile(join(temporary, "bindings/javascript/wasm/write.wasm"), "tampered binary");
     assert.throws(verify, /write.wasm does not match write.json/);

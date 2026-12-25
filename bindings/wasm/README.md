@@ -2,8 +2,9 @@
 
 Most users should use the [JavaScript package](https://github.com/kleinicke/tapirscan/blob/main/bindings/javascript/README.md), which
 wraps this adapter. This page is a reference for calling the WebAssembly module
-directly. `medium.wasm` scans in every mode and has no host imports. The
-host copies pixels into the module's input buffer, then runs a synchronous scan.
+directly. `medium.wasm` has every mode and format, `retail.wasm` every mode for
+EAN and UPC alone. Neither has host imports. The host copies pixels into the
+module's input buffer, then runs a synchronous scan.
 The adapter ABI (version 5) is separate from native ABI 8 of the C library, and
 its status numbers differ from the C `tapirscan_status` values.
 

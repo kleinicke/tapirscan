@@ -9,12 +9,14 @@ The scanner's native ABI is unchanged.
   need the new last component, while its previous constructors remain.
 - High and Very High are one mode. Both names are still accepted, and results
   report High.
-- JavaScript: the package has one scanner WASM file, `medium.wasm`, for every mode.
+- JavaScript: one scanner WASM file, `medium.wasm`, has every mode and format.
   The import names of single modes, such as `tapirscan/browser/low` and
-  `tapirscan/wasm/low.wasm`, still work and load that file: 3.2 MB (1.3 MB with gzip)
-  instead of 2.0-2.7 MB (0.8-1.0 MB). If you copy files to your own server, copy
-  `medium.wasm`; in `dist/`, `browser.js` and `browser-worker.js` replace
-  `browser-very-high.js` and the workers of single modes.
+  `tapirscan/wasm/low.wasm`, still work and load that file: 3.2 MB (1.3 MB with
+  gzip), where Low had 2.7 MB, Medium 3.3 MB and High 3.4 MB. If you copy files to
+  your own server, copy `medium.wasm`; in `dist/`, `browser.js` and
+  `browser-worker.js` replace `browser-very-high.js` and the workers of single
+  modes. Apps that read only EAN and UPC codes load less than before with the new
+  `tapirscan/browser/retail`: 0.9 MB (0.35 MB with gzip).
 - JavaScript: the experimental Turbo presets are gone. Use `mode: "low"`.
 - The preview `ScanSession` is only in JavaScript, where nothing changes. In the other
   languages, keep the format and text of each accepted barcode in a set, or in a map

@@ -90,6 +90,16 @@ use crate::multiformat::numeric::{f32_u8, usize_f32, usize_u32};
 use crate::multiformat::syntax::Syntax;
 use serde::Serialize;
 
+/// The formats of this build: all, or EAN and UPC alone in the web package's `retail.wasm`. Masks
+/// are cut to it where a scan picks its readers, so that the compiler leaves out the others.
+pub const BUILT: u64 = if cfg!(tapirscan_retail) {
+    formats::RETAIL_MASK
+} else {
+    u64::MAX
+};
+/// Whether the readers of the other formats are left out.
+pub const RETAIL_ONLY: bool = BUILT & !formats::RETAIL_MASK == 0;
+
 /// Largest accepted image side, in pixels.
 pub const MAX_IMAGE_SIDE: usize = 65_535;
 /// Largest accepted image area, in pixels: 256 megapixels.
@@ -546,11 +556,15 @@ pub fn scan_with_images(
     if width == 0 || height == 0 || width.checked_mul(height).is_none_or(|n| n > image.len()) {
         return Scan::default();
     }
-    let mask = request.mask;
-    let readers = matrix_readers::selected(mask);
-    let (mut reads, limited, mut regions) =
-        matrix_readers::read_all(&readers, request, false, binary_images);
-    if mask & formats::LINEAR_MASK != 0 {
+    let mask = request.mask & BUILT;
+    let (mut reads, limited, mut regions) = if mask & !formats::LINEAR_MASK == 0 {
+        Default::default()
+    } else {
+        let readers = matrix_readers::selected(mask);
+        matrix_readers::read_all(&readers, request, false, binary_images)
+    };
+    // EAN and UPC are read in found boxes instead.
+    if !RETAIL_ONLY && mask & formats::LINEAR_MASK != 0 {
         let size = [width, height];
         reads.splice(..0, row_sweep::read(image, size, mask, &mut regions));
     }

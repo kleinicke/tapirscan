@@ -64,20 +64,6 @@ interface RustExports extends WebAssembly.Exports {
   tapirscan_output_len: (handle: number) => number;
 }
 
-const exportNames = [
-  "tapirscan_abi_version",
-  "tapirscan_create",
-  "tapirscan_destroy",
-  "tapirscan_prepare",
-  "tapirscan_prepare_rows",
-  "tapirscan_push_rows",
-  "tapirscan_input_ptr",
-  "tapirscan_input_len",
-  "tapirscan_scan",
-  "tapirscan_output_ptr",
-  "tapirscan_output_len",
-] as const;
-
 function status(code: number, operation: string): void {
   if (code === 0) return;
   const names: Record<number, string> = {
@@ -106,22 +92,25 @@ class ReaderFailure extends Error {
   }
 }
 
+/** The options are checked before, so what WASM still refuses is a format it has no reader for. */
+function missingReader(): TypeError {
+  return new TypeError(
+    "tapirscan/browser/retail and retail.wasm read only EAN13, EAN8, UPCA and UPCE; use tapirscan/browser or medium.wasm for other formats",
+  );
+}
+
 /** Check the instance's ABI and open a scanner session in it. */
 function open(instance: WebAssembly.Instance, settings: Settings): [RustExports, number] {
   const { mode, formats, addOnPolicy } = settings;
   const exports = instance.exports as RustExports;
-  if (!(exports.memory instanceof WebAssembly.Memory))
-    throw new ScannerError("abi_shape", "Missing WASM memory");
-  for (const name of exportNames)
-    if (typeof exports[name] !== "function")
-      throw new ScannerError("abi_shape", `Missing WASM export: ${name}`);
-  if (exports.tapirscan_abi_version() !== 5)
+  const { tapirscan_abi_version: version } = instance.exports as Partial<RustExports>;
+  if (version?.() !== 5)
     throw new ScannerError(
       "abi_version",
-      "The WASM file is from another Tapirscan version: use the medium.wasm of this package",
+      "The WASM file is from another Tapirscan version: use the one of this package",
     );
   const handle = exports.tapirscan_create(mode, ...splitMask(formats), addOnPolicy);
-  if (!handle) throw new ScannerError("capacity", "Could not create scanner session");
+  if (!handle) throw missingReader();
   return [exports, handle];
 }
 
@@ -226,6 +215,7 @@ export class RustScannerSession {
 
   private finish(exports: RustExports, flags: number, formats: number): unknown {
     const result = exports.tapirscan_scan(this.handle, flags, ...splitMask(formats));
+    if (result === 1) throw missingReader();
     const output = new Uint8Array(
       exports.memory.buffer,
       exports.tapirscan_output_ptr(this.handle),

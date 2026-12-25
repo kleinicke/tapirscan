@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the scanner's WASM file from the adapter around the public Rust API."""
+"""Build the scanner's WASM files from the adapter around the public Rust API."""
 
 import argparse
 import hashlib
@@ -13,7 +13,8 @@ from pathlib import Path
 from build import ROOT, rust_toolchain, wasm_flags
 
 MANIFEST = ROOT / "bindings/javascript/wasm/build.json"
-ASSET = "medium.wasm"
+# The compiler flags of each file: retail.wasm reads EAN and UPC alone.
+ASSETS = {"medium.wasm": [], "retail.wasm": ["--cfg", "tapirscan_retail"]}
 
 
 def source_paths(folder: Path) -> list[Path]:
@@ -28,7 +29,7 @@ def source_paths(folder: Path) -> list[Path]:
 
 
 def source_files() -> dict[str, str]:
-    """Hash the Rust, build-script and configuration inputs of the WASM file."""
+    """Hash the Rust, build-script and configuration inputs of the WASM files."""
     paths: set[str] = set()
     for folder in ("bindings/rust", "bindings/wasm"):
         paths.update(
@@ -75,8 +76,11 @@ def build_environment(root: Path = ROOT) -> dict[str, str]:
     return env
 
 
-def build(env: dict[str, str], expected_hash: str | None = None) -> Path:
-    """Compile the adapter and return the file that Cargo wrote."""
+def build(
+    env: dict[str, str], name: str, target: Path, expected_hash: str | None = None
+) -> bytes:
+    """Compile the adapter as the file ``name`` of ``target`` and return its content."""
+    flags = "\x1f".join([env["CARGO_ENCODED_RUSTFLAGS"], *ASSETS[name]])
     subprocess.run(
         [
             "cargo",
@@ -89,19 +93,20 @@ def build(env: dict[str, str], expected_hash: str | None = None) -> Path:
             "--manifest-path",
             str(ROOT / "bindings/wasm/Cargo.toml"),
         ],
-        env=env,
+        env={**env, "CARGO_ENCODED_RUSTFLAGS": flags},
         check=True,
     )
-    binary = (
+    content = (
         Path(env["CARGO_TARGET_DIR"])
         / "wasm32-unknown-unknown/release/tapirscan_wasm.wasm"
-    )
-    actual = hashlib.sha256(binary.read_bytes()).hexdigest()
+    ).read_bytes()
+    actual = hashlib.sha256(content).hexdigest()
     if expected_hash is not None and expected_hash != actual:
         msg = "WASM reproducibility mismatch"
         raise SystemExit(msg)
-    print(f"Built public Rust API WASM {ASSET}: {actual}", flush=True)
-    return binary
+    (target / name).write_bytes(content)
+    print(f"Built public Rust API WASM {name}: {actual}", flush=True)
+    return content
 
 
 def source_digest(inputs: dict[str, str]) -> str:
@@ -112,7 +117,7 @@ def source_digest(inputs: dict[str, str]) -> str:
 
 
 def main() -> None:
-    """Build the package's WASM file and describe it in ``build.json``."""
+    """Build the package's WASM files and describe them in ``build.json``."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--development",
@@ -124,7 +129,8 @@ def main() -> None:
     if development:
         assets = ROOT / "build/wasm-development/assets"
         assets.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(build(env), assets / ASSET)
+        for name in ASSETS:
+            build(env, name, assets)
         return
     inputs = source_files()
     digest = source_digest(inputs)
@@ -133,9 +139,13 @@ def main() -> None:
     previous = json.loads(MANIFEST.read_text()) if MANIFEST.exists() else {}
     # A hash recorded for this same source has to come out again.
     known = previous.get("files", {}) if previous.get("sourceDigest") == digest else {}
-    binary = build(env, known.get(ASSET, {}).get("sha256"))
-    shutil.copy2(binary, assets / ASSET)
-    content = binary.read_bytes()
+    files = {}
+    for name in ASSETS:
+        content = build(env, name, assets, known.get(name, {}).get("sha256"))
+        files[name] = {
+            "sha256": hashlib.sha256(content).hexdigest(),
+            "bytes": len(content),
+        }
     MANIFEST.write_text(
         json.dumps(
             {
@@ -143,12 +153,7 @@ def main() -> None:
                 "rustToolchain": rust_toolchain(),
                 "sourceDigest": digest,
                 "sourceFiles": inputs,
-                "files": {
-                    ASSET: {
-                        "sha256": hashlib.sha256(content).hexdigest(),
-                        "bytes": len(content),
-                    }
-                },
+                "files": files,
             },
             indent=2,
         )

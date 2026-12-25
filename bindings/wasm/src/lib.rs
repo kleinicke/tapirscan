@@ -2,7 +2,7 @@
 
 use std::{cell::RefCell, collections::HashMap};
 use tapirscan::{
-    Barcode, EanAddOnPolicy, Formats, Image, InspectionResult, Mode, RowInput, ScanOptions,
+    Barcode, EanAddOnPolicy, Format, Formats, Image, InspectionResult, Mode, RowInput, ScanOptions,
     Scanner, ScannerOptions,
 };
 
@@ -16,6 +16,12 @@ const MAX_PIXELS: u64 = 256 * 1024 * 1024;
 const MAX_SIDE: u32 = 65_535;
 const MAX_SCANNERS: usize = 1_024;
 const ABI_VERSION: u32 = 5;
+/// The formats this file reads: `retail.wasm` has the readers of EAN and UPC alone.
+const FORMATS: u64 = if cfg!(tapirscan_retail) {
+    Format::Ean13 as u64 | Format::Ean8 as u64 | Format::Upca as u64 | Format::Upce as u64
+} else {
+    u64::MAX
+};
 
 #[derive(Clone, Copy)]
 struct ImageSpec {
@@ -79,8 +85,13 @@ pub extern "C" fn tapirscan_abi_version() -> u32 {
 }
 
 /// Join the low and high halves of a 64-bit format mask; JavaScript passes plain numbers.
-fn format_mask(low: u32, high: u32) -> u64 {
-    u64::from(high) << 32 | u64::from(low)
+/// Refuses formats that this file does not read.
+fn format_mask(low: u32, high: u32) -> Result<Formats, i32> {
+    let mask = u64::from(high) << 32 | u64::from(low);
+    if mask & FORMATS != mask {
+        return Err(ARG);
+    }
+    Formats::try_from(mask).map_err(|_| ARG)
 }
 
 /// Create a scanner. Returns zero for invalid configuration or capacity exhaustion.
@@ -97,7 +108,7 @@ pub extern "C" fn tapirscan_create(
         2 => Mode::High,
         _ => return 0,
     };
-    let Ok(formats) = Formats::try_from(format_mask(formats_low, formats_high)) else {
+    let Ok(formats) = format_mask(formats_low, formats_high) else {
         return 0;
     };
     let Ok(ean_add_on_policy) = add_on_policy(addon_policy) else {
@@ -296,13 +307,12 @@ pub extern "C" fn tapirscan_scan(
     if flags & !6 != 0 {
         return ARG;
     }
-    let mask = format_mask(formats_low, formats_high);
-    let formats = if mask == 0 {
+    let formats = if formats_low | formats_high == 0 {
         None
     } else {
-        match Formats::try_from(mask) {
+        match format_mask(formats_low, formats_high) {
             Ok(formats) => Some(formats),
-            Err(_) => return ARG,
+            Err(code) => return code,
         }
     };
     REGISTRY.with_borrow_mut(|registry| {

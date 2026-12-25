@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { Scanner } from "../dist/index.js";
+import { ean8, fixture } from "./fixtures.mjs";
 
 const bytes = await readFile(new URL(import.meta.resolve("tapirscan/wasm/medium.wasm")));
 const image = { data: new Uint8Array(100).fill(255), width: 10, height: 10, channels: 1 };
@@ -31,6 +32,36 @@ test("stable exports resolve to a working scanner for each mode", async () => {
       assert.equal(result.mode, mode === "very-high" ? "high" : mode);
     } finally {
       scanner.dispose();
+    }
+  }
+});
+
+test("retail.wasm reads EAN and UPC as medium.wasm does and refuses other formats", async () => {
+  const file = await readFile(new URL(import.meta.resolve("tapirscan/wasm/retail.wasm")));
+  const loadWasm = async () => file.buffer.slice(file.byteOffset, file.byteOffset + file.length);
+  const refusal = { name: "TypeError", message: /read only EAN13, EAN8, UPCA and UPCE/ };
+  // RM4SCC is in the high half of the format mask, QRCode in the low one.
+  for (const formats of [undefined, "1D", "RM4SCC", ["EAN13", "QRCode"]])
+    await assert.rejects(Scanner.create({ loadWasm, formats }), refusal);
+  for (const mode of ["low", "medium", "high"]) {
+    for (const eanAddOnPolicy of ["ignore", "read"]) {
+      const options = { mode, eanAddOnPolicy, formats: "retail" };
+      const small = await Scanner.create({ ...options, loadWasm });
+      const full = await Scanner.create(options);
+      try {
+        for (const photo of [fixture().image, ean8(), ean8(2, 20)]) {
+          const { barcodes, undecoded } = full.inspect(photo);
+          assert.ok(barcodes.length > 0);
+          const found = small.inspect(photo);
+          assert.deepEqual([found.barcodes, found.undecoded], [barcodes, undecoded]);
+          const first = { stopAfterFirst: true };
+          assert.deepEqual(small.scan(photo, first).barcodes, full.scan(photo, first).barcodes);
+        }
+        assert.throws(() => small.scan(image, { formats: "Code128" }), refusal);
+      } finally {
+        small.dispose();
+        full.dispose();
+      }
     }
   }
 });

@@ -11,6 +11,17 @@ For the API, see the [JavaScript README](../bindings/javascript/README.md#browse
 mode: `medium.wasm`, 3.2 MB or 1.3 MB with gzip. The entries `tapirscan/browser/low`,
 `/medium` and `/high` load the same file and only change the default `mode`.
 
+`tapirscan/browser/retail` is for apps that scan only products. Its file, `retail.wasm`,
+has every mode but only the readers of EAN-13, EAN-8, UPC-A and UPC-E, add-ons included:
+0.9 MB or 0.35 MB with gzip. On a 5 Mbit/s connection it arrives over a second earlier. Results
+are the same as with `formats: "retail"` in `tapirscan/browser`; other formats are refused
+with a `TypeError`. An app that uses both entries loads both files.
+
+| Entry                      | WASM file     | Formats     | Size   | gzip    | brotli |
+| -------------------------- | ------------- | ----------- | ------ | ------- | ------ |
+| `tapirscan/browser`        | `medium.wasm` | all         | 3.2 MB | 1.3 MB  | 1.0 MB |
+| `tapirscan/browser/retail` | `retail.wasm` | EAN and UPC | 0.9 MB | 0.35 MB | 0.3 MB |
+
 Vite bundles the worker and WASM itself; its development server needs
 `optimizeDeps: { exclude: ["tapirscan"] }`
 ([setup](../bindings/javascript/README.md#browser-apps-react-and-svelte)).
@@ -43,7 +54,7 @@ Without a bundler, for example as static files of a server-rendered app,
 copy the package's `dist/` directory and `medium.wasm` into a `wasm/`
 directory beside it, keeping that layout, and import the entry module (in
 Django, an app's `static/tapirscan/` directory, served from the site's own
-origin):
+origin). The retail entry is `browser-retail.js` with `retail.wasm`.
 
 ```html
 <script type="module">
@@ -102,7 +113,9 @@ dialog component.
 { "glob": "medium.wasm", "input": "node_modules/tapirscan/wasm", "output": "tapirscan" }
 ```
 
-With `wasmBaseUrl`, the worker loads `medium.wasm` from that directory; without it, it
+For `tapirscan/browser/retail`, use `tapirscan/browser/retail/worker` and `retail.wasm`.
+
+With `wasmBaseUrl`, the worker loads its file from that directory; without it, it
 expects the bundler to have emitted the file. Without `worker`, a production build
 reports that its worker failed to start.
 

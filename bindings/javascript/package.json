@@ -48,6 +48,14 @@
       "types": "./dist/browser-worker.d.ts",
       "import": "./dist/browser-worker.js"
     },
+    "./browser/retail": {
+      "types": "./dist/browser-retail.d.ts",
+      "import": "./dist/browser-retail.js"
+    },
+    "./browser/retail/worker": {
+      "types": "./dist/browser-worker-retail.d.ts",
+      "import": "./dist/browser-worker-retail.js"
+    },
     "./camera": {
       "types": "./dist/camera.d.ts",
       "import": "./dist/camera.js"
@@ -68,6 +76,7 @@
     "./wasm/medium.wasm": "./wasm/medium.wasm",
     "./wasm/high.wasm": "./wasm/medium.wasm",
     "./wasm/very-high.wasm": "./wasm/medium.wasm",
+    "./wasm/retail.wasm": "./wasm/retail.wasm",
     "./wasm/write.wasm": "./wasm/write.wasm"
   },
   "files": [
@@ -75,6 +84,7 @@
     "examples",
     "THIRD_PARTY_NOTICES.md",
     "wasm/medium.wasm",
+    "wasm/retail.wasm",
     "wasm/write.wasm",
     "wasm/build.json"
   ],

@@ -13,6 +13,9 @@ serde = "=1.0.228"
 serde_json = { version = "=1.0.150", features = ["float_roundtrip"] }
 tapirscan = { path = "../rust", default-features = false }
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(tapirscan_retail)"] }
+
 [profile.release]
 panic = "abort"
 strip = "symbols"
