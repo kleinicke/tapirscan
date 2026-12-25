@@ -285,7 +285,6 @@ struct InspectionResult : ScanResult {
     double elapsed_ms = 0;
     /// Unstable engine diagnostics JSON from inspection.
     std::string diagnostics;
-
 };
 
 namespace detail {
@@ -391,21 +390,17 @@ public:
             region.polygon = quad(r.polygon);
             result.undecoded.push_back(region);
         }
-        {
-            std::uint64_t length = 0;
-            check(tapirscan_result_json_length(handle_, &length));
-            std::string json(static_cast<std::size_t>(length) + 1, '\0');
-            check(tapirscan_result_copy_json(handle_, reinterpret_cast<std::uint8_t*>(json.data()),
-                                             json.size()));
-            json.pop_back();
-            result.diagnostics = std::move(json);
-        }
+        std::uint64_t length = 0;
+        check(tapirscan_result_json_length(handle_, &length));
+        std::string json(static_cast<std::size_t>(length) + 1, '\0');
+        check(tapirscan_result_copy_json(handle_, reinterpret_cast<std::uint8_t*>(json.data()),
+                                         json.size()));
+        json.pop_back();
+        result.diagnostics = std::move(json);
         return result;
     }
 };
-}  // namespace detail
 
-namespace detail {
 /// Saturating conversion: out-of-range values clamp, NaN becomes 0.
 inline std::int32_t saturate(double value) {
     constexpr double low = std::numeric_limits<std::int32_t>::min();
