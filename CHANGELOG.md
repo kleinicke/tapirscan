@@ -19,6 +19,16 @@
 - `stop_after_first` ends sooner. On test photos with a readable code, Medium needs about a fifth
   of the work of a full scan with `formats="all"`, and about a tenth with every format selected,
   where it saved nothing before. Threads no longer change which code it returns.
+- Python and the MCP server read transparent images as they look on white. A black code on a
+  transparent PNG was not found before.
+- QR Codes keep Katakana, Greek and Cyrillic in Hanzi mode, characters that are cut between two
+  segments, and bytes outside the declared character set. With FNC1 in second position they are
+  no longer marked as GS1, and their text starts with the application indicator.
+- MaxiCode symbols that hold only the address are read. Aztec Codes are marked as GS1 only when
+  FNC1 comes first.
+- A C scanner works again after a panic, and a read without a valid outline no longer fails the
+  whole scan. Python says which native library it cannot load and what to do about it; for the
+  writer this is an `OSError` instead of a `FileNotFoundError`.
 - Code 11, Telepen and Korea Post codes are read more often when they are small, blurred or
   tilted: of 201 generated codes each, Medium reads 178 instead of 127 Code 11, 176 instead of
   140 Telepen and 149 instead of 72 Korea Post codes. Scans for one postal format need about
