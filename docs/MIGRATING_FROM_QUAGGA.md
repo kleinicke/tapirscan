@@ -139,43 +139,43 @@ await camera.start();
 camera.stop();
 ```
 
-| Quagga                                    | Tapirscan                                                                                           |
-| ----------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `inputStream.target`                      | Your own `<video>` element.                                                                         |
-| `inputStream.constraints`                 | `start({ facingMode, deviceId })`; other constraints in `constraints`.                              |
-| `Quagga.onDetected`                       | `onDetect(barcode)`, once per barcode in view; `confirmations` requires several consecutive reads.  |
-| `Quagga.onProcessed`                      | The same `onScan` callback; draw from `result.barcodes`.                                            |
-| `Quagga.init` error callback              | `start()` rejects; later failures call `onError`.                                                   |
-| `Quagga.start()` / `Quagga.stop()`        | `await camera.start()` / `camera.stop()`.                                                           |
-| `numOfWorkers`                            | Not needed: one scanner runs in one worker.                                                         |
-| `frequency`                               | `scanInterval` in milliseconds (`frequency: 10` → `scanInterval: 100`).                             |
-| `decoder.readers`                         | `formats` on the scanner. See [reader mapping](#reader-mapping).                                    |
-| `locate`, `locator.*`, `inputStream.area` | See [localization and cropping](#localization-and-cropping).                                        |
-| `Quagga.offDetected`, `offProcessed`      | One `onScan` and one `onDetect` per controller; check a flag in them or call `camera.stop()`.       |
-| `inputStream.type: "VideoStream"`         | A frame loop on a `<video src>`: [recorded video](../bindings/javascript/README.md#recorded-video). |
-| `inputStream.type: "ImageStream"`         | `for (const file of files) await scanner.scan(file)`.                                               |
-| `Quagga.registerReader`                   | Not supported; Tapirscan has no reader plugins.                                                     |
+| Quagga                                    | Tapirscan                                                                                          |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `inputStream.target`                      | Your own `<video>` element.                                                                        |
+| `inputStream.constraints`                 | `start({ facingMode, deviceId })`; other constraints in `constraints`.                             |
+| `Quagga.onDetected`                       | `onDetect(barcode)`, once per barcode in view; `confirmations` requires several consecutive reads. |
+| `Quagga.onProcessed`                      | The same `onScan` callback; draw from `result.barcodes`.                                           |
+| `Quagga.init` error callback              | `start()` rejects; later failures call `onError`.                                                  |
+| `Quagga.start()` / `Quagga.stop()`        | `await camera.start()` / `camera.stop()`.                                                          |
+| `numOfWorkers`                            | Not needed: one scanner runs in one worker.                                                        |
+| `frequency`                               | `scanInterval` in milliseconds (`frequency: 10` → `scanInterval: 100`).                            |
+| `decoder.readers`                         | `formats` on the scanner. See [reader mapping](#reader-mapping).                                   |
+| `locate`, `locator.*`, `inputStream.area` | See [localization and cropping](#localization-and-cropping).                                       |
+| `Quagga.offDetected`, `offProcessed`      | One `onScan` and one `onDetect` per controller; check a flag in them or call `camera.stop()`.      |
+| `inputStream.type: "VideoStream"`         | A frame loop on a `<video src>`: [recorded video](CAMERA.md#recorded-video).                       |
+| `inputStream.type: "ImageStream"`         | `for (const file of files) await scanner.scan(file)`.                                              |
+| `Quagga.registerReader`                   | Not supported; Tapirscan has no reader plugins.                                                    |
 
 `camera.stop()` does not dispose the scanner. See
-[camera scanning](../bindings/javascript/README.md#camera-scanning) for camera
+[camera scanning](CAMERA.md) for camera
 selection, torch and hidden pages.
 
 `Quagga.CameraAccess` maps to the controller:
 
-| `Quagga.CameraAccess`              | Tapirscan                                                                                                             |
-| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `enumerateVideoDevices()`          | `CameraScanner.cameras()`, after `start()` ([camera picker](../bindings/javascript/README.md#camera-picker-and-zoom)) |
-| `request(video, constraints)`      | `camera.start({ deviceId })` or `start({ facingMode })`                                                               |
-| `release()`                        | `camera.stop()`                                                                                                       |
-| `getActiveTrack()`                 | `camera.track`                                                                                                        |
-| `getActiveStreamLabel()`           | `camera.track?.label`                                                                                                 |
-| `enableTorch()` / `disableTorch()` | `await camera.setTorch(true)` / `setTorch(false)`; `camera.torchAvailable` tells whether it works                     |
+| `Quagga.CameraAccess`              | Tapirscan                                                                                         |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `enumerateVideoDevices()`          | `CameraScanner.cameras()`, after `start()` ([camera picker](CAMERA.md#camera-picker-and-zoom))    |
+| `request(video, constraints)`      | `camera.start({ deviceId })` or `start({ facingMode })`                                           |
+| `release()`                        | `camera.stop()`                                                                                   |
+| `getActiveTrack()`                 | `camera.track`                                                                                    |
+| `getActiveStreamLabel()`           | `camera.track?.label`                                                                             |
+| `enableTorch()` / `disableTorch()` | `await camera.setTorch(true)` / `setTorch(false)`; `camera.torchAvailable` tells whether it works |
 
 ### Drawing results
 
 `Quagga.canvas.dom.overlay` and `Quagga.ImageDebug.drawPath` become a canvas you
 lay over the video and draw `polygon` on; see
-[drawing results over the video](../bindings/javascript/README.md#drawing-results-over-the-video).
+[drawing results over the video](CAMERA.md#drawing-results-over-the-video).
 
 Only decoded barcodes are drawn. Quagga's `boxes` show every localization
 candidate; the nearest Tapirscan equivalent is `scanner.inspect(video)`, whose

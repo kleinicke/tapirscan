@@ -64,7 +64,7 @@ follow the [evaluation protocol](BENCHMARKS.md).
 
 ## Browser
 
-[Scanners in apps and on phones](../bindings/javascript/README.md#scanners-in-apps-and-on-phones)
+[Scanners in apps and on phones](CAMERA.md#speed-on-phones)
 covers when to create the scanner, formats, mode, frame loops, errors, memory and
 start-up, with measurements. In short:
 
@@ -73,7 +73,7 @@ start-up, with measurements. In short:
   its own worker, so scans never block the page.
 - **Only products?** `tapirscan/browser/retail` reads EAN and UPC alone and
   [loads a third](BROWSER_DEPLOYMENT.md#what-a-build-contains) of the WASM.
-- **Camera loops:** [`tapirscan/camera`](../bindings/javascript/README.md#camera-scanning)
+- **Camera loops:** [`tapirscan/camera`](CAMERA.md)
   or a loop that scans the next frame when a scan finishes, passing the `<video>`
   itself. It scans one frame at a time at 1280×720 by default.
 - **Pixels you already have:** pass `ImageData` or `{ data, width, height, channels }`.

@@ -83,57 +83,9 @@ modes, reads EAN-13, EAN-8, UPC-A and UPC-E, and loads 0.9 MB of WASM instead of
 import { Scanner } from "tapirscan/browser/retail";
 ```
 
-### Scan one or build a list
+### Scan with a camera
 
-`tapirscan/session` is an optional preview workflow helper. It accepts decoded
-format/text pairs from camera or photo results and needs no camera, DOM or WASM.
-Use it in browser or Node applications; it does not start or stop scanners.
-
-```js
-import { ScanSession } from "tapirscan/session";
-
-const session = new ScanSession({ mode: "list" }); // default mode: "single"
-const camera = new CameraScanner(video, scanner, {
-  onDetect(barcode) {
-    if (session.accept(barcode)) render(session.entries);
-    if (session.finished) camera.stop();
-  },
-});
-```
-
-Choose `"single"` to finish on the first accepted identity, or `"list"` to collect
-entries until `session.finish()`. **The application decides what to accept.**
-For single scans with several visible codes, let the user choose a result rather
-than passing every detection to `accept`. The complete
-[workflow example](examples/scan-session.html) implements this selection, a
-camera loop, photo fallback, list editing and a finished JSON result.
-
-- `accept(barcode)` adds a format/text pair once per session, returning `true`
-  only when the list changes. Repeated appearances and repeated photo uploads
-  do not silently add quantities. Different formats remain distinct even when
-  their text is equal; text is kept exactly as decoded.
-- `accept(entry, { repeat: true })` adds another unit deliberately. Wire this to
-  a user action, never an every-frame callback. Quantities represent accepted
-  units, not automatically tracked physical objects.
-- `entries` returns an immutable snapshot of `{ format, text, quantity }` in
-  first-acceptance order. Camera polygons are not retained as current positions.
-- `undo()` reverses the most recent accepted unit, returning `false` when there
-  is nothing to undo or the session is finished. `canUndo` lets the UI disable
-  the control. A fully removed identity can be accepted again.
-- `finish()` locks the session and returns its immutable entries, including for
-  an empty list. Further accepts and undo return `false`. The application must
-  stop its camera and decide whether or where to save the result.
-- `reset()` starts an empty session in the same mode. Old snapshots remain valid.
-
-Single mode stops acceptance, not camera acquisition: check `finished` and call
-`camera.stop()`. Reset the session only on a deliberate new-session action, not
-on each camera reopen. Retain the session during camera interruptions so existing
-items stay protected from duplicates. No data is persisted automatically.
-
-### Camera scanning
-
-`tapirscan/camera` runs a camera into a `<video>` and scans its frames with any
-browser scanner. It is a preview: its API may change in minor releases.
+`tapirscan/camera` (a preview) shows a camera in a `<video>` and scans its frames:
 
 ```js
 import { Scanner } from "tapirscan/browser";
@@ -141,120 +93,20 @@ import { CameraScanner } from "tapirscan/camera";
 
 const scanner = new Scanner({ formats: ["EAN13", "QRCode"] });
 const camera = new CameraScanner(video, scanner, {
-  onScan(result) {
-    // Every scanned frame; result.barcodes is empty when nothing was read.
-  },
-  onError(error) {
-    // The scanner failed or the camera ended; the camera is released.
-  },
+  onDetect: (barcode) => console.log(barcode.text), // once per appearance
+  onError: (error) => console.error(error), // the scanner failed or the camera ended
 });
 await camera.start(); // rejects if permission is denied or there is no camera
-camera.stop(); // before dispose(), which would otherwise report through onError
-scanner.dispose();
+camera.stop();
 ```
 
-- **Frames:** one frame is scanned at a time; slow devices skip frames instead
-  of queueing them. No result arrives after `stop()`. `scanInterval: 200` starts
-  scans at least 200 ms apart, for fewer scans per second. Pausing the `<video>`
-  pauses scanning, for example to freeze the frame of a detection, until it
-  plays again; `stop()` also releases the camera.
-- **Confirmed reads:** `onDetect(barcode)` is called once per appearance of a
-  barcode, after `confirmations` consecutive scans read it (default 1). The
-  barcode counts as gone only after it is missing from at least 3 consecutive
-  scans and for at least 500 ms, so a single blurred frame does not report it
-  twice; it is reported again when it returns or the camera reopens. Barcodes
-  with the same format and text count as one, so `onDetect` fires once while any
-  of them stays in view. `confirmations: 3` filters out a single misread;
-  `onScan` still receives every scanned frame.
-- **Region:** `region` scans only part of each frame; see
-  [Scanning a region](#scanning-a-region).
-- **Choosing a camera:** `start()` prefers the back camera and falls back to any
-  camera. `start({ facingMode: "user" })` prefers the front camera;
-  `start({ deviceId })` opens exactly that device. Calling `start` while running
-  switches cameras, releasing the current one first because many phones open one
-  camera at a time. `CameraScanner.cameras()` lists video inputs; browsers show
-  labels only after permission, so list them after `start()`.
-- **Hidden pages:** the camera is released while the page is hidden and reopened
-  when it is shown. `pauseWhenHidden: false` keeps it open.
-- **Focus:** the controller requests continuous autofocus on each opening when
-  the camera advertises it. Rejection leaves scanning available. Set `autoFocus:
-false` to leave focus alone; an explicit `focusMode` constraint also wins.
-  `camera.continuousFocusAvailable` reports support and
-  `await camera.setContinuousFocus()` requests it again. This is not tap-to-focus
-  or automatic macro lens selection; focus cannot overcome a lens's minimum
-  focusing distance. Safari and every other iPhone and iPad browser (all use
-  WebKit) offer no focus controls to web pages, so focus stays with iOS's own
-  continuous autofocus there; zoom and torch do work. If a code stays blurry up
-  close, hold the phone farther away and zoom in.
-- **Zoom:** `camera.zoomRange` exposes `{ min, max, step }` when adjustable zoom is
-  available. `await camera.setZoom(value)` requests a positive value within that
-  range; `camera.zoom` reads the browser's current setting. Controls resolve
-  `false` when unavailable or cancelled by a camera change, and reject device
-  refusals or invalid zoom values. Acceptance does not prove a sharp image; the
-  browser may round zoom to a supported step. Recheck limits after switching or
-  reopening the camera. Focus, zoom and torch requests preserve other track
-  constraints and are serialized; await them before changing the track directly.
-- **Torch:** `camera.torchAvailable` and `await camera.setTorch(true)`, which
-  resolves `false` without a controllable torch (front cameras, most laptops,
-  some browsers). The torch turns off when the camera reopens.
-- **`start()` result:** `true` once the camera is open; `false` when `stop()`
-  or another `start()` cancelled it, or the page is hidden (the camera opens
-  when it is shown). A `start()` waits for a camera request of an earlier call
-  that is still pending, such as an unanswered permission prompt. Errors thrown
-  by `onScan` or `onDetect` go to the global error handler (`reportError`) and
-  do not stop scanning; without `onError`, a failure that stops scanning goes
-  there too.
-- **Other settings:** `constraints` adds video constraints other than the
-  camera choice; a `width` or `height` replaces the default 1280×720 ideal size.
-  `camera.track` is the open `MediaStreamTrack`, for example for zoom.
-  `scanOptions` applies to every scanned frame.
-- **Requirements:** HTTPS or `localhost`, and `requestVideoFrameCallback`
-  (Firefox 132 or later). The controller sets `muted` and `playsinline` for iOS.
+The [camera guide](https://github.com/kleinicke/tapirscan/blob/main/docs/CAMERA.md) has a [React component](https://github.com/kleinicke/tapirscan/blob/main/docs/CAMERA.md#react), an
+[overlay](https://github.com/kleinicke/tapirscan/blob/main/docs/CAMERA.md#drawing-results-over-the-video), a [viewfinder region](https://github.com/kleinicke/tapirscan/blob/main/docs/CAMERA.md#scanning-a-region),
+[camera choice, zoom](https://github.com/kleinicke/tapirscan/blob/main/docs/CAMERA.md#camera-picker-and-zoom), [focus and torch](https://github.com/kleinicke/tapirscan/blob/main/docs/CAMERA.md#focus-and-torch),
+[lists of scanned codes](https://github.com/kleinicke/tapirscan/blob/main/docs/CAMERA.md#scan-one-or-build-a-list) (`tapirscan/session`),
+[recorded video](https://github.com/kleinicke/tapirscan/blob/main/docs/CAMERA.md#recorded-video) and [measured times](https://github.com/kleinicke/tapirscan/blob/main/docs/CAMERA.md#speed-on-phones).
 
-The controller never disposes the scanner. In React (add `"use client";` at the top in Next.js),
-one scanner serves every mount of the component; only the camera starts and stops with it:
-
-```jsx
-import { useEffect, useRef, useState } from "react";
-import { Scanner } from "tapirscan/browser";
-import { CameraScanner } from "tapirscan/camera";
-
-// One scanner for the page, created on first use; call getScanner() early to preload it.
-// Select only the formats you need.
-let scanner;
-export const getScanner = () => (scanner ??= new Scanner({ formats: ["EAN13", "QRCode"] }));
-
-export default function BarcodeScanner() {
-  const video = useRef(null);
-  const [barcodes, setBarcodes] = useState([]);
-  const [error, setError] = useState(null);
-
-  useEffect(() => {
-    const camera = new CameraScanner(video.current, getScanner(), {
-      // Skip re-rendering for consecutive empty frames.
-      onScan: ({ barcodes }) =>
-        setBarcodes((shown) => (barcodes.length || shown.length ? barcodes : shown)),
-      onError: (cause) => setError(cause.message),
-    });
-    camera.start().catch((cause) => setError(cause.message));
-    return () => camera.stop();
-  }, []);
-
-  return (
-    <>
-      <video ref={video} />
-      {error && <p role="alert">{error}</p>}
-      {barcodes.map((barcode, i) => (
-        <p key={i}>
-          {barcode.format}: {barcode.text}
-        </p>
-      ))}
-    </>
-  );
-}
-```
-
-In Svelte 5 and SvelteKit:
+### Scan a file in Svelte
 
 ```svelte
 <script>
@@ -285,174 +137,11 @@ In Svelte 5 and SvelteKit:
 {#each barcodes as barcode}<p>{barcode.format}: {barcode.text}</p>{/each}
 ```
 
-#### Drawing results over the video
+### Set up a build
 
-`polygon` is in frame pixels (`videoWidth` × `videoHeight`). A canvas with the
-frame's pixel size, laid over the video with the same CSS box and `object-fit`,
-needs no coordinate conversion:
-
-```html
-<div style="position: relative">
-  <video style="display: block; width: 100%"></video>
-  <canvas
-    style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none"
-  ></canvas>
-</div>
-```
-
-```js
-const overlay = document.querySelector("canvas");
-function draw({ barcodes }) {
-  overlay.width = video.videoWidth; // also clears the canvas
-  overlay.height = video.videoHeight;
-  const context = overlay.getContext("2d");
-  context.lineWidth = 4;
-  context.strokeStyle = "lime";
-  for (const { polygon } of barcodes) {
-    context.beginPath();
-    for (const [x, y] of polygon) context.lineTo(x, y);
-    context.closePath();
-    context.stroke();
-  }
-}
-// new CameraScanner(video, scanner, { onScan: draw, onError })
-```
-
-Over a photo, draw the same way on a canvas of `result.imageSize`, the size of the
-upright photo in pixels.
-
-Give the canvas the video's `object-fit` and any mirroring `transform` (for
-example `scaleX(-1)` on a front camera preview).
-
-#### Scanning a region
-
-`region` scans only part of each frame, given in fractions of the frame's width
-and height, and ignores barcodes outside it, such as neighbors on a shelf.
-Results keep whole-frame coordinates, so an overlay draws them as before.
-
-```js
-// The middle 60% horizontally and 40% vertically, as a wide viewfinder:
-const camera = new CameraScanner(video, scanner, {
-  region: { left: 0.2, top: 0.3, width: 0.6, height: 0.4 },
-  onDetect,
-  onError,
-});
-```
-
-The fractions apply to whatever size the camera delivers, so a region that is
-square on a landscape 1280×720 frame, such as
-`{ left: 0.33, top: 0.2, width: 0.34, height: 0.6 }`, is not square on a
-portrait 720×1280 one.
-
-For a single image, draw its region into a canvas, scan the canvas and add the
-region's `left` and `top` to each barcode's `polygon` and `rect`.
-
-#### Tap-to-focus and application-owned cameras
-
-`CameraScanner` exposes `pointFocusAvailable` and `focusAt({ x, y })`. Coordinates
-are fractions of the full, unmirrored video image: `(0, 0)` is top-left and `(1, 1)`
-is bottom-right. Convert preview cropping, rotation and mirroring before passing
-a tap; a scanning region does not change this coordinate system.
-
-```js
-if (camera.pointFocusAvailable) {
-  const reported = await camera.focusAt({ x: 0.5, y: 0.5 });
-  // reported means the camera reports that point, not that the image is sharp.
-}
-await camera.setContinuousFocus(); // clears an earlier point and restores autofocus
-```
-
-Point focus currently works in Chrome on Android. WebKit, which every iPhone and
-iPad browser uses, does not support `focusMode` or `pointsOfInterest`, so
-`pointFocusAvailable` is `false` there and focus stays automatic.
-
-Point focus is offered only when the browser recognizes points of interest and
-the current camera advertises continuous or single-shot autofocus. It prefers
-continuous focus on the chosen area, falling back to single-shot. A rejected
-request throws; `false` means unsupported, unconfirmed or no longer active.
-A resolved browser request may be silently ignored, so `focusAt` also checks the
-reported point (allowing 0.001 rounding). Points can influence exposure and white
-balance as well. There is no automatic reset timer.
-
-If an application already owns its video stream, it can use the same controls
-without adopting the scanner loop:
-
-```js
-import { CameraControls } from "tapirscan/camera";
-
-const controls = new CameraControls(stream.getVideoTracks()[0]);
-// Constructing controls preserves the camera's current settings.
-if (controls.pointFocusAvailable) await controls.focusAt({ x: 0.5, y: 0.5 });
-if (controls.continuousFocusAvailable) await controls.setContinuousFocus();
-const range = controls.zoomRange;
-if (range) await controls.setZoom(Math.max(range.min, Math.min(2, range.max)));
-controls.dispose(); // cancels queued work/results; caller still owns/stops the stream
-```
-
-Use one helper per track; route focus, zoom and torch changes through it to
-preserve their constraints and serialize requests. Dispose it on camera changes.
-An already submitted hardware request cannot be canceled, but its result is
-ignored after disposal. The class also exposes `torchAvailable`, `setTorch`,
-`zoomRange` and `zoom` with the same behavior as `CameraScanner`.
-
-These are browser controls, not a macro mode. Keep browser-selected rear camera
-as a default when it works well. Provide manual camera selection for devices
-that expose other useful lenses, without assuming labels identify a macro lens.
-If close focus is unavailable, moving back and using supported zoom may help;
-zoom does not reduce a lens's physical minimum focus distance. Test on real
-phones: synthetic streams validate lifecycle behavior, not optical sharpness.
-
-#### Camera picker and zoom
-
-```js
-await camera.start(); // labels are only visible after permission
-const select = document.querySelector("select");
-select.replaceChildren(
-  ...(await CameraScanner.cameras()).map(
-    (c, i) => new Option(c.label || `Camera ${i + 1}`, c.deviceId),
-  ),
-);
-select.onchange = () => camera.start({ deviceId: select.value }); // switches cameras
-
-const zoom = camera.zoomRange; // undefined where unsupported or fixed
-if (zoom) await camera.setZoom(Math.max(zoom.min, Math.min(2, zoom.max)));
-```
-
-A barcode does not need to fill the preview. If a close label stays blurry, try
-moving slightly farther away. Zoom can help framing from that distance; it does
-not repair blur or guarantee a different lens. Browsers expose different controls,
-so hide unsupported ones and retain a camera picker as a fallback.
-
-Store `select.value` (for example in `localStorage`) to reopen the same camera
-next time; `start()` rejects if that device is gone, so fall back to `start()`.
-
-#### Recorded video
-
-Scan a video file or stream in a `<video>` element with your own frame loop.
-Requesting the next frame only after a scan finishes skips the frames in
-between, as `CameraScanner` does:
-
-```js
-const video = document.querySelector("video"); // <video src="clip.mp4" muted playsinline>
-video.requestVideoFrameCallback(async function onFrame() {
-  const { barcodes } = await scanner.scan(video);
-  for (const barcode of barcodes) console.log(video.currentTime, barcode.text);
-  if (!video.ended) video.requestVideoFrameCallback(onFrame);
-});
-await video.play();
-```
-
-Hosting, Content Security Policy and static files: [browser deployment](https://github.com/kleinicke/tapirscan/blob/main/docs/BROWSER_DEPLOYMENT.md).
-Switching from [zxing-cpp or ZXing-JS](https://github.com/kleinicke/tapirscan/blob/main/docs/MIGRATING_FROM_ZXING.md), [ZBar](https://github.com/kleinicke/tapirscan/blob/main/docs/MIGRATING_FROM_ZBAR.md),
-[Quagga](https://github.com/kleinicke/tapirscan/blob/main/docs/MIGRATING_FROM_QUAGGA.md) or
-[html5-qrcode](https://github.com/kleinicke/tapirscan/blob/main/docs/MIGRATING_FROM_HTML5_QRCODE.md): see the migration guides.
-
-**Bundlers:** Next.js (Turbopack or webpack) and Vite bundle the worker and WASM
-files with no configuration. Angular production builds need the `worker` option
-and a copied WASM asset; see
-[Angular](https://github.com/kleinicke/tapirscan/blob/main/docs/BROWSER_DEPLOYMENT.md#angular).
-The Vite development server (Vite 5 and later, including SvelteKit) needs one
-line, or the scanner reports that its worker failed to start:
+Next.js (Turbopack or webpack) and Vite bundle the worker and WASM file without configuration.
+Vite's development server, also in SvelteKit, needs one line, or the scanner reports that its
+worker failed to start:
 
 ```js
 // vite.config.js
@@ -462,133 +151,28 @@ export default defineConfig({
 });
 ```
 
-- **Sources:** a `File` or `Blob` (any image the browser decodes), `<img>`,
-  `<video>` (its current frame), `<canvas>`, `OffscreenCanvas`, `ImageBitmap`,
-  `VideoFrame`, `ImageData`, or decoded pixels as in the core API. Inputs are not
-  modified or transferred, unless you pass `{ transfer: true }`. Images and
-  canvases are composited onto white, so transparent areas count as background;
-  `ImageData` and pixel buffers are scanned as given, with alpha ignored.
-- **Methods:** `scan` and `inspect` work as in the core API but return promises.
-  Each call captures its image and options when it starts, so buffers and option
-  objects can be reused immediately. Calls reach the worker in call order.
-- **Options:** listed under [all options](#all-options); `loadWasm` needs the
-  core. `worker` is for bundlers that do not emit workers from packages, such as
-  [Angular](https://github.com/kleinicke/tapirscan/blob/main/docs/BROWSER_DEPLOYMENT.md#angular).
-  `transfer: true` saves one full copy per call when the pixels span their
-  whole, non-shared `ArrayBuffer`; other inputs are copied as usual.
-- **Lifecycle:** `scanner.ready` resolves once loaded; awaiting it is optional,
-  because loading errors also reject every scan. During server rendering the
-  constructor does nothing and scans reject. `dispose()` stops the worker and
-  immediately rejects every unfinished scan; returned results stay valid.
-- **Errors:** unknown option names and invalid `wasmBaseUrl` values throw in the
-  constructor; invalid option values and scan arguments reject with
-  `TypeError`; engine failures reject with `ScannerError`. Browser image
-  decoding and loading can also fail.
-- **Requirements:** module workers, `OffscreenCanvas` and WebAssembly SIMD:
-  Chrome 91, Firefox 114, Safari 16.4 or later. The camera loop also needs
-  `requestVideoFrameCallback`. Images may have at most 65,535 pixels per side
-  and 256 megapixels.
-- **Support check:** `browserSupported()` from `tapirscan/support`, which imports
-  nothing, tells whether this browser can run a scanner, before any download
-  (`wasmSupported()` checks WebAssembly SIMD alone, for the core). A
-  scanner created where it cannot starts no worker and rejects with `ScannerError`
-  code `"unsupported"`.
+[Browser deployment](https://github.com/kleinicke/tapirscan/blob/main/docs/BROWSER_DEPLOYMENT.md) covers [Angular](https://github.com/kleinicke/tapirscan/blob/main/docs/BROWSER_DEPLOYMENT.md#angular),
+hosting, static files and Content Security Policy. There are guides for switching from
+[zxing-cpp or ZXing-JS](https://github.com/kleinicke/tapirscan/blob/main/docs/MIGRATING_FROM_ZXING.md), [ZBar](https://github.com/kleinicke/tapirscan/blob/main/docs/MIGRATING_FROM_ZBAR.md),
+[Quagga](https://github.com/kleinicke/tapirscan/blob/main/docs/MIGRATING_FROM_QUAGGA.md) and [html5-qrcode](https://github.com/kleinicke/tapirscan/blob/main/docs/MIGRATING_FROM_HTML5_QRCODE.md).
 
-### Scanners in apps and on phones
+### Behavior in the browser
 
-Measured in desktop Chrome and WebKit (the engine of iOS Safari) on 720p frames;
-phones were not measured and are slower.
-
-- **Create one scanner early and keep it.** Create it when the app starts, or at
-  the latest when the scanning view opens, at the same time as the camera, not
-  after it, and not after awaiting `ready`. In Angular, a root service holds it
-  (see [below](#angular-root-service)); in React, a module-level scanner (see
-  the [React example](#camera-scanning)). Closing a scanning dialog stops the
-  camera, not the scanner: a new scanner downloads (from the cache) and compiles
-  again, and its first scans are two to three times slower. Dispose it when the
-  app no longer scans at all.
-- **Start-up:** a scanner is ready about 20-50 ms after construction from a
-  local server (12-15 ms once cached), far less than the 0.5-1 s a phone camera
-  needs to deliver its first frame, so creating the scanner when the camera
-  opens is early enough. The download is 1.3 MB with gzip. Once loaded and
-  idle, a Low or Medium scanner scans a small built-in frame (25-160 ms,
-  depending on formats): a fresh scanner's first scans are two to three times
-  slower while the engine compiles, and this cuts the first camera frame's time
-  by 30% (WebKit) to 50% (Chrome).
-- **Select only the formats you accept.** On 720×1280 phone video frames, Low
-  takes about 5 ms with the retail formats and 31 ms with nine 1D formats plus QR
-  Code, Data Matrix, Aztec and PDF417; Medium takes 17 and 44 ms. Each 2D format
-  searches the whole frame, Data Matrix most (about 12 ms), and fine background
-  textures such as wood grain or fabric can multiply that (140 ms on one such
-  frame). When 2D codes are rare, scan them on every other frame with the
-  per-call `formats` option.
-- **Keep Medium for camera frames.** Low is 1.3-5 times faster per frame, but
-  reads far fewer blurred and small codes. In two phone videos of an EAN-13,
-  Medium read 27 of 144 frames and Low 6, so from a random start Medium reached
-  its first read in about 0.2 s and Low in about 1 s. Try Low when
-  codes are large and sharp and your own frames read equally well.
-- **Pass the `<video>`, not a canvas copy.** `scan(video)` hands the current
-  frame to the worker as a `VideoFrame` in about 2 ms (rotated or mirrored
-  frames take a bitmap copy); drawing the video into a
-  canvas first costs up to 7 ms more on the page (WebKit). `ImageData` and pixel
-  buffers you already have are cheapest. Ask the camera for 720p or 1080p
-  (`CameraScanner` asks for 1280×720); larger frames cost more to scan.
-- **Scan the next frame when a scan finishes.** `CameraScanner` and the
-  [recorded video](#recorded-video) loop do this. A fixed wait after each scan,
-  such as `setTimeout(next, 120)`, adds that wait to every attempt, and so does
-  sharing frames between several decoders in turn. Replaying phone video,
-  `CameraScanner` read the code in a median 0.24-0.27 s from the first frame, a
-  scan-then-wait-120-ms loop in 0.62-0.65 s.
-- **After a scan error, scan the next frame.** A failed scan does not break the
-  scanner. A frame the browser cannot read (a video before its first frame, a
-  zero-size canvas) rejects with its `DOMException`; check
-  `video.readyState >= 2` first. An engine failure, such as running out of
-  memory, rejects with `ScannerError` code `"engine"`, and the next scan starts a
-  fresh engine. A worker that reports an error after loading rejects its scans,
-  and the next scan starts a new worker; one that stops silently is not detected. Only a scanner that never loaded (`ready`
-  rejects: download, Content Security Policy, unsupported browser) or was
-  disposed rejects every scan; create a new one or fall back to another decoder.
-  `CameraScanner` skips a failed frame and stops after three failures in a row.
-- **Memory:** WASM memory grows to the largest image scanned and never shrinks
-  until `dispose()`. After a few portrait 720p frames, a camera scanner holds
-  7-15 MiB in Low and 13-17 MiB in Medium (16-25 MiB in High), the upper figure
-  with 2D formats. One 12-megapixel photo grows it to 41-62 MiB with the retail
-  formats and to about 130 MiB with 2D formats. Scan occasional large photos with a separate scanner and dispose it
-  afterwards, or scan a smaller copy when the codes are large.
-- **Hidden pages:** `CameraScanner` releases the camera while the page is hidden
-  and reopens it when the page is shown; the scanner keeps its memory.
-
-#### Angular root service
-
-```ts
-// scanner.service.ts
-import { Injectable } from "@angular/core";
-import { Scanner } from "tapirscan/browser";
-
-@Injectable({ providedIn: "root" })
-export class ScannerService {
-  // Created when first injected, shared by every scanning dialog, never disposed.
-  readonly scanner = new Scanner({
-    formats: ["EAN13", "QRCode"],
-    wasmBaseUrl: new URL("tapirscan/", document.baseURI),
-    worker: () => new Worker(new URL("./scanner.worker", import.meta.url), { type: "module" }),
-  });
-}
-```
-
-Inject it where the app starts, such as the root component, to load it before
-the first dialog opens. The `worker` and `wasmBaseUrl` options are needed for
-production builds; see
-[Angular](https://github.com/kleinicke/tapirscan/blob/main/docs/BROWSER_DEPLOYMENT.md#angular).
-With server-side rendering, `document` is missing on the server: inject the
-service only in the browser, for example in `afterNextRender`.
-
-To compare scanners in your app, follow the
-[phone measurement checklist](https://github.com/kleinicke/tapirscan/blob/main/docs/COMPARING_SCANNERS.md#measuring-an-integration-on-a-phone).
-
-The [camera example](examples/camera.html) is a complete page: from this
-directory (or the installed package), run `python3 -m http.server` and open
-`/examples/camera.html` on localhost.
+- **Sources:** a `File` or `Blob` with any image the browser decodes, `<img>`, `<video>` (its
+  current frame), `<canvas>`, `OffscreenCanvas`, `ImageBitmap`, `VideoFrame`, `ImageData`, or
+  decoded pixels as in the core API. Transparent areas of images and canvases count as white;
+  `ImageData` and pixel buffers are scanned as given, without their alpha.
+- **Methods:** `scan` and `inspect` work as in the core API but return promises. A call captures
+  its image and options at once, so you can reuse buffers and option objects immediately. With
+  `transfer: true`, a pixel buffer that fills its `ArrayBuffer` is handed over instead of copied.
+- **Loading:** the first scan waits for the scanner and rejects if loading fails; awaiting
+  `scanner.ready` is optional. During server rendering, the constructor does nothing and scans
+  reject. `dispose()` stops the worker and rejects unfinished scans; returned results stay valid.
+- **Errors:** the constructor throws for unknown options. Wrong arguments of a scan reject with a
+  `TypeError`, engine failures with a `ScannerError`; decoding an image can fail, too.
+- **Requirements:** module workers, `OffscreenCanvas` and WebAssembly SIMD, so Chrome 91,
+  Firefox 114 or Safari 16.4. Elsewhere, scans reject with the `ScannerError` code
+  `"unsupported"`. `browserSupported()` from `tapirscan/support` tells it before any download.
 
 ## Core API
 

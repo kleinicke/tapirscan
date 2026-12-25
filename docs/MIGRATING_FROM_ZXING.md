@@ -255,20 +255,20 @@ camera.stop();
 `start()`; later failures arrive in `onError`. `controls.switchTorch` becomes
 `camera.setTorch(on)`; `start({ deviceId })` replaces the `deviceId` argument.
 Options, camera selection and torch:
-[camera scanning](../bindings/javascript/README.md#camera-scanning).
+[camera scanning](CAMERA.md).
 
 The other `@zxing/browser` entry points:
 
-| @zxing/browser                                                | Tapirscan                                                                                                                                   |
-| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `decodeFromConstraints({ video: { facingMode } }, video, cb)` | `camera.start({ facingMode })`; other constraints go in the `constraints` option                                                            |
-| `decodeFromStream(stream, video, cb)`                         | `video.srcObject = stream`, then a [frame loop](../bindings/javascript/README.md#recorded-video)                                            |
-| `decodeFromVideoElement`, `decodeFromVideoUrl`                | The [frame loop](../bindings/javascript/README.md#recorded-video) on that `<video>`                                                         |
-| `decodeOnceFromVideoDevice` and other `decodeOnce*`           | `CameraScanner`; call `camera.stop()` in `onScan` after the first non-empty result                                                          |
-| `decodeFromImageElement`, `decodeFromCanvas`                  | `await scanner.scan(img)` or `scanner.scan(canvas)`                                                                                         |
-| `BrowserCodeReader.listVideoInputDevices()`                   | `CameraScanner.cameras()`, after `start()` so labels are visible ([camera picker](../bindings/javascript/README.md#camera-picker-and-zoom)) |
-| `BrowserCodeReader.mediaStreamSetTorch(track, on)`            | `camera.setTorch(on)`                                                                                                                       |
-| `controls.stop()`, `BrowserCodeReader.releaseAllStreams()`    | `camera.stop()`; `scanner.dispose()` stops the worker                                                                                       |
+| @zxing/browser                                                | Tapirscan                                                                                                            |
+| ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `decodeFromConstraints({ video: { facingMode } }, video, cb)` | `camera.start({ facingMode })`; other constraints go in the `constraints` option                                     |
+| `decodeFromStream(stream, video, cb)`                         | `video.srcObject = stream`, then a [frame loop](CAMERA.md#recorded-video)                                            |
+| `decodeFromVideoElement`, `decodeFromVideoUrl`                | The [frame loop](CAMERA.md#recorded-video) on that `<video>`                                                         |
+| `decodeOnceFromVideoDevice` and other `decodeOnce*`           | `CameraScanner`; call `camera.stop()` in `onScan` after the first non-empty result                                   |
+| `decodeFromImageElement`, `decodeFromCanvas`                  | `await scanner.scan(img)` or `scanner.scan(canvas)`                                                                  |
+| `BrowserCodeReader.listVideoInputDevices()`                   | `CameraScanner.cameras()`, after `start()` so labels are visible ([camera picker](CAMERA.md#camera-picker-and-zoom)) |
+| `BrowserCodeReader.mediaStreamSetTorch(track, on)`            | `camera.setTorch(on)`                                                                                                |
+| `controls.stop()`, `BrowserCodeReader.releaseAllStreams()`    | `camera.stop()`; `scanner.dispose()` stops the worker                                                                |
 
 ```js
 // decodeOnceFromVideoDevice: resolve with the first read
@@ -296,9 +296,9 @@ const first = await new Promise((resolve, reject) => {
 | `CHARACTER_SET`, `PURE_BARCODE`            | None; `payloadBytes` gives 2D bytes for your own decoding                                                                                                                                       |
 
 **Drawing and regions.** ZXing-JS result points become `polygon`; to draw it over
-the video, see [drawing results](../bindings/javascript/README.md#drawing-results-over-the-video).
+the video, see [drawing results](CAMERA.md#drawing-results-over-the-video).
 To scan part of each frame, pass `region` as in
-[scanning a region](../bindings/javascript/README.md#scanning-a-region).
+[scanning a region](CAMERA.md#scanning-a-region).
 
 ## Python camera or video
 

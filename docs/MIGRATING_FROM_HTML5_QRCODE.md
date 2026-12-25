@@ -90,27 +90,27 @@ await camera.start(); // rejects without permission or camera
 camera.stop();
 ```
 
-| html5-qrcode                                                                 | Tapirscan                                                                                                              |
-| ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `new Html5Qrcode(elementId)`                                                 | `new CameraScanner(video, scanner, options)` with your own `<video>`                                                   |
-| `start(cameraId, …)`                                                         | `start({ deviceId })`                                                                                                  |
-| `start({ facingMode: "environment" }, …)`                                    | `start()` (back camera preferred) or `start({ facingMode: "user" })`                                                   |
-| `fps`                                                                        | `scanInterval` in milliseconds (`fps: 10` → `scanInterval: 100`); default: the next frame once a scan finishes         |
-| `qrbox`                                                                      | `region`; see [scan region](#qrbox-scan-region)                                                                        |
-| `aspectRatio`, `videoConstraints`                                            | `constraints` option, for example `{ aspectRatio: 1 }`; the default ideal size is 1280×720                             |
-| `disableFlip`                                                                | None; mirrored QR Code, Data Matrix and Aztec symbols are read automatically                                           |
-| success callback                                                             | `onScan`, when `barcodes.length > 0`                                                                                   |
-| error callback per frame                                                     | `onScan` with empty `barcodes`; delete "No MultiFormat Readers" handling                                               |
-| `start()` rejection                                                          | `start()` rejection; later failures call `onError`                                                                     |
-| `stop()`, `clear()`                                                          | `camera.stop()`; remove your elements yourself. `scanner.dispose()` when done                                          |
-| `pause()` / `resume()`                                                       | `video.pause()` / `video.play()` pauses scanning with the camera open; `camera.stop()` / `camera.start()` releases it  |
-| `getState()`, `isScanning`                                                   | `camera.running`                                                                                                       |
-| `Html5Qrcode.getCameras()` (`{ id, label }`)                                 | `CameraScanner.cameras()` (`MediaDeviceInfo`: `deviceId`, `label`)                                                     |
-| `applyVideoConstraints`, `getRunningTrackSettings`                           | `camera.track.applyConstraints(…)`, `camera.track.getSettings()`                                                       |
-| torch via `applyVideoConstraints`                                            | `camera.torchAvailable`, `await camera.setTorch(true)`                                                                 |
-| zoom via `applyVideoConstraints`                                             | `camera.track.applyConstraints(…)` ([camera picker and zoom](../bindings/javascript/README.md#camera-picker-and-zoom)) |
-| `rememberLastUsedCamera`, `showTorchButtonIfSupported`, `supportedScanTypes` | Your own controls; see [the full page](#replacing-html5qrcodescanner)                                                  |
-| `useBarCodeDetectorIfSupported`                                              | None; the same WebAssembly reader runs in every browser                                                                |
+| html5-qrcode                                                                 | Tapirscan                                                                                                             |
+| ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `new Html5Qrcode(elementId)`                                                 | `new CameraScanner(video, scanner, options)` with your own `<video>`                                                  |
+| `start(cameraId, …)`                                                         | `start({ deviceId })`                                                                                                 |
+| `start({ facingMode: "environment" }, …)`                                    | `start()` (back camera preferred) or `start({ facingMode: "user" })`                                                  |
+| `fps`                                                                        | `scanInterval` in milliseconds (`fps: 10` → `scanInterval: 100`); default: the next frame once a scan finishes        |
+| `qrbox`                                                                      | `region`; see [scan region](#qrbox-scan-region)                                                                       |
+| `aspectRatio`, `videoConstraints`                                            | `constraints` option, for example `{ aspectRatio: 1 }`; the default ideal size is 1280×720                            |
+| `disableFlip`                                                                | None; mirrored QR Code, Data Matrix and Aztec symbols are read automatically                                          |
+| success callback                                                             | `onScan`, when `barcodes.length > 0`                                                                                  |
+| error callback per frame                                                     | `onScan` with empty `barcodes`; delete "No MultiFormat Readers" handling                                              |
+| `start()` rejection                                                          | `start()` rejection; later failures call `onError`                                                                    |
+| `stop()`, `clear()`                                                          | `camera.stop()`; remove your elements yourself. `scanner.dispose()` when done                                         |
+| `pause()` / `resume()`                                                       | `video.pause()` / `video.play()` pauses scanning with the camera open; `camera.stop()` / `camera.start()` releases it |
+| `getState()`, `isScanning`                                                   | `camera.running`                                                                                                      |
+| `Html5Qrcode.getCameras()` (`{ id, label }`)                                 | `CameraScanner.cameras()` (`MediaDeviceInfo`: `deviceId`, `label`)                                                    |
+| `applyVideoConstraints`, `getRunningTrackSettings`                           | `camera.track.applyConstraints(…)`, `camera.track.getSettings()`                                                      |
+| torch via `applyVideoConstraints`                                            | `camera.torchAvailable`, `await camera.setTorch(true)`                                                                |
+| zoom via `applyVideoConstraints`                                             | `camera.track.applyConstraints(…)` ([camera picker and zoom](CAMERA.md#camera-picker-and-zoom))                       |
+| `rememberLastUsedCamera`, `showTorchButtonIfSupported`, `supportedScanTypes` | Your own controls; see [the full page](#replacing-html5qrcodescanner)                                                 |
+| `useBarCodeDetectorIfSupported`                                              | None; the same WebAssembly reader runs in every browser                                                               |
 
 To stop after the first code, as many html5-qrcode apps do in the success
 callback:
@@ -260,4 +260,4 @@ runs in a worker, so the page stays responsive.
 
 `polygon` is in frame pixels. A canvas laid over the video with the frame's size
 needs no conversion; see
-[drawing results over the video](../bindings/javascript/README.md#drawing-results-over-the-video).
+[drawing results over the video](CAMERA.md#drawing-results-over-the-video).

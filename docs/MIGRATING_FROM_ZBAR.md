@@ -73,12 +73,12 @@ Decode image files first; filenames and JPEG/PNG bytes are not inputs.
 
 Live camera: `new CameraScanner(video, scanner, { onScan, onError })` from
 `tapirscan/camera` (preview), then `start()` and `stop()`, replaces the frame loop
-([camera scanning](../bindings/javascript/README.md#camera-scanning); CSP and
+([camera scanning](CAMERA.md); CSP and
 hosting in [browser deployment](BROWSER_DEPLOYMENT.md)). The JavaScript guide
-also shows [drawing results over the video](../bindings/javascript/README.md#drawing-results-over-the-video),
-[scanning a region](../bindings/javascript/README.md#scanning-a-region), a
-[camera picker](../bindings/javascript/README.md#camera-picker-and-zoom) and
-[recorded video](../bindings/javascript/README.md#recorded-video).
+also shows [drawing results over the video](CAMERA.md#drawing-results-over-the-video),
+[scanning a region](CAMERA.md#scanning-a-region), a
+[camera picker](CAMERA.md#camera-picker-and-zoom) and
+[recorded video](CAMERA.md#recorded-video).
 
 **`zbarcam`:** loop over `cv2.VideoCapture` frames (camera or video file) with
 one reused scanner; see the [Python OpenCV loop](../bindings/python/README.md#opencv).
