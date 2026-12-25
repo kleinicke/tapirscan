@@ -197,7 +197,7 @@ fn large_modules_on_a_compressed_row_pitch() {
         );
         read += usize::from(found.iter().any(|b| b.text.as_bytes() == data));
     }
-    // 12 of 12 when written; 3 without the averaged copy.
+    // 12 of 12 when written; 3 with one sample in each module.
     assert!(read >= 11, "{read}/{total}");
 }
 

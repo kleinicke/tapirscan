@@ -274,6 +274,9 @@ const REFINE_LEVELS: [(f32, f32); 5] = [
     (f32::INFINITY, 4.),
     (f32::INFINITY, 8.),
 ];
+/// Pixels per module from which [`refine`] samples two places of each module, and those in modules.
+const LARGE_PITCH: f32 = 6.;
+const LARGE_SPOT: [[f32; 2]; 2] = [[-0.15; 2], [0.15; 2]];
 /// Spread evaluations a refinement may spend.
 const REFINE_EVALUATIONS: usize = 400;
 /// The refinement starts of a frame: bullseye center and linear part of the finder
@@ -320,12 +323,18 @@ fn corrected(finder: &[f32; 6], correction: &[f32; 8]) -> [f32; 8] {
     let [m3, m4, m5] = row(finder[3], finder[4], finder[5]);
     [m0, m1, m2, m3, m4, m5, gx, gy]
 }
-/// Variance of the gray samples at the module centers `cells` under `map`, or `None` off
-/// the frame. Samples that hit module centers rather than their edges spread most.
-fn spread(image: Gray<'_>, map: &[f32; 8], cells: &[[f32; 2]]) -> Option<f64> {
+/// Variance of the gray samples at the module centers `cells` under `map`, each the mean of a
+/// `spot` around it, or `None` off the frame. Samples that hit module centers rather than their
+/// edges spread most.
+fn spread(image: Gray<'_>, map: &[f32; 8], cells: &[[f32; 2]], spot: &[[f32; 2]]) -> Option<f64> {
     let (mut count, mut sum, mut squares) = (0f64, 0f64, 0f64);
+    let share = 1. / usize_f32(spot.len());
     for &[u, v] in cells {
-        let value = f64::from(image.projected(map, u, v)?);
+        let mut value = 0.;
+        for [x, y] in spot {
+            value += image.projected(map, u + x, v + y)?;
+        }
+        let value = f64::from(value * share);
         count += 1.;
         sum += value;
         squares += value * value;
@@ -334,7 +343,8 @@ fn spread(image: Gray<'_>, map: &[f32; 8], cells: &[[f32; 2]]) -> Option<f64> {
 }
 /// The finder transform `t` corrected to the module centers of a blurred symbol, whose
 /// thresholded ring edges place the affine fit off by a fraction of a module: steps
-/// of the corrections that raise [`spread`], from coarse to fine.
+/// of the corrections that raise [`spread`], from coarse to fine. The inside of large sharp modules
+/// is flat: one sample there does not tell which way the edges are nearer.
 fn refine(image: Gray<'_>, finder: &[f32; 6]) -> Option<[f32; 8]> {
     let mut correction = [0f32; 8];
     let mut evaluations = 0;
@@ -345,10 +355,16 @@ fn refine(image: Gray<'_>, finder: &[f32; 6]) -> Option<[f32; 8]> {
     let mut cells: Vec<[f32; 2]> = data.map(|(i, _)| cell(i)).collect();
     // The modules near the bullseye first.
     cells.sort_by(|a, b| a[0].hypot(a[1]).total_cmp(&b[0].hypot(b[1])));
+    let is_large = finder[0].hypot(finder[3]) >= LARGE_PITCH;
+    let spot = if is_large {
+        &LARGE_SPOT[..]
+    } else {
+        &[[0.; 2]]
+    };
     for (radius, divisor) in REFINE_LEVELS {
         let cells = &cells[..cells.partition_point(|[u, v]| u.hypot(*v) <= radius)];
         let steps = REFINE_STEPS.map(|step| step / divisor);
-        let mut best = spread(image, &corrected(finder, &correction), cells)?;
+        let mut best = spread(image, &corrected(finder, &correction), cells, spot)?;
         let mut improved = true;
         while improved && evaluations < REFINE_EVALUATIONS {
             improved = false;
@@ -357,7 +373,7 @@ fn refine(image: Gray<'_>, finder: &[f32; 6]) -> Option<[f32; 8]> {
                     let mut trial = correction;
                     trial[k] += sign * step;
                     evaluations += 1;
-                    if let Some(value) = spread(image, &corrected(finder, &trial), cells)
+                    if let Some(value) = spread(image, &corrected(finder, &trial), cells, spot)
                         .filter(|&value| value > best)
                     {
                         (best, correction, improved) = (value, trial, true);
