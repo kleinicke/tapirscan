@@ -10,19 +10,14 @@ const BLOCK: usize = 16;
 /// not that of noise.
 const LEAST: f32 = 12.;
 
-/// The gray levels of `image` between the columns `left` and `right` and the rows `top` and
-/// `bottom`, stretched between the darkest and the lightest one around each pixel. Plain
-/// ground gets the middle one.
-pub(crate) fn evened(image: Gray<'_>, [left, top, right, bottom]: [usize; 4]) -> Vec<u8> {
-    let columns = (right - left).div_ceil(BLOCK);
-    let rows = |from: usize| {
-        let rows = image.data[from * image.width..].chunks_exact(image.width);
-        rows.map(|row| &row[left..right])
-    };
+/// The gray levels of `image`, stretched between the darkest and the lightest one around each
+/// pixel. Plain ground gets the middle one.
+pub(crate) fn evened(image: Gray<'_>) -> Vec<u8> {
+    let columns = image.width.div_ceil(BLOCK);
     let mut ranges = Vec::new();
-    for y in (top..bottom).step_by(BLOCK) {
+    for rows in image.data.chunks(BLOCK * image.width) {
         let mut range = vec![[u8::MAX, 0]; columns];
-        for row in rows(y).take(BLOCK.min(bottom - y)) {
+        for row in rows.chunks(image.width) {
             for ([dark, light], pixels) in range.iter_mut().zip(row.chunks(BLOCK)) {
                 *dark = pixels.iter().fold(*dark, |a, b| a.min(*b));
                 *light = pixels.iter().fold(*light, |a, b| a.max(*b));
@@ -44,8 +39,8 @@ pub(crate) fn evened(image: Gray<'_>, [left, top, right, bottom]: [usize; 4]) ->
     let part: [f32; BLOCK] = std::array::from_fn(|i| (usize_f32(i) + 0.5) / usize_f32(BLOCK));
     let between = |a: [f32; 2], b: [f32; 2], part: f32| [0, 1].map(|i| a[i] + (b[i] - a[i]) * part);
     let last = blocks.len() / columns - 1;
-    let mut out = Vec::with_capacity((right - left) * (bottom - top));
-    for (y, row) in rows(top).take(bottom - top).enumerate() {
+    let mut out = Vec::with_capacity(image.data.len());
+    for (y, row) in image.data.chunks(image.width).enumerate() {
         let y = y + BLOCK / 2;
         let above = &blocks[(y / BLOCK).saturating_sub(1) * columns..][..columns];
         let below = &blocks[(y / BLOCK).min(last) * columns..][..columns];
@@ -100,10 +95,10 @@ mod tests {
             f32_u8(if x / 4 % 2 == 0 { light } else { light * 0.6 })
         });
         let pixels = row.collect::<Vec<_>>().repeat(height);
-        let part = evened(Gray::new(&pixels, width, height), [40, 3, 380, 47]);
-        assert_eq!(part.len(), 340 * 44);
-        for (i, level) in part.iter().enumerate() {
-            let light = i % 340 / 4 % 2 == 0;
+        let even = evened(Gray::new(&pixels, width, height));
+        assert_eq!(even.len(), pixels.len());
+        for (i, level) in even.iter().enumerate() {
+            let light = i % width / 4 % 2 == 0;
             assert!(
                 if light { *level > 160 } else { *level < 90 },
                 "{i}: {level}"
@@ -115,7 +110,7 @@ mod tests {
     fn plain_images_of_any_size_get_the_middle_level() {
         for (width, height) in [(1, 1), (3, 40), (17, 7), (16, 33)] {
             let pixels = vec![100; width * height];
-            let even = evened(Gray::new(&pixels, width, height), [0, 0, width, height]);
+            let even = evened(Gray::new(&pixels, width, height));
             assert_eq!(even, vec![127; width * height], "{width} x {height}");
         }
     }

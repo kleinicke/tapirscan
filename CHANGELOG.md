@@ -28,8 +28,10 @@
   with the EAN and UPC formats alone about 10 % less. In return, it can miss a second code that
   is soft and faint and stands beside one that it reads.
 - EAN and UPC codes on bent or creased packages, under glare, behind plastic, in little light
-  and with one damaged digit are read more often: on 6,175 test photos, Medium reads 4,978
+  and with one damaged digit are read more often: on 6,175 test photos, Medium reads 4,980
   instead of 4,940, without a new wrong number.
+- Large bar codes in worn print, with specks and scratches in the bars, are read more often: of
+  168 drawn ones, Medium reads 131 instead of 62.
 - Small, blurred bar codes in uneven light are read more often: of 1,080 drawn Code 128, Code 93
   and Telepen codes, Medium reads 678 instead of 613. Blurred Code 93 codes with control
   characters and blurred Matrix 25 numbers of two and three digits are read too. A part of a

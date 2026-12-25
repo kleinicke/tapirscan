@@ -1,16 +1,16 @@
 //! Ordered, bounded recovery of linear symbols inside localized source regions.
 use super::{
-    BOXED_LINEAR, Found, SHORT_RETAIL, is_label_sheet_sized, is_large_frame, is_linear_read,
-    requested,
+    BOXED_LINEAR, Found, SHORT_RETAIL, averaged_pixels, is_label_sheet_sized, is_large_frame,
+    is_linear_read, requested,
 };
 use crate::Format;
 use crate::multiformat::formats::{
     CODABAR, CODE11, DATALOGIC25, IATA25, INDUSTRIAL25, ITF, LINEAR_MASK, MATRIX25, MSI_PLESSEY,
     PHARMACODE, RETAIL_MASK, TELEPEN_NUMERIC, UPCE,
 };
-use crate::multiformat::numeric::{f64_f32, usize_f64};
+use crate::multiformat::numeric::{f64_f32, f64_usize, usize_f64};
 use crate::multiformat::{fast_profile, stripes};
-use crate::scanner::geometry::overlap_quads;
+use crate::scanner::geometry::{distance, overlap_quads};
 use crate::scanner::pipeline::Voted;
 use crate::scanner::read::Read;
 use crate::scanner::segment_voting;
@@ -163,44 +163,75 @@ fn read_box(
     read_boxes(image, &[best], mask, FINE_ITF_DIGITS, &[], missed, sampler)
 }
 
-/// Most pixels of a box and its surroundings that get even light.
-const MOST_EVENED: usize = 1 << 19;
-
-/// The [`read_box`] of the part of the image around the box, with even light. That also
-/// brings out what covers a code, and only the check digit or the fixed shapes of the
-/// characters tell the numbers made up there: ITF and Codabar have neither.
-fn read_evened(
+/// The [`read_box`] of a copy of the part of the image around the box that `change` makes of
+/// that part and its size, with the size of the copy.
+fn read_copy(
     image: Gray<'_>,
     mut best: Proposal,
     mask: u64,
     sampler: &mut fast_profile::Sampler,
+    change: impl FnOnce(Vec<u8>, [usize; 2]) -> ([usize; 2], Vec<u8>),
 ) -> Vec<Read> {
     let quad = best.polygon.map(|corner| corner.map(f64_f32));
-    let Some(part) = signal_recovery::crop_bounds(&quad, image.width, image.height) else {
+    let Some([left, top, right, bottom]) =
+        signal_recovery::crop_bounds(&quad, image.width, image.height)
+    else {
         return Vec::new();
     };
-    let [left, top, right, bottom] = part;
-    if (right - left) * (bottom - top) > MOST_EVENED {
-        return Vec::new();
-    }
+    let size = [right - left, bottom - top];
+    let rows = image.data[top * image.width..bottom * image.width].chunks_exact(image.width);
+    let part: Vec<_> = rows.map(|row| &row[left..right]).collect();
+    let (out, copy) = change(part.concat(), size);
     let origin = [left, top].map(usize_f64);
-    let levels = even_light::evened(image, part);
-    let even = Gray::new(&levels, right - left, bottom - top);
-    best.polygon = best.polygon.map(|[x, y]| [x - origin[0], y - origin[1]]);
-    let mut reads = read_box(
-        even,
-        best,
-        true,
-        mask & !(ITF | CODABAR),
-        &mut Vec::new(),
-        sampler,
-    );
+    let scale = [0, 1].map(|i| usize_f64(size[i]) / usize_f64(out[i]));
+    for corner in &mut best.polygon {
+        *corner = [0, 1].map(|i| (corner[i] - origin[i]) / scale[i]);
+    }
+    let copy = Gray::new(&copy, out[0], out[1]);
+    let mut reads = read_box(copy, best, true, mask, &mut Vec::new(), sampler);
     for read in &mut reads {
         for corner in read.sources.iter_mut().chain([&mut read.polygon]).flatten() {
-            *corner = [corner[0] + origin[0], corner[1] + origin[1]];
+            *corner = [0, 1].map(|i| corner[i] * scale[i] + origin[i]);
         }
     }
     reads
+}
+
+/// The [`read_box`] of a copy with even light. That also brings out what covers a code, and
+/// only the check digit or the fixed shapes of the characters tell the numbers made up there:
+/// ITF and Codabar have neither.
+fn read_evened(
+    image: Gray<'_>,
+    best: Proposal,
+    mask: u64,
+    sampler: &mut fast_profile::Sampler,
+) -> Vec<Read> {
+    let mask = mask & !(ITF | CODABAR);
+    read_copy(image, best, mask, sampler, |part, size| {
+        (size, even_light::evened(Gray::new(&part, size[0], size[1])))
+    })
+}
+
+/// How many pixels become one where a box is larger than it needs to be: a module of an EAN-13
+/// as long keeps 3.5 pixels.
+fn reduction(best: &Proposal) -> usize {
+    let module = distance(best.polygon[0], best.polygon[1]) / 95.;
+    f64_usize(module / 3.5).clamp(1, 4)
+}
+
+/// The [`read_box`] of a copy reduced by `factor`. In a large symbol, a line of pixels takes
+/// specks and scratches of worn print for bars and spaces; a pixel of the copy is the mean of
+/// several.
+fn read_reduced(
+    image: Gray<'_>,
+    best: Proposal,
+    factor: usize,
+    mask: u64,
+    sampler: &mut fast_profile::Sampler,
+) -> Vec<Read> {
+    read_copy(image, best, mask, sampler, |part, size| {
+        averaged_pixels(&part, size, size[0].max(size[1]) / factor)
+    })
 }
 
 /// The number of different values among `reads`.
@@ -266,8 +297,9 @@ impl Scanner {
     /// The last pass over a frame in which nothing at all was read: the best box of a vote that
     /// counts faint edges as well, then the best ones of a vote on a finer raster, which a
     /// sheet of small symbols needs, or in a small frame of one for low symbols. Each goes on
-    /// while its boxes read. The first box without a read is also read with even light. The gray
-    /// levels of the boxes `tried` read no retail symbol before.
+    /// while its boxes read. One box of the frame gets a changed copy: the first large one is read
+    /// from a reduced copy only, or a smaller one before it that does not read also with even
+    /// light. The gray levels of the boxes `tried` read no retail symbol before.
     pub(super) fn look_again(
         &mut self,
         image: Gray<'_>,
@@ -293,17 +325,21 @@ impl Scanner {
         let mut profiles = std::mem::take(&mut self.fast_profiles);
         let reads = profiles.with_source_cache(image, |sampler| {
             let mut reads = Vec::new();
-            let mut uneven = true;
+            let mut copy = true;
             for (vote, misses, formats) in VOTES {
                 let mask = mask & formats;
                 let boxes = vote(image).into_iter().filter(printed);
                 read_open(boxes, misses, first_only, &mut reads, |best| {
+                    let factor = reduction(&best);
+                    if factor > 1 && std::mem::take(&mut copy) {
+                        return read_reduced(image, best, factor, mask, sampler);
+                    }
                     let known = tried
                         .iter()
                         .any(|old| pipeline::same_box(old, &best.polygon));
                     let mut found =
                         read_box(image, best, !known, mask, &mut self.gray_misses, sampler);
-                    if found.is_empty() && std::mem::take(&mut uneven) {
+                    if found.is_empty() && std::mem::take(&mut copy) {
                         found = read_evened(image, best, mask, sampler);
                     }
                     found
@@ -489,25 +525,28 @@ mod inside_fraction_tests {
 }
 
 #[cfg(test)]
-mod read_evened_tests {
+mod read_copy_tests {
     use super::*;
     use crate::multiformat::gray_ean::encode;
     use crate::multiformat::numeric::f64_u8;
 
-    /// A symbol away from the image's corner, in a light that falls to a tenth along it.
-    #[test]
-    fn reads_get_their_place_in_the_image() {
+    /// Read a symbol of `module` pixels per module away from the image's corner, whose places
+    /// have the gray levels that `level` gives for them and whether they lie on a bar.
+    fn check(
+        module: usize,
+        level: impl Fn([usize; 2], bool) -> f64,
+        read: impl Fn(Gray<'_>, Proposal, &mut fast_profile::Sampler) -> Vec<Read>,
+    ) {
         let bars = encode(&[4, 0, 0, 3, 9, 9, 4, 1, 5, 5, 4, 8, 6]);
-        let (width, height) = (600, 260);
-        let [left, top, right, bottom] = [170, 90, 170 + 3 * 95, 190];
+        let (width, height) = (200 * module, 87 * module);
+        let [left, top, right, bottom] = [57, 30, 57 + 95, 63].map(|at| at * module);
         let pixels: Vec<u8> = (0..width * height)
             .map(|at| {
                 let [x, y] = [at % width, at / width];
                 let bar = (top..bottom).contains(&y)
                     && (left..right).contains(&x)
-                    && bars[(x - left) / 3] > 0.5;
-                let light = 250. * 0.1_f64.powf(usize_f64(x) / usize_f64(width));
-                f64_u8(if bar { light * 0.5 } else { light })
+                    && bars[(x - left) / module] > 0.5;
+                f64_u8(level([x, y], bar))
             })
             .collect();
         let edges = [left, top, right, bottom].map(usize_f64);
@@ -515,12 +554,43 @@ mod read_evened_tests {
         let image = Gray::new(&pixels, width, height);
         let best = Proposal { polygon, score: 1. };
         let mut sampler = fast_profile::Sampler::default();
-        let reads = read_evened(image, best, RETAIL_MASK, &mut sampler);
+        let missed = read_box(
+            image,
+            best,
+            true,
+            RETAIL_MASK,
+            &mut Vec::new(),
+            &mut sampler,
+        );
+        assert_eq!(missed.len(), 0);
+        let reads = read(image, best, &mut sampler);
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, "4003994155486");
         for (corner, drawn) in reads[0].polygon.iter().zip(polygon) {
-            let away = [0, 1].map(|i| (corner[i] - drawn[i]).abs());
-            assert!(away[0] < 6. && away[1] < 12., "{:?}", reads[0].polygon);
+            let away = [0, 1].map(|i| (corner[i] - drawn[i]).abs() / usize_f64(module));
+            assert!(away[0] < 2. && away[1] < 4., "{:?}", reads[0].polygon);
         }
+    }
+
+    #[test]
+    fn light_that_falls_along_a_symbol_is_evened() {
+        let level = |[x, _]: [usize; 2], bar| {
+            let light = 250. * 0.01_f64.powf(usize_f64(x) / 600.);
+            if bar { light * 0.5 } else { light }
+        };
+        check(3, level, |image, best, sampler| {
+            read_evened(image, best, RETAIL_MASK, sampler)
+        });
+    }
+
+    #[test]
+    fn a_large_symbol_with_specks_in_its_bars_is_reduced() {
+        // Every third block of two by two pixels, by a hash of its place.
+        let speck = |[x, y]: [usize; 2]| (x / 2 * 7919 + y / 2 * 104_729) % 1009 % 3 == 0;
+        let level = |at, bar| if bar && !speck(at) { 40. } else { 220. };
+        check(14, level, |image, best, sampler| {
+            assert_eq!(reduction(&best), 4);
+            read_reduced(image, best, 4, RETAIL_MASK, sampler)
+        });
     }
 }
