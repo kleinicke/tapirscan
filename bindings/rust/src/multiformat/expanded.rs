@@ -599,6 +599,11 @@ pub(crate) mod tests {
     use crate::multiformat::linear_geometry;
 
     #[test]
+    fn characters_have_all_values() {
+        assert_eq!(characters().all::<8>().count(), 4096);
+    }
+
+    #[test]
     fn separator_state_legacy_fixture() {
         // Extracted codewords from upstream rssexpanded-3/108.png, with
         // expected GS1 text from its independent upstream annotation.

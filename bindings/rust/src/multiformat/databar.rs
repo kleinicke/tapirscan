@@ -285,6 +285,14 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn characters_have_all_values() {
+        assert_eq!(
+            characters().each_ref().map(|kind| kind.all::<8>().count()),
+            [2841, 1597]
+        );
+    }
+
+    #[test]
     fn characters_are_at_the_pitch_of_the_finder() {
         let [left, right] = halves_of([100, 200, 300, 400]);
         let row = [&left[..22], &right[2..]].concat();
