@@ -154,6 +154,11 @@ pub(crate) struct LineFit {
     /// Sum of squared row deviations from the mean row; the slope is 0 without spread.
     pub spread: f32,
 }
+impl LineFit {
+    pub fn at(&self, y: f32) -> f32 {
+        self.intercept + self.slope * y
+    }
+}
 
 /// Fit `x` against `y` by least squares around the point means.
 pub(crate) fn fit_line(points: impl Iterator<Item = [f32; 2]> + Clone) -> LineFit {

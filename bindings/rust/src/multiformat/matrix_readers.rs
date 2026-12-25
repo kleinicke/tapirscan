@@ -191,7 +191,7 @@ pub fn read(
             (reads, limited)
         }
         Reader::MicroPdf417(stacked) => {
-            let (mut reads, limited) = micro_pdf417_detect::detect(
+            let mut reads = micro_pdf417_detect::detect(
                 image,
                 [width, height],
                 binary_images,
@@ -199,7 +199,7 @@ pub fn read(
                 stacked.composite,
             );
             reads.retain(|read| stacked.keeps(read));
-            (reads, limited)
+            (reads, false)
         }
         Reader::RmQrCode => qr_detect::rectangular::detect([width, height], binary_images, regions),
         Reader::Postal(formats) => postal::detect(
