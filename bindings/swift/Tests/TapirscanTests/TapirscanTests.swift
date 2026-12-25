@@ -344,7 +344,7 @@ final class TapirscanTests: XCTestCase {
             text: "", format: .qrCode,
             polygon: [Point(x: -3.5, y: -2), Point(x: 6.5, y: -2), Point(x: 6.5, y: 4), Point(x: -3.5, y: 4)],
             support: 1, payloadBytes: nil, eanAddOn: nil, gs1: nil, readerInitialization: nil,
-            structuredAppend: nil, codabarStartStop: nil, composite: nil)
+            structuredAppend: nil, codabarStartStop: nil, composite: nil, symbologyIdentifier: nil)
         XCTAssertEqual(barcode.rect, Rect(left: 0, top: 0, width: 7, height: 4))
     }
 
