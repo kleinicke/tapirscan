@@ -9,6 +9,7 @@ export type {
   Diagnostics,
   EanAddOnPolicy,
   Format,
+  FormatGroup,
   FormatSelection,
   Image,
   Mode,

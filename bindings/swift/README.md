@@ -44,11 +44,12 @@ created. `parallel: false` keeps each scan on the calling thread, for apps that
 already scan on several threads; `nil` uses the
 [process default](../../docs/PERFORMANCE.md#threads-and-servers).
 `Formats` is an option set of the `Format` cases with the presets `retail`,
-`common1D`, `common`, `linear`, `matrix` and `all`; all of them are generated from
+`common1D`, `common`, `linear`, `matrix`, `gs1` and `all`; all of them are generated from
 `config/formats.json`. A per-call `ScanOptions(formats:)` overrides the scanner's
 formats for that call only. Pass `ScanOptions(stopAfterFirst: true)` to return at most one accepted barcode.
 
-For example, `ScannerOptions(formats: .common)` selects the common group.
+For example, `ScannerOptions(formats: .common)` selects the common group and
+`[.gs1, .dotCode]` the GS1 formats and DotCode.
 See the [format and keyword-group matrix](../../docs/FORMATS.md#format-matrix)
 for group membership and opt-in formats.
 

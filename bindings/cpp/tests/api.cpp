@@ -70,6 +70,8 @@ int main() {
     // Formats above bit 31 survive the mask, the native call and the result.
     constexpr std::uint64_t rm4scc = std::uint64_t{1} << 32;
     static_assert(static_cast<std::uint64_t>(tapirscan::Format::Rm4scc) == rm4scc);
+    static_assert(tapirscan::Formats::gs1().contains(tapirscan::Format::Gs1Composite));
+    static_assert(!tapirscan::Formats::all().contains(tapirscan::Format::Gs1Composite));
     assert(tapirscan::to_string(tapirscan::Format::Rm4scc) == "RM4SCC");
     assert(tapirscan::Formats::from_bits(rm4scc | 1).bits() == (rm4scc | 1));
     assert(tapirscan::Formats(tapirscan::Format::Rm4scc).contains(tapirscan::Format::Rm4scc));

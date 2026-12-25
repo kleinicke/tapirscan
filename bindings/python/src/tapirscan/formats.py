@@ -9,6 +9,7 @@ from ._format_registry import (
     Format,
     common_formats,
     common_linear_formats,
+    gs1_formats,
     linear_formats,
     matrix_formats,
     retail_formats,
@@ -22,6 +23,7 @@ __all__ = [
     "common_formats",
     "common_linear_formats",
     "format_mask",
+    "gs1_formats",
     "linear_formats",
     "matrix_formats",
     "resolve_formats",
@@ -32,7 +34,7 @@ FormatSelection: TypeAlias = (
     Format
     | BarcodeFormat
     | Sequence[Format | BarcodeFormat]
-    | Literal["retail", "common1D", "common", "1D", "2D", "all"]
+    | Literal["retail", "common1D", "common", "1D", "2D", "gs1", "all"]
 )
 
 
@@ -51,6 +53,7 @@ def resolve_formats(formats: FormatSelection | None) -> tuple[Format, ...]:
             "common": common_formats,
             "1D": linear_formats,
             "2D": matrix_formats,
+            "gs1": gs1_formats,
             "all": (*linear_formats, *matrix_formats),
         }
         if formats not in presets:

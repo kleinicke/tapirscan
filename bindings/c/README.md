@@ -103,7 +103,8 @@ unless the process environment sets `TAPIRSCAN_THREADS` to `0` or `1`. It is
 zero, so a designated initializer that leaves `parallel` out keeps the default.
 
 Presets: `TAPIRSCAN_FORMATS_RETAIL`, `_COMMON_1D`, `_COMMON`, `_LINEAR`,
-`_MATRIX` and `_ALL`, from the generated `tapirscan_formats.h`. See
+`_MATRIX`, `_GS1` and `_ALL`, from the generated `tapirscan_formats.h`. Add formats
+to them, as in `TAPIRSCAN_FORMATS_GS1 | TAPIRSCAN_FORMAT_DOT_CODE`. See
 [format and keyword-group matrix](https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md#format-matrix).
 
 | Per-scan option | Default | Meaning                                                      |

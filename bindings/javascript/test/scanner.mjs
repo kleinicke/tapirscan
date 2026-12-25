@@ -5,7 +5,14 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Scanner, scan, retailFormats, commonFormats, commonLinearFormats } from "../dist/index.js";
+import {
+  Scanner,
+  scan,
+  retailFormats,
+  commonFormats,
+  commonLinearFormats,
+  gs1Formats,
+} from "../dist/index.js";
 const wasmFile = (mode) =>
   basename(fileURLToPath(import.meta.resolve(`tapirscan/wasm/${mode}.wasm`)));
 const loadWasm = async (url) => {
@@ -133,27 +140,33 @@ test("format presets and invalid format validation", async () => {
   assert.deepEqual(retailFormats, ["EAN13", "UPCA", "EAN8", "UPCE"]);
   assert.deepEqual(commonLinearFormats, [...retailFormats, "Code128", "Code39", "ITF"]);
   assert.deepEqual(commonFormats, [...commonLinearFormats, "QRCode", "DataMatrix"]);
-  for (const formats of ["retail", "common1D", "common", "1D", "2D", "all"]) {
+  for (const formats of ["retail", "common1D", "common", "1D", "2D", "gs1", "all"]) {
     const scanner = await Scanner.create({ formats });
     try {
       if (formats === "retail") assert.deepEqual(scanner.formats, retailFormats);
       if (formats === "common1D") assert.deepEqual(scanner.formats, commonLinearFormats);
       if (formats === "common") assert.deepEqual(scanner.formats, commonFormats);
+      if (formats === "gs1") assert.deepEqual(scanner.formats, gs1Formats);
       const result = scanner.inspect(fixture().image);
       assert.deepEqual(result.values, formats === "2D" ? [] : [fixture().text]);
     } finally {
       scanner.dispose();
     }
   }
-  await assert.rejects(
-    Scanner.create({
-      formats: "typo",
-      loadWasm: () => {
-        throw Error("must not load");
-      },
-    }),
-    /format/i,
-  );
+  const mixed = await Scanner.create({ formats: ["QRCode", "gs1", "DotCode"] });
+  assert.deepEqual(new Set(mixed.formats), new Set([...gs1Formats, "DotCode"]));
+  assert.equal(mixed.formats.length, gs1Formats.length + 1);
+  mixed.dispose();
+  for (const formats of ["typo", ["gs1", "typo"]])
+    await assert.rejects(
+      Scanner.create({
+        formats,
+        loadWasm: () => {
+          throw Error("must not load");
+        },
+      }),
+      /format or preset: typo/,
+    );
 });
 
 test("results are deeply immutable and survive subsequent scans and disposal", async () => {

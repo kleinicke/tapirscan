@@ -1,7 +1,7 @@
 pub(crate) use crate::Format;
 use crate::format::{
-    ALL_FORMATS_MASK, COMMON_LINEAR_MASK, COMMON_MASK, LINEAR_MASK, MATRIX_MASK, RETAIL_MASK,
-    SUPPORTED_MASK,
+    ALL_FORMATS_MASK, COMMON_LINEAR_MASK, COMMON_MASK, GS1_MASK, LINEAR_MASK, MATRIX_MASK,
+    RETAIL_MASK, SUPPORTED_MASK,
 };
 use crate::multiformat::numeric::usize_f64;
 use serde::{Deserialize, Serialize};
@@ -28,6 +28,8 @@ impl Formats {
     pub const LINEAR: Self = Self(LINEAR_MASK);
     /// QR Code, Data Matrix, PDF417, Aztec, `MaxiCode` and Micro QR.
     pub const MATRIX: Self = Self(MATRIX_MASK);
+    /// GS1's formats, with the opt-in GS1 Composite; add `DotCode` by name.
+    pub const GS1: Self = Self(GS1_MASK);
     /// Every format except the opt-in formats, which are selected by name.
     pub const ALL: Self = Self(ALL_FORMATS_MASK);
 }

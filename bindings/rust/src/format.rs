@@ -227,7 +227,8 @@ pub(crate) const COMMON_LINEAR_MASK: u64 = 127;
 pub(crate) const COMMON_MASK: u64 = 1_663;
 pub(crate) const LINEAR_MASK: u64 = 8_413_695;
 pub(crate) const MATRIX_MASK: u64 = 16_915_968;
+pub(crate) const GS1_MASK: u64 = 17_592_194_459_231;
 pub(crate) const ALL_FORMATS_MASK: u64 = LINEAR_MASK | MATRIX_MASK;
-/// Opt-in formats: selected only by name, never by a preset or `ALL`.
+/// Opt-in formats: selected by name, never by `ALL`; of the presets, only `GS1` has some.
 pub(crate) const OPT_IN_MASK: u64 = 70_368_718_749_696;
 pub(crate) const SUPPORTED_MASK: u64 = ALL_FORMATS_MASK | OPT_IN_MASK;

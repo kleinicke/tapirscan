@@ -633,6 +633,7 @@ class Images(unittest.TestCase):
             ("retail", barcode.retail_formats),
             ("common1D", barcode.common_linear_formats),
             ("common", barcode.common_formats),
+            ("gs1", barcode.gs1_formats),
         ):
             with Scanner(formats=preset, library_dir=LIBS) as scanner:
                 self.assertEqual(scanner.formats, expected)

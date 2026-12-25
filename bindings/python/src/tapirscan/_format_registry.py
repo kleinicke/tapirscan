@@ -119,7 +119,7 @@ FORMAT_BITS: dict[str, int] = {
     "DataBar": 8192,
     "DataBarExpanded": 16384,
     "MaxiCode": 131072,
-    # Opt-in: selected by name, in no preset.
+    # Opt-in: selected by name, in no preset but gs1_formats.
     "Code32": 262144,
     "PZN": 524288,
     "MSIPlessey": 1048576,
@@ -196,4 +196,18 @@ matrix_formats: tuple[Format, ...] = (
     "Aztec",
     "MaxiCode",
     "MicroQRCode",
+)
+gs1_formats: tuple[Format, ...] = (
+    "EAN13",
+    "UPCA",
+    "EAN8",
+    "UPCE",
+    "ITF",
+    "Code128",
+    "DataBar",
+    "DataBarExpanded",
+    "DataBarLimited",
+    "GS1Composite",
+    "DataMatrix",
+    "QRCode",
 )

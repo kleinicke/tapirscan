@@ -808,6 +808,11 @@ fn formats_above_bit_31_round_trip() {
     let formats = Formats::try_from(bit | Format::Ean13 as u64).unwrap();
     assert_eq!(formats, Format::Rm4scc | Format::Ean13);
     assert_ne!(Formats::ALL | Format::Rm4scc, Formats::ALL);
+    // Of the presets, only GS1 has an opt-in format.
+    assert_eq!(
+        Formats::GS1 | Formats::ALL,
+        Formats::ALL | Format::Gs1Composite
+    );
     assert_eq!(Format::Rm4scc.as_str(), "RM4SCC");
 }
 

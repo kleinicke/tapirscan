@@ -15,11 +15,12 @@ import { wasmSupported } from "./support.js";
 export {
   commonFormats,
   commonLinearFormats,
+  gs1Formats,
   linearFormats,
   matrixFormats,
   retailFormats,
 } from "./multiformat/formats.js";
-export type { Format, FormatSelection } from "./multiformat/formats.js";
+export type { Format, FormatGroup, FormatSelection } from "./multiformat/formats.js";
 export type { ContentKind } from "./content-kind.js";
 export { ScannerError } from "./rust-session.js";
 

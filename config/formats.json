@@ -168,7 +168,21 @@
       "DataBarExpanded",
       "DataBarLimited"
     ],
-    "2D": ["QRCode", "DataMatrix", "PDF417", "Aztec", "MaxiCode", "MicroQRCode"]
+    "2D": ["QRCode", "DataMatrix", "PDF417", "Aztec", "MaxiCode", "MicroQRCode"],
+    "gs1": [
+      "EAN13",
+      "UPCA",
+      "EAN8",
+      "UPCE",
+      "ITF",
+      "Code128",
+      "DataBar",
+      "DataBarExpanded",
+      "DataBarLimited",
+      "GS1Composite",
+      "DataMatrix",
+      "QRCode"
+    ]
   },
   "optIn": [
     "Code32",

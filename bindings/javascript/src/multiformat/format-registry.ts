@@ -90,3 +90,17 @@ export const matrixFormats: readonly Format[] = Object.freeze([
   "MaxiCode",
   "MicroQRCode",
 ]);
+export const gs1Formats: readonly Format[] = Object.freeze([
+  "EAN13",
+  "UPCA",
+  "EAN8",
+  "UPCE",
+  "ITF",
+  "Code128",
+  "DataBar",
+  "DataBarExpanded",
+  "DataBarLimited",
+  "GS1Composite",
+  "DataMatrix",
+  "QRCode",
+]);

@@ -111,6 +111,9 @@ public enum Format {
     /** QR Code, Data Matrix, PDF417, Aztec, MaxiCode and Micro QR. */
     public static final Set<Format> MATRIX =
         Collections.unmodifiableSet(EnumSet.of(QR_CODE, DATA_MATRIX, PDF417, AZTEC, MAXI_CODE, MICRO_QR_CODE));
+    /** GS1's formats, with the opt-in GS1 Composite; add DotCode by name. */
+    public static final Set<Format> GS1 =
+        Collections.unmodifiableSet(EnumSet.of(EAN13, UPCA, EAN8, UPCE, ITF, CODE128, DATA_BAR, DATA_BAR_EXPANDED, DATA_BAR_LIMITED, GS1_COMPOSITE, DATA_MATRIX, QR_CODE));
     /** Every format except the opt-in formats, which are selected by name. */
     public static final Set<Format> ALL =
         Collections.unmodifiableSet(EnumSet.of(EAN13, UPCA, EAN8, UPCE, CODE128, CODE39, ITF, CODABAR, CODE93, DATA_BAR, DATA_BAR_EXPANDED, DATA_BAR_LIMITED, QR_CODE, DATA_MATRIX, PDF417, AZTEC, MAXI_CODE, MICRO_QR_CODE));

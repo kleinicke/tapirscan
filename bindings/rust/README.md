@@ -102,7 +102,8 @@ field stops compiling when one is added.
 `TAPIRSCAN_THREADS` to `0` or `1`; results are identical either way, and
 WebAssembly ignores it.
 
-Presets: `Formats::RETAIL`, `COMMON_1D`, `COMMON`, `LINEAR`, `MATRIX`, `ALL`
+Presets: `Formats::RETAIL`, `COMMON_1D`, `COMMON`, `LINEAR`, `MATRIX`, `GS1`, `ALL`,
+also with other formats, such as `Formats::GS1 | Format::DotCode`
 (see [format and keyword-group matrix](https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md#format-matrix)). `Read` accepts a supplement when
 present; `Require` drops retail reads without one. Non-retail formats are
 unaffected.

@@ -225,6 +225,7 @@ final class TapirscanTests: XCTestCase {
         XCTAssertEqual(Formats.common.rawValue, TAPIRSCAN_FORMATS_COMMON)
         XCTAssertEqual(Formats.linear.rawValue, TAPIRSCAN_FORMATS_LINEAR)
         XCTAssertEqual(Formats.matrix.rawValue, TAPIRSCAN_FORMATS_MATRIX)
+        XCTAssertEqual(Formats.gs1.rawValue, TAPIRSCAN_FORMATS_GS1)
         XCTAssertEqual(Formats.all.rawValue, TAPIRSCAN_FORMATS_ALL)
         for format in Format.allCases {
             XCTAssertEqual(format.name, String(cString: tapirscan_format_name(format.rawValue)))

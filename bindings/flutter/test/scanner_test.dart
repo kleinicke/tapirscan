@@ -423,5 +423,6 @@ void main() {
       Format.ean8,
       Format.upcE,
     });
+    expect(Format.gs1.difference(Format.all), {Format.gs1Composite});
   });
 }

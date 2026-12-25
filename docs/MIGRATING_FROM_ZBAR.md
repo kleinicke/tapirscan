@@ -221,15 +221,15 @@ Select only expected formats and validate content instead.
 
 ## Configuration
 
-| ZBar                                                       | Tapirscan                                                                                                  |
-| ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `symbols=[...]`; `setConfig(NONE, ENABLE, 0)` plus enables | `formats=[...]` or a group (`retail`, `common1D`, `common`, `1D`, `2D`, `all`); unselected formats are off |
-| `ENABLE` for ISBN, EAN2, EAN5                              | [Supplement policy](#ean-2-and-ean-5-supplements); ISBN is a content kind of `EAN13`, not a format         |
-| `X_DENSITY`, `Y_DENSITY`                                   | None; choose a mode: Python `mode=`, browser `tapirscan/browser/<mode>`                                    |
-| `MIN_LEN`, `MAX_LEN`                                       | None; filter on `len(barcode.text)`                                                                        |
-| `ADD_CHECK`, `EMIT_CHECK`                                  | None; check digits are returned as read                                                                    |
-| `ASCII` (Code 39 full ASCII)                               | Select `Code39Extended` (opt-in)                                                                           |
-| `BINARY`                                                   | `payload_bytes`                                                                                            |
+| ZBar                                                       | Tapirscan                                                                                                         |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `symbols=[...]`; `setConfig(NONE, ENABLE, 0)` plus enables | `formats=[...]` or a group (`retail`, `common1D`, `common`, `1D`, `2D`, `gs1`, `all`); unselected formats are off |
+| `ENABLE` for ISBN, EAN2, EAN5                              | [Supplement policy](#ean-2-and-ean-5-supplements); ISBN is a content kind of `EAN13`, not a format                |
+| `X_DENSITY`, `Y_DENSITY`                                   | None; choose a mode: Python `mode=`, browser `tapirscan/browser/<mode>`                                           |
+| `MIN_LEN`, `MAX_LEN`                                       | None; filter on `len(barcode.text)`                                                                               |
+| `ADD_CHECK`, `EMIT_CHECK`                                  | None; check digits are returned as read                                                                           |
+| `ASCII` (Code 39 full ASCII)                               | Select `Code39Extended` (opt-in)                                                                                  |
+| `BINARY`                                                   | `payload_bytes`                                                                                                   |
 
 Use Medium for camera frames and photos, Low (`mode="low"`, `tapirscan/browser/low`) when
 codes are large and sharp and speed matters most, `"high"` for hard stills

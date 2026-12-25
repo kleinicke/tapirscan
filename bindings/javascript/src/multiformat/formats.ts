@@ -3,6 +3,7 @@ import {
   commonFormats,
   commonLinearFormats,
   formatBits,
+  gs1Formats,
   linearFormats,
   matrixFormats,
   retailFormats,
@@ -13,6 +14,7 @@ export {
   commonFormats,
   commonLinearFormats,
   formatBits,
+  gs1Formats,
   linearFormats,
   matrixFormats,
   retailFormats,
@@ -22,27 +24,29 @@ export {
 export function hasKey(object: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(object, key);
 }
-export type FormatSelection =
-  Format | readonly Format[] | "retail" | "common1D" | "common" | "1D" | "2D" | "all";
-export function resolveFormats(input?: readonly string[] | string): Format[] {
-  if (input === "retail") return [...retailFormats];
-  if (input === "common1D") return [...commonLinearFormats];
-  if (input === "common") return [...commonFormats];
-  if (input === "1D") return [...linearFormats];
-  if (input === "2D") return [...matrixFormats];
-  if (input === "all") return [...linearFormats, ...matrixFormats];
-  if (input === undefined) return [...commonFormats];
-  if (typeof input === "string") {
-    if (hasKey(formatBits, input)) return [input as Format];
-    throw new TypeError(`Unsupported barcode format or preset: ${input}`);
-  }
-  if (!Array.isArray(input) || input.length === 0)
+export type FormatGroup = "retail" | "common1D" | "common" | "1D" | "2D" | "gs1" | "all";
+/** A format, a group of formats, or a list of both. */
+export type FormatSelection = Format | FormatGroup | readonly (Format | FormatGroup)[];
+const formatGroups: Record<FormatGroup, readonly Format[]> = {
+  retail: retailFormats,
+  common1D: commonLinearFormats,
+  common: commonFormats,
+  "1D": linearFormats,
+  "2D": matrixFormats,
+  gs1: gs1Formats,
+  all: [...linearFormats, ...matrixFormats],
+};
+export function resolveFormats(input: readonly string[] | string = "common"): Format[] {
+  const names: readonly unknown[] = typeof input === "string" ? [input] : input;
+  if (!Array.isArray(names) || names.length === 0)
     throw new TypeError("Choose at least one barcode format.");
-  for (const value of input as readonly unknown[]) {
-    if (typeof value !== "string") throw new TypeError("Barcode format must be a string.");
-    if (!hasKey(formatBits, value)) throw new TypeError(`Unsupported barcode format: ${value}`);
-  }
-  return [...new Set(input)] as Format[];
+  const formats = names.flatMap((name) => {
+    if (typeof name !== "string") throw new TypeError("Barcode format must be a string.");
+    if (hasKey(formatGroups, name)) return formatGroups[name as FormatGroup];
+    if (hasKey(formatBits, name)) return [name as Format];
+    throw new TypeError(`Unsupported barcode format or preset: ${name}`);
+  });
+  return [...new Set(formats)];
 }
 /** Exact 64-bit mask as a number: format bits stay below 2^53, beyond 32-bit operators. */
 export function maskFor(formats: readonly Format[]): number {

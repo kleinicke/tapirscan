@@ -65,9 +65,15 @@ concurrently.
 results are identical either way. `null` is on unless the process environment sets
 `TAPIRSCAN_THREADS` to `0` or `1`.
 
-Presets: `Format.RETAIL`, `COMMON_1D`, `COMMON`, `LINEAR`, `MATRIX` and
+Presets: `Format.RETAIL`, `COMMON_1D`, `COMMON`, `LINEAR`, `MATRIX`, `GS1` and
 `ALL`. Set the supplement policy with `withEanAddOnPolicy`. See
 [format and keyword-group matrix](https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md#format-matrix).
+Add formats to a group with a set of your own:
+
+```java
+Set<Format> formats = EnumSet.of(Format.DOT_CODE);
+formats.addAll(Format.GS1);
+```
 
 | Per-scan option | Default            | Meaning                                                |
 | --------------- | ------------------ | ------------------------------------------------------ |

@@ -250,6 +250,8 @@ public struct Formats: OptionSet, Sendable {
     public static let linear: Formats = [.ean13, .upcA, .ean8, .upcE, .code128, .code39, .itf, .codabar, .code93, .dataBar, .dataBarExpanded, .dataBarLimited]
     /// QR Code, Data Matrix, PDF417, Aztec, MaxiCode and Micro QR.
     public static let matrix: Formats = [.qrCode, .dataMatrix, .pdf417, .aztec, .maxiCode, .microQrCode]
+    /// GS1's formats, with the opt-in GS1 Composite; add DotCode by name.
+    public static let gs1: Formats = [.ean13, .upcA, .ean8, .upcE, .itf, .code128, .dataBar, .dataBarExpanded, .dataBarLimited, .gs1Composite, .dataMatrix, .qrCode]
     /// Every format except the opt-in formats, which are selected by name.
     public static let all: Formats = [.ean13, .upcA, .ean8, .upcE, .code128, .code39, .itf, .codabar, .code93, .dataBar, .dataBarExpanded, .dataBarLimited, .qrCode, .dataMatrix, .pdf417, .aztec, .maxiCode, .microQrCode]
 }

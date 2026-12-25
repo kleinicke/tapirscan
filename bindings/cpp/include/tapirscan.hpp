@@ -95,6 +95,8 @@ public:
     static constexpr Formats linear() { return Formats(TAPIRSCAN_FORMATS_LINEAR); }
     /// QR Code, Data Matrix, PDF417, Aztec, MaxiCode and Micro QR.
     static constexpr Formats matrix() { return Formats(TAPIRSCAN_FORMATS_MATRIX); }
+    /// GS1's formats, with the opt-in GS1 Composite; add DotCode by name.
+    static constexpr Formats gs1() { return Formats(TAPIRSCAN_FORMATS_GS1); }
     /// Every format except the opt-in formats, which are selected by name.
     static constexpr Formats all() { return Formats(TAPIRSCAN_FORMATS_ALL); }
     /// A native TAPIRSCAN_FORMAT_* mask. Empty or unknown bits throw std::invalid_argument.

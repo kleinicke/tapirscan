@@ -9,6 +9,10 @@
   [table](docs/FORMATS.md#symbology-identifiers) lists the identifiers of all formats.
 - `parse_content` accepts a text behind any symbology identifier. Before, it knew five of the GS1
   ones, without the `]z1` of Aztec Codes, and found no web address behind `]Q1`.
+- `formats="gs1"` selects GS1's formats, with the opt-in GS1 Composite; add DotCode by name. Every
+  binding has the group, such as `gs1_formats` in Python and `Formats::GS1` in Rust. It does not
+  hide reads without GS1 data; the [format guide](docs/FORMATS.md#format-matrix) shows how to.
+- JavaScript: a list of formats can hold groups, as in `formats: ["gs1", "DotCode"]`.
 - Scans need much less work than in 1.8.1 while they read more codes. With `formats="all"` it is
   about 47 % less in Medium and 33 % in Low, with the EAN and UPC formats alone 59 % and 15 %
   (instructions for 146 test photos). Data Matrix alone needs less than half the work, and

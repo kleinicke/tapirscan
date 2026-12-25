@@ -59,6 +59,9 @@ export async function consumer(data: Uint8Array, imageData: ImageData) {
     // @ts-expect-error Creation formats remain immutable.
     formats[0] = "QRCode";
     await scan(imageData, { formats: ["EAN13"] });
+    await scan(imageData, { formats: ["gs1", "DotCode"] });
+    // @ts-expect-error Neither a format nor a group.
+    await scan(imageData, { formats: ["gs2"] });
     // @ts-expect-error Results are immutable, including nested coordinates.
     result.barcodes[0].polygon[0][0] = 0;
     // @ts-expect-error Derived values cannot drift through caller mutation.

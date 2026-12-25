@@ -39,6 +39,8 @@ def consumer(image: ImageInput, scanner: barcode.Scanner) -> None:
     scanner.scan(raw, formats=[qr, barcode.BarcodeFormat.EAN13])
     scanner.scan(raw, formats=[qr, "EAN13"])
     scanner.scan(raw, formats=(qr, "EAN13"))
+    scanner.scan(raw, formats=[*barcode.gs1_formats, "Aztec"])
+    scanner.scan(raw, formats="gs1")
     chosen = [barcode.BarcodeFormat.EAN13]
     scanner.scan(raw, formats=chosen)
     barcode.Scanner(formats=chosen)

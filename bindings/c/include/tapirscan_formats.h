@@ -52,7 +52,8 @@
 #define TAPIRSCAN_FORMATS_COMMON 1663ull /* Common linear formats plus QR Code and Data Matrix. */
 #define TAPIRSCAN_FORMATS_LINEAR 8413695ull /* All linear formats except the opt-in ones, including DataBar variants. */
 #define TAPIRSCAN_FORMATS_MATRIX 16915968ull /* QR Code, Data Matrix, PDF417, Aztec, MaxiCode and Micro QR. */
+#define TAPIRSCAN_FORMATS_GS1 17592194459231ull /* GS1's formats, with the opt-in GS1 Composite; add DotCode by name. */
 #define TAPIRSCAN_FORMATS_ALL 25329663ull /* Every format except the opt-in formats. */
-/* Opt-in formats (Code32, PZN, MSIPlessey, Industrial25, Pharmacode, Code39Extended, IATA25, Matrix25, Telepen, TelepenNumeric, MicroPDF417, RMQRCode, RM4SCC, KIX, AustraliaPost, JapanPost, IntelligentMail, HanXin, DotCode, Mailmark, Code11, KoreaPost, POSTNET, PLANET, GS1Composite, Datalogic25): selected only by name, never by a preset or ALL. */
+/* Opt-in formats (Code32, PZN, MSIPlessey, Industrial25, Pharmacode, Code39Extended, IATA25, Matrix25, Telepen, TelepenNumeric, MicroPDF417, RMQRCode, RM4SCC, KIX, AustraliaPost, JapanPost, IntelligentMail, HanXin, DotCode, Mailmark, Code11, KoreaPost, POSTNET, PLANET, GS1Composite, Datalogic25): selected by name, never by ALL; of the presets, only GS1 has some. */
 #define TAPIRSCAN_FORMATS_OPT_IN 70368718749696ull
 #endif

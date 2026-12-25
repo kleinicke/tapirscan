@@ -64,6 +64,11 @@ PRESETS = (
         "MATRIX",
         "QR Code, Data Matrix, PDF417, Aztec, MaxiCode and Micro QR.",
     ),
+    (
+        "gs1",
+        "GS1",
+        "GS1's formats, with the opt-in GS1 Composite; add DotCode by name.",
+    ),
 )
 
 
@@ -90,7 +95,7 @@ def validate_registry(registry: dict[str, Any]) -> None:  # noqa: C901
         msg = "Format bits must be unique"
         raise ValueError(msg)
     presets = registry["presets"]
-    if set(presets) != {"retail", "common1D", "common", "1D", "2D"}:
+    if set(presets) != {"retail", "common1D", "common", "1D", "2D", "gs1"}:
         msg = "Format presets must match the public selector names"
         raise ValueError(msg)
     for preset, members in presets.items():
@@ -233,8 +238,9 @@ pub(crate) const COMMON_LINEAR_MASK: u64 = {mask(registry, presets["common1D"]):
 pub(crate) const COMMON_MASK: u64 = {mask(registry, presets["common"]):_};
 pub(crate) const LINEAR_MASK: u64 = {mask(registry, presets["1D"]):_};
 pub(crate) const MATRIX_MASK: u64 = {mask(registry, presets["2D"]):_};
+pub(crate) const GS1_MASK: u64 = {mask(registry, presets["gs1"]):_};
 pub(crate) const ALL_FORMATS_MASK: u64 = LINEAR_MASK | MATRIX_MASK;
-/// Opt-in formats: selected only by name, never by a preset or `ALL`.
+/// Opt-in formats: selected by name, never by `ALL`; of the presets, only `GS1` has some.
 pub(crate) const OPT_IN_MASK: u64 = {mask(registry, registry["optIn"]):_};
 pub(crate) const SUPPORTED_MASK: u64 = ALL_FORMATS_MASK | OPT_IN_MASK;
 """
@@ -264,6 +270,7 @@ export const commonLinearFormats: readonly Format[] = {array("common1D")};
 export const commonFormats: readonly Format[] = {array("common")};
 export const linearFormats: readonly Format[] = {array("1D")};
 export const matrixFormats: readonly Format[] = {array("2D")};
+export const gs1Formats: readonly Format[] = {array("gs1")};
 """
 
 
@@ -275,7 +282,7 @@ def python_source(registry: dict[str, Any]) -> str:
     names = "\n".join(f'    "{name}",' for name, _, _, _ in formats)
     bits = "\n".join(
         (
-            "    # Opt-in: selected by name, in no preset.\n"
+            "    # Opt-in: selected by name, in no preset but gs1_formats.\n"
             if name == first_opt_in
             else ""
         )
@@ -317,6 +324,7 @@ common_linear_formats: tuple[Format, ...] = {preset("common1D")}
 common_formats: tuple[Format, ...] = {preset("common")}
 linear_formats: tuple[Format, ...] = {preset("1D")}
 matrix_formats: tuple[Format, ...] = {preset("2D")}
+gs1_formats: tuple[Format, ...] = {preset("gs1")}
 '''
 
 
@@ -371,7 +379,7 @@ def c_source(registry: dict[str, Any]) -> str:
 {formats}
 
 {presets}
-/* Opt-in formats ({", ".join(registry["optIn"])}): selected only by name, never by a preset or ALL. */
+/* Opt-in formats ({", ".join(registry["optIn"])}): selected by name, never by ALL; of the presets, only GS1 has some. */
 #define TAPIRSCAN_FORMATS_OPT_IN {opt_in}ull
 #endif
 """
@@ -477,6 +485,7 @@ SWIFT_PRESETS = {
     "COMMON": "common",
     "LINEAR": "linear",
     "MATRIX": "matrix",
+    "GS1": "gs1",
     "ALL": "all",
 }
 

@@ -14,7 +14,7 @@ Scanning, results and formats.
 
 **Exceptions:** `ScannerError`
 
-**Types and constants:** `ColorOrder`, `common_formats`, `common_linear_formats`, `ContentKind`, `EanAddOnPolicy`, `Format`, `FormatSelection`, `ImageInput`, `Layout`, `linear_formats`, `matrix_formats`, `Mode`, `retail_formats`, `ValueRange`
+**Types and constants:** `ColorOrder`, `common_formats`, `common_linear_formats`, `ContentKind`, `EanAddOnPolicy`, `Format`, `FormatSelection`, `gs1_formats`, `ImageInput`, `Layout`, `linear_formats`, `matrix_formats`, `Mode`, `retail_formats`, `ValueRange`
 
 ### tapirscan.inspect
 
@@ -612,7 +612,13 @@ Format: TypeAlias = Literal['EAN13', 'UPCA', 'EAN8', 'UPCE', 'Code128', 'Code39'
 ### tapirscan.FormatSelection
 
 ```python
-FormatSelection: TypeAlias = Format | BarcodeFormat | Sequence[Format | BarcodeFormat] | Literal['retail', 'common1D', 'common', '1D', '2D', 'all']
+FormatSelection: TypeAlias = Format | BarcodeFormat | Sequence[Format | BarcodeFormat] | Literal['retail', 'common1D', 'common', '1D', '2D', 'gs1', 'all']
+```
+
+### tapirscan.gs1_formats
+
+```python
+gs1_formats: tuple[Format, ...] = ('EAN13', 'UPCA', 'EAN8', 'UPCE', 'ITF', 'Code128', 'DataBar', 'DataBarExpanded', 'DataBarLimited', 'GS1Composite', 'DataMatrix', 'QRCode')
 ```
 
 ### tapirscan.ImageInput
