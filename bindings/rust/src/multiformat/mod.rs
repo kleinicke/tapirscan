@@ -54,6 +54,7 @@ mod module_fit;
 #[doc(hidden)]
 pub mod numeric;
 pub mod outline;
+mod paper;
 mod patches;
 pub mod pdf417;
 mod pdf417_tables;

@@ -12,7 +12,7 @@ use crate::multiformat::databar_tables::{EXPANDED_FINDERS, OMNI_FINDERS};
 use crate::multiformat::formats::{DATA_BAR, DATA_BAR_EXPANDED};
 use crate::multiformat::numeric::{f32_u8, f32_usize, usize_f32};
 use crate::multiformat::resample::cubic_weights;
-use crate::multiformat::{Detection, databar, expanded, linear, reverse_runs};
+use crate::multiformat::{Detection, databar, expanded, linear, paper, reverse_runs};
 use std::array::from_fn;
 use std::ops::Range;
 use std::sync::OnceLock;
@@ -23,7 +23,8 @@ pub(crate) mod tests;
 use patterns::{BLURS, Bank, FINDER, Family, centre, family};
 
 /// Samples of a row per pixel.
-const SCALE: f32 = 3.;
+const PIXEL: usize = 3;
+const SCALE: f32 = usize_f32(PIXEL);
 /// How far a sample may lie beyond the pixels around it, as a share of their contrast: the
 /// cubic surface overshoots at sharp edges, which would split wide elements.
 const RINGING: f32 = 0.2;
@@ -114,6 +115,21 @@ struct Row {
 }
 
 impl Row {
+    /// The row as if its paper were equally light all along.
+    fn levelled(mut self) -> Self {
+        let pixels = self.dark.iter().step_by(PIXEL);
+        let light: Vec<f32> = pixels.map(|dark| 255. - dark).collect();
+        // Eight of them are longer than a bar of nine modules of up to nine pixels in a row of half
+        // a symbol, which has at least 50.
+        let block = light.len().div_ceil(40).clamp(4, 10);
+        if let Some(gains) = paper::gains(&light, block, PIXEL * block) {
+            for (dark, gain) in self.dark.iter_mut().zip(gains) {
+                *dark = 255. - (255. - *dark) * gain;
+            }
+        }
+        self
+    }
+
     /// The edges between bars and spaces, where the row crosses the middle between a
     /// darkest and a lightest place, from its first to its last place, and whether it
     /// starts with a bar.
@@ -471,6 +487,8 @@ impl Symbols {
                 runs: &runs,
                 offsets: &offsets,
                 first_black,
+                // The margins of the runs are drawn: only dark symbols on a light ground.
+                light: false,
                 reverse,
                 length,
                 start: row.start,
@@ -544,15 +562,22 @@ fn sample(
             let near = |v: usize, i: usize, end: usize| (v + i).saturating_sub(1).min(end - 1);
             from_fn(|j| from_fn(|i| f32::from(gray[near(y, j, h) * w + near(x, i, w)])))
         };
-        let lines = pixels.iter().zip(down).map(|(line, down)| {
-            let line = line.iter().zip(across).map(|(v, across)| v * across);
-            down * line.sum::<f32>()
-        });
+        let mut columns = [0.; 4];
+        for (line, down) in pixels.iter().zip(down) {
+            for (sum, v) in columns.iter_mut().zip(line) {
+                *sum += v * down;
+            }
+        }
+        let light: f32 = columns
+            .iter()
+            .zip(across)
+            .map(|(v, across)| v * across)
+            .sum();
         let around = [pixels[1][1], pixels[1][2], pixels[2][1], pixels[2][2]];
         let low = around.into_iter().fold(f32::INFINITY, f32::min);
         let high = around.into_iter().fold(0., f32::max);
         let beyond = RINGING * (high - low);
-        let light = lines.sum::<f32>().clamp(low - beyond, high + beyond);
+        let light = light.clamp(low - beyond, high + beyond);
         (255. - light).clamp(0., 255.)
     });
     Row {
@@ -621,7 +646,7 @@ impl Rows<'_> {
         if end < start + FINDER {
             return Vec::new();
         }
-        let row = sample(self.gray, self.size, from, step, start..end);
+        let row = sample(self.gray, self.size, from, step, start..end).levelled();
         let (edges, first_black) = row.edges();
         let taken = |sample: f32| is_known(known, place(sample));
         row.pieces(self.mask, &edges, first_black, last, taken)

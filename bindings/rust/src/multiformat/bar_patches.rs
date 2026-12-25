@@ -71,31 +71,34 @@ type Steps = [f32; 5];
 
 fn steps(gray: &[u8], w: usize, columns: usize, rows: usize) -> Vec<Steps> {
     const HALF: usize = CELL / 2;
-    // The bytes at even and at odd places.
-    let split = |bytes: &[u8; CELL]| -> [[i32; HALF]; 2] {
-        let pairs: [u16; HALF] = from_fn(|i| u16::from_le_bytes([bytes[2 * i], bytes[2 * i + 1]]));
-        [
-            pairs.map(|pair| i32::from(pair & 255)),
-            pairs.map(|pair| i32::from(pair >> 8)),
-        ]
-    };
     let mut out = Vec::with_capacity(columns * rows);
+    // The steps of a line along both diagonals.
+    let mut line_steps = [(); 2].map(|()| vec![0_i16; columns * HALF]);
     let mut sums = vec![[[0_i32; HALF]; 5]; columns];
     for cy in 0..rows {
         sums.fill([[0; HALF]; 5]);
         // Every other place of every other row, so that bars of any direction are met.
         for line in 0..HALF {
             let (y, odd) = (cy * CELL + 2 * line, line % 2);
-            let [row, below] = [y, y + 1].map(|y| gray[y * w + odd..].as_chunks::<CELL>().0);
-            for ((sums, here), under) in sums.iter_mut().zip(row).zip(below) {
-                let (here, under) = (split(here), split(under));
+            let [row, below] = [y, y + 1].map(|y| gray[y * w + odd..].as_chunks::<2>().0);
+            let [falling, rising] = &mut line_steps;
+            for ((falling, rising), (here, under)) in falling
+                .iter_mut()
+                .zip(&mut *rising)
+                .zip(row.iter().zip(below))
+            {
+                *falling = i16::from(under[1]) - i16::from(here[0]);
+                *rising = i16::from(here[1]) - i16::from(under[0]);
+            }
+            let (falling, rising) = (falling.as_chunks::<HALF>().0, rising.as_chunks::<HALF>().0);
+            for ((sums, falling), rising) in sums.iter_mut().zip(falling).zip(rising) {
+                let [falling, rising] = [falling, rising].map(|steps| steps.map(i32::from));
                 for i in 0..HALF {
-                    let (falling, rising) = (under[1][i] - here[0][i], here[1][i] - under[0][i]);
-                    sums[0][i] += falling * falling;
-                    sums[1][i] += falling * rising;
-                    sums[2][i] += rising * rising;
-                    sums[3][i] += falling;
-                    sums[4][i] += rising;
+                    sums[0][i] += falling[i] * falling[i];
+                    sums[1][i] += falling[i] * rising[i];
+                    sums[2][i] += rising[i] * rising[i];
+                    sums[3][i] += falling[i];
+                    sums[4][i] += rising[i];
                 }
             }
         }

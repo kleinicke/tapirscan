@@ -155,6 +155,8 @@ pub fn decode(runs: &[f32], s: usize) -> Option<Read> {
 
 struct Group {
     half: Half,
+    /// Printed dark on light.
+    dark: bool,
     place: Place,
 }
 
@@ -166,7 +168,11 @@ pub struct Stacked {
 
 impl Stacked {
     pub fn observe(&mut self, line: ScanLine<'_>) {
-        for s in (usize::from(!line.first_black)..line.runs.len()).step_by(2) {
+        for s in 0..line.runs.len() {
+            let dark = s.is_multiple_of(2) == line.first_black;
+            if !dark && !line.light {
+                continue;
+            }
             for right in [false, true] {
                 let Some((half, end)) = Half::at(line.runs, s, right) else {
                     continue;
@@ -175,10 +181,11 @@ impl Stacked {
                 let known = self.groups.iter_mut().any(|group| {
                     let known = &group.half;
                     (known.right, known.value, known.finder) == (right, half.value, half.finder)
+                        && group.dark == dark
                         && group.place.join(&place, line.step * 3.)
                 });
                 if !known && self.groups.len() < 4096 {
-                    self.groups.push(Group { half, place });
+                    self.groups.push(Group { half, dark, place });
                 }
             }
         }
@@ -197,6 +204,7 @@ impl Stacked {
         let width = a_width.min(b_width);
         let gap = a.top.max(b.top) - a.bottom.min(b.bottom);
         if a.reverse != b.reverse
+            || left.dark != right.dark
             || overlap < width * 0.75
             || (a_width / b_width - 1.).abs() > 0.25
             || !(-step..=width / 2. + 2. * step).contains(&gap)
@@ -209,39 +217,65 @@ impl Stacked {
         Some((text, linked, (below > 0.) == a.reverse))
     }
 
-    pub fn finish(self, step: f32) -> Vec<Detection> {
+    /// The strongest halves whose middle, along and across the lines, is no part of a symbol that
+    /// `is_read`.
+    pub(crate) fn alone(&self, is_read: impl Fn([f32; 2]) -> bool) -> Vec<Place> {
+        /// More are other print that looks like halves.
+        const MOST: usize = 8;
+        let places = self.groups.iter().map(|group| group.place);
+        let mut alone: Vec<Place> = places.filter(|place| !is_read(place.middle())).collect();
+        alone.sort_by_key(|place| std::cmp::Reverse(place.support));
+        alone.truncate(MOST);
+        alone
+    }
+
+    pub fn finish(&self, step: f32) -> Vec<Detection> {
         let seen = self.groups.iter().filter(|group| group.place.support >= 2);
         let (rights, lefts): (Vec<_>, Vec<_>) = seen.partition(|group| group.half.right);
         let pairs = lefts
             .iter()
-            .flat_map(|a| rights.iter().map(move |b| (a, b)));
+            .flat_map(|&a| rights.iter().map(move |&b| [a, b]));
         let mut symbols: Vec<_> = pairs
-            .filter_map(|(a, b)| Some((a, b, Self::pair(a, b, step)?)))
+            .filter_map(|[a, b]| Some(([a, b], Self::pair(a, b, step)?)))
             .collect();
         // Mirrored pairs are taken only when no pair reads upright: a mirrored
         // image mirrors every symbol in it, while in a dense field of upright
         // symbols the left half of one can match the right half of the symbol
         // above it by checksum alone.
-        if symbols.iter().any(|(_, _, (_, _, mirrored))| !mirrored) {
-            symbols.retain(|(_, _, (_, _, mirrored))| !mirrored);
+        if symbols.iter().any(|(_, (.., mirrored))| !mirrored) {
+            symbols.retain(|(_, (.., mirrored))| !mirrored);
         }
+        // Between equal symbols, each half belongs to the nearest one; dark symbols come first, as
+        // their halves can also pass for light ones.
+        let apart = |[a, b]: [&Group; 2]| (a.place.middle()[1] - b.place.middle()[1]).abs();
+        symbols.sort_by(|&(first, _), &(second, _)| {
+            let distance = || apart(first).total_cmp(&apart(second));
+            second[0].dark.cmp(&first[0].dark).then_with(distance)
+        });
+        let mut used: Vec<&Group> = Vec::new();
         let mut out: Vec<Detection> = Vec::new();
-        for (a, b, (text, linked, _)) in symbols {
+        for ([a, b], (text, linked, _)) in symbols {
+            let is_used = |half: &&Group| std::ptr::eq(*half, a) || std::ptr::eq(*half, b);
+            if used.iter().any(is_used) {
+                continue;
+            }
+            used.extend([a, b]);
             let polygon = outline(&[a.place, b.place], step);
             let center = regions::center(&polygon);
             let known = |read: &Detection| {
-                read.text == text && regions::box_holds(&read.polygon, center, 0.)
+                (read.text == text || !a.dark) && regions::box_holds(&read.polygon, center, 0.)
             };
-            if !out.iter().any(known) {
-                let support = a.place.support + b.place.support;
-                let error = f32::midpoint(a.half.error, b.half.error);
-                out.push(Detection {
-                    assembled_rows: true,
-                    linked,
-                    syntax: Syntax::Gs1,
-                    ..Detection::new(Format::DataBar, text, polygon, support, error)
-                });
+            if out.iter().any(known) {
+                continue;
             }
+            let support = a.place.support + b.place.support;
+            let error = f32::midpoint(a.half.error, b.half.error);
+            out.push(Detection {
+                assembled_rows: true,
+                linked,
+                syntax: Syntax::Gs1,
+                ..Detection::new(Format::DataBar, text, polygon, support, error)
+            });
         }
         out
     }
@@ -251,17 +285,23 @@ impl Stacked {
 pub(crate) mod tests {
     use super::*;
 
+    fn characters_of(values: [usize; 4]) -> [[u8; 8]; 4] {
+        from_fn(|i| characters()[i % 2].all().nth(values[i]).unwrap())
+    }
+
+    /// The finders of a symbol of these characters, as one number.
+    pub(crate) fn finders_of(values: [usize; 4]) -> usize {
+        let characters = characters_of(values);
+        let sums = characters.iter().zip(&WEIGHTS);
+        let sums = sums.map(|(widths, weights)| check_sum(widths, weights));
+        finders(sums.sum())
+    }
+
     /// The elements in modules of the left and the right half of a symbol of these
     /// characters, each between its guards and from a bar on.
     pub(crate) fn halves_of(values: [usize; 4]) -> [Vec<u8>; 2] {
-        let characters = characters();
-        let widths: [[u8; 8]; 4] = from_fn(|i| characters[i % 2].all().nth(values[i]).unwrap());
-        let sums = widths.iter().zip(&WEIGHTS);
-        let finders = finders(
-            sums.map(|(widths, weights)| check_sum(widths, weights))
-                .sum(),
-        );
-        let [a, b, c, d] = widths;
+        let finders = finders_of(values);
+        let [a, b, c, d] = characters_of(values);
         let turned = |widths: &[u8]| widths.iter().rev().copied().collect::<Vec<_>>();
         let [left, right] = [finders / 9, finders % 9].map(|i| &FINDERS[i]);
         [
@@ -321,7 +361,11 @@ pub(crate) mod tests {
             error: 0.,
             slope,
         };
-        Group { half, place }
+        Group {
+            half,
+            dark: true,
+            place,
+        }
     }
     /// A place 100 pixels wide.
     fn place(top: f32, height: f32, support: usize, reverse: bool) -> Place {

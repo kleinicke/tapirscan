@@ -492,6 +492,20 @@ mod assembled_rows {
     }
 
     #[test]
+    fn a_stacked_symbol_has_one_value() {
+        let pixels = pixels(20, 240);
+        let quad = |bottom| [[60., 20.], [252., 20.], [252., bottom], [60., bottom]];
+        let reads = vec![
+            read(true, "a", 3, quad(150.)),
+            read(true, "b", 10, quad(200.)),
+            read(true, "a", 3, quad(200.).map(|[x, y]| [x, y + 200.])),
+        ];
+        let texts = consolidate(reads, image(&pixels), true);
+        let texts: Vec<&str> = texts.iter().map(|read| read.text.as_str()).collect();
+        assert_eq!(texts, ["b", "a"]);
+    }
+
+    #[test]
     fn assembly_provenance_is_internal() {
         let polygon = [[0., 0.], [10., 0.], [10., 10.], [0., 10.]];
         let detection = Detection {

@@ -9,6 +9,9 @@ pub struct ScanLine<'a> {
     pub runs: &'a [f32],
     pub offsets: &'a [usize],
     pub first_black: bool,
+    /// Whether half a stacked symbol may be light on dark, too: read backwards with its colours
+    /// swapped, a half is one of the other side, which only its margins tell apart.
+    pub light: bool,
     /// Whether the runs are listed from the end of the line on.
     pub reverse: bool,
     pub length: usize,
@@ -117,6 +120,14 @@ impl Place {
             [b, self.top],
             [c, self.bottom],
             [d, self.bottom],
+        ]
+    }
+
+    /// Its middle along and across the lines.
+    pub(crate) fn middle(&self) -> [f32; 2] {
+        [
+            f32::midpoint(self.lo, self.hi),
+            f32::midpoint(self.top, self.bottom),
         ]
     }
 

@@ -40,6 +40,10 @@
 - Equal bar codes printed close above each other are counted one by one: of 3,888 labels on drawn
   sheets of nine formats, Medium reads 3,821 instead of 2,350 and Low 3,859 instead of 2,639. In
   return, a label that a stripe of glare, ink or tape cuts in two is counted twice more often.
+- Stacked DataBar and DataBar Expanded symbols are read more often in the edge of a shadow, with low
+  rows, light on dark and on equal labels close above each other: of 608 drawn DataBar symbols of
+  all kinds that are bent, tilted, small, blurred or in uneven light, Medium reads 458 instead of
+  385.
 - Codabar codes with a covered character, parts of a longer Code 128, and Pharmacodes beside dark
   ground give wrong values less often. Code 93 codes with a narrow margin on one side only, and
   long ITF and Matrix 2 of 5 codes on closely trimmed labels, are read.

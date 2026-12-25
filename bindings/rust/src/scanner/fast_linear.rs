@@ -560,8 +560,7 @@ fn sample_line(candidate: &mut Candidate<'_>, sampler: &mut Sampler, v: f64) {
             decode_runs(candidate, sampler, [a, b], candidate.mask, v);
         if !decoded && dark_ground {
             sampler.first_black ^= true;
-            let mask = candidate.mask & !linear::DATA_BAR_LIMITED;
-            (decoded, decoded_wide) = decode_runs(candidate, sampler, [a, b], mask, v);
+            (decoded, decoded_wide) = decode_runs(candidate, sampler, [a, b], candidate.mask, v);
             sampler.first_black ^= true;
         }
         if !decoded && despeckle(candidate, sampler) {

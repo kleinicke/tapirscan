@@ -272,8 +272,10 @@ fn merge_outlines(mut reads: Vec<Read>, evidence: &mut Evidence<'_>) -> Vec<Read
     let mut result: Vec<Read> = Vec::new();
     for read in reads {
         let owner = result.iter_mut().find_map(|other| {
+            // Rows misread on a few lines can fit in with the others of a stacked symbol.
+            let stacked = read.assembled_rows && other.assembled_rows && other.supported();
             let same = read.supported()
-                && read.same_symbol(other)
+                && (read.same_symbol(other) || stacked)
                 && (geometry::overlap_quads(&other.polygon, &read.polygon).0 >= 0.65
                     || !read.assembled_rows
                         && !other.assembled_rows

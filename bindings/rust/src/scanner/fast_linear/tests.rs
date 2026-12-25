@@ -1,7 +1,7 @@
 use super::*;
 use crate::Format;
-use crate::multiformat::gray_ean;
 use crate::multiformat::numeric::{f64_usize, usize_f64};
+use crate::multiformat::{formats, gray_ean};
 
 #[test]
 fn only_selections_with_a_linear_format_use_the_fast_reader() {
@@ -780,4 +780,18 @@ fn strokes_like_half_an_ean13_are_no_upce() {
     // The widths of these bars show the UPC-E 11851714, but its bars would look different.
     let strokes = b"0010011010000001100010000010000001100011010000001100001000011000100000110010001100000010010010100000000101000";
     assert_eq!(read(drawn(0.5, [1, 24], strokes), RETAIL_MASK).len(), 0);
+}
+
+/// The element widths of a `DataBar` Limited symbol from Zint 2.16.
+#[test]
+fn databar_limited_is_read_light_on_dark() {
+    const WIDTHS: &[u8] = b"111111111116163111111211123112131113121511311";
+    let bars = WIDTHS.iter().zip(b"10".iter().copied().cycle());
+    let modules = bars.flat_map(|(&width, bar)| std::iter::repeat_n(bar, (width - b'0').into()));
+    let (mut pixels, width, height) = drawn(0.5, [3, 60], &modules.collect::<Vec<u8>>());
+    for pixel in &mut pixels {
+        *pixel = 255 - *pixel;
+    }
+    let texts = read((pixels, width, height), formats::DATA_BAR_LIMITED);
+    assert_eq!(texts, ["0100000000915328"]);
 }

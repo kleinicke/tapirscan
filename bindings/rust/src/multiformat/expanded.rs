@@ -456,15 +456,16 @@ impl Stacked {
         }
     }
 
-    pub fn finish(mut self, step: f32) -> Vec<Detection> {
-        self.blocks.retain(|seen| seen.place.support >= 2);
+    pub fn finish(&self, step: f32) -> Vec<Detection> {
+        let blocks = self.blocks.iter().filter(|seen| seen.place.support >= 2);
+        let blocks: Vec<Seen> = blocks.copied().collect();
         let mut search = Search {
-            blocks: &self.blocks,
+            blocks: &blocks,
             step,
             paths: 0,
             found: Vec::new(),
         };
-        for first in &self.blocks {
+        for first in &blocks {
             if first.block.finder == 1
                 && first.block.right.is_some()
                 && let Some(symbols) = first.block.symbols()
