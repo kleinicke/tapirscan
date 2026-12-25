@@ -62,12 +62,7 @@ impl Frame<'_> {
     ) -> Option<()> {
         for (edge, length) in [(0, cols), (1, rows), (2, cols), (3, rows)] {
             for module in 0..length {
-                let (column, row, dark) = match edge {
-                    0 => (module, 0, module % 2 == 0),
-                    1 => (cols - 1, module, module % 2 == 1),
-                    2 => (module, rows - 1, true),
-                    _ => (0, module, true),
-                };
+                let (column, row, dark) = dm_detect::border_module(edge, module, (cols, rows));
                 for shift in [-0.25, 0., 0.25] {
                     let along = if edge % 2 == 0 {
                         [shift, 0.]

@@ -915,8 +915,14 @@ pub(crate) fn rectangle_transform(cols: usize, rows: usize, q: [Point; 4]) -> Op
 fn allowed_errors(seen: usize, limit: usize) -> usize {
     limit.min(4 + seen * 3 / 10)
 }
+/// The column and the row of the module `at` of an edge of the border, the two clock tracks and
+/// then the two solid sides, and whether it is dark.
 #[inline]
-fn border_sample(edge: usize, at: usize, cols: usize, rows: usize) -> (usize, usize, bool) {
+pub(crate) fn border_module(
+    edge: usize,
+    at: usize,
+    (cols, rows): (usize, usize),
+) -> (usize, usize, bool) {
     match edge {
         0 => (at, 0, at.is_multiple_of(2)),
         1 => (cols - 1, at, at % 2 == 1),
@@ -1036,7 +1042,7 @@ fn border(
         #[cfg(not(all(target_arch = "wasm32", target_feature = "simd128")))]
         let first_scalar = 0;
         for at in first_scalar..length {
-            let (x, y, expected) = border_sample(edge, at, cols, rows);
+            let (x, y, expected) = border_module(edge, at, (cols, rows));
             errors += usize::from(
                 pixel(
                     image,
@@ -1121,12 +1127,7 @@ fn fine_border_errors(
     let mut errors = 0;
     for (edge, length) in [(0, cols), (1, rows), (2, cols), (3, rows)] {
         for at in 0..length {
-            let (x, y, expected) = match edge {
-                0 => (at, 0, at % 2 == 0),
-                1 => (cols - 1, at, at % 2 == 1),
-                2 => (at, rows - 1, true),
-                _ => (0, at, true),
-            };
+            let (x, y, expected) = border_module(edge, at, (cols, rows));
             for offset in OFFSETS {
                 errors += usize::from(
                     pixel(
