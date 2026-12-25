@@ -28,6 +28,11 @@
 - EAN and UPC codes on bent or creased packages, under glare, behind plastic, in little light
   and with one damaged digit are read more often: on 6,175 test photos, Medium reads 4,978
   instead of 4,940, without a new wrong number.
+- Small, blurred bar codes in uneven light are read more often: of 1,080 drawn Code 128, Code 93
+  and Telepen codes, Medium reads 678 instead of 613. Blurred Code 93 codes with control
+  characters and blurred Matrix 25 numbers of two and three digits are read too. A part of a
+  blurred 2 of 5 or Code 11 number is reported less often, and so are wrong characters in
+  scratched Code 39, Codabar and MSI Plessey codes.
 - Scans for UPC-A, UPC-E or EAN-8 alone need up to about half the work on pictures of an EAN-13,
   and no longer report a part of one as a UPC-E number: only numbers that a UPC-E label can be
   printed with are accepted.

@@ -546,30 +546,31 @@ bars). The rows are read against the box's light and dark levels and, if that
 fails and those levels vary along the box by at least 15% of its contrast, against
 levels taken in blocks of five wide modules, so glare or shading across a symbol
 does not hide its bars; a light level stays at least as light as the paper at the
-symbol's ends. If the box as located gives no read, its rows are read again from
-the mean of every three samples, for modules wider than about two and a half
-pixels (blur or motion over several pixels), where their middle level is crossed
-at least eight times and on average no more often than every 7.5 pixels. Code 93
-symbols may hold up to 80 symbol characters (most full ASCII characters take two),
-the others up to 40. Every character must match its pattern closely and clearly
-better than any other, and the best patterns must pass the check characters on
-their own. Where a Code 128 or Code 93 symbol does not get that far, because each
-bar blurs into the next character, its characters are chosen again so that the
-whole symbol, drawn and blurred, fits the row best: at most one character in four
-may change, the whole must fit closely, five light modules beyond both ends
-included, and the check characters must pass. The patterns of one ratio may still
-pass on a Code 39 or ITF symbol of the other, with a wrong character or from a
-start-like pattern inside it, so unless the first read fits very closely both
-ratios are tried and the better read wins. Codabar characters of ten and eleven
-modules take the widths that fill the symbol best. Code 39, ITF, Codabar and MSI
-Plessey have no check character: their reads need a closer fit (a Code 39 read
-whose every character leads every other pattern by a wide margin may fit as
-loosely as twice the limit), three light
-modules beyond both ends (two and a half for Codabar, whose start and stop
-characters cannot occur inside a symbol), and the same pattern in the upper and
-lower rows of the box; an ITF read needs at least three digit pairs, with quiet
-zones lighter still for only three (such a read also fits inside a blurred EAN or
-UPC symbol), and Codabar and MSI Plessey reads four characters.
+symbol's ends. Where glare covers only some of the rows, Code 128 and Code 93 are
+also read from the darkest rows at each place. If the box as located gives no
+read, its rows are read again from the mean of every three samples, for modules
+wider than about two and a half pixels (blur or motion over several pixels),
+where their middle level is crossed at least eight times and on average no more
+often than every 7.5 pixels. Code 93 symbols may hold up to 80 symbol characters
+(most full ASCII characters take two), the others up to 40. Every character must
+match its pattern closely and clearly better than any other, and the best
+patterns must pass the check characters on their own. Where a Code 128 or Code 93
+symbol does not get that far, because each bar blurs into the next character, its
+characters are chosen again so that the whole symbol, drawn and blurred, fits the
+row best: at most one character in four may change, the whole must fit closely,
+five light modules beyond both ends included, and the check characters must pass.
+The patterns of one ratio may still pass on a Code 39 or ITF symbol of the other,
+with a wrong character or from a start-like pattern inside it, so unless the
+first read fits very closely both ratios are tried and the better read wins.
+Codabar characters of ten and eleven modules take the widths that fill the symbol
+best. Code 39, ITF, Codabar and MSI Plessey have no check character: their reads
+need a closer fit (a Code 39 read whose every character leads every other pattern
+by a wide margin may fit as loosely as twice the limit), three light modules
+beyond both ends (two and a half for Codabar, whose start and stop characters
+cannot occur inside a symbol), and the same pattern in the upper and lower rows
+of the box; an ITF read needs at least three digit pairs, with quiet zones
+lighter still for only three (such a read also fits inside a blurred EAN or UPC
+symbol), and Codabar and MSI Plessey reads four characters.
 
 A read of a format without a check character (Codabar, Code 39, ITF, MSI Plessey,
 the 2 of 5 variants, Pharmacode, Code 11) that lies on the bars of a Code 128 or
