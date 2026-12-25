@@ -2,8 +2,8 @@
 use crate::multiformat::numeric::{f32_usize, f64_i64, usize_f32};
 
 /// Lines at an angle to the rows of an image, one pixel apart, that cover all of it.
-pub(super) struct Lines<'a> {
-    gray: &'a [u8],
+pub(crate) struct Lines<'a, T> {
+    pixels: &'a [T],
     size: [usize; 2],
     cos: f32,
     sin: f32,
@@ -14,8 +14,8 @@ pub(super) struct Lines<'a> {
     pub height: usize,
 }
 
-impl<'a> Lines<'a> {
-    pub fn new(gray: &'a [u8], size: [usize; 2], degrees: f32) -> Self {
+impl<'a, T: Copy> Lines<'a, T> {
+    pub fn new(pixels: &'a [T], size: [usize; 2], degrees: f32) -> Self {
         let (sin, cos) = if degrees == 0. {
             (0., 1.)
         } else {
@@ -32,7 +32,7 @@ impl<'a> Lines<'a> {
         let (along, width) = bounds(&|[x, y]| x * cos + y * sin);
         let (across, height) = bounds(&|[x, y]| y * cos - x * sin);
         Self {
-            gray,
+            pixels,
             size,
             cos,
             sin,
@@ -50,11 +50,11 @@ impl<'a> Lines<'a> {
 
     /// Fills `row` with the pixels of line `y` that lie in the image and returns the place of
     /// the first.
-    pub fn sample(&self, y: usize, row: &mut Vec<u8>) -> usize {
+    pub fn sample(&self, y: usize, row: &mut Vec<T>) -> usize {
         row.clear();
         let w = self.size[0];
         if self.sin == 0. && [self.width, self.height] == self.size {
-            row.extend_from_slice(&self.gray[y * w..(y + 1) * w]);
+            row.extend_from_slice(&self.pixels[y * w..(y + 1) * w]);
             return 0;
         }
         // Places in 2^-32 pixels, half a pixel on so that whole pixels round to the nearest.
@@ -76,12 +76,12 @@ impl<'a> Lines<'a> {
         let ([mut x, mut y], last) = (place(start), place(end - 1));
         if whole(x) == whole(last[0]) && step[1] == 1 << 32 {
             let column = whole(y) * w + whole(x)..=whole(last[1]) * w + whole(x);
-            row.extend(self.gray[column].iter().step_by(w));
+            row.extend(self.pixels[column].iter().step_by(w));
         } else {
             // In registers: the compiler cannot tell the written bytes from an array.
-            let (gray, [across, down]) = (self.gray, step);
+            let (pixels, [across, down]) = (self.pixels, step);
             row.extend((start..end).map(move |_| {
-                let value = gray[whole(y) * w + whole(x)];
+                let value = pixels[whole(y) * w + whole(x)];
                 x = x.wrapping_add_signed(across);
                 y = y.wrapping_add_signed(down);
                 value

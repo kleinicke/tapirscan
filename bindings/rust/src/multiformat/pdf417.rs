@@ -1,133 +1,86 @@
 //! Independent PDF417 row reader, metadata voting and payload compaction.
 use crate::Format;
-use crate::multiformat::numeric::{f32_usize, usize_f32};
+use crate::multiformat::numeric::usize_f32;
+use crate::multiformat::pdf_localize::{START, STOP};
 use crate::multiformat::pdf417_tables::CODES;
 use crate::multiformat::qr::Payload;
 use crate::multiformat::syntax::Syntax;
 use crate::multiformat::{
-    Detection, StructuredAppend, composite, encoding, linear, pdf_localize, qr_detect, qr_enhance,
-    reed_prime, refine_run_offsets, refine_run_offsets_into, refined_edge, regions, run_offsets,
-    run_offsets_into, threshold, threshold_into,
+    Detection, StructuredAppend, composite, encoding, linear, module_widths, pdf_localize,
+    qr_detect, qr_enhance, reed_prime, refine_run_offsets, refine_run_offsets_into, refined_edge,
+    regions, run_offsets, run_offsets_into, threshold, threshold_into,
 };
+use std::array::from_fn;
 use std::{collections::BTreeMap, sync::OnceLock};
 
 mod drift;
 mod grid;
 
-// PDF417 codewords are 17-bit patterns with a fixed one at the MSB and zero
-// at the LSB. Removing those fixed bits leaves a dense 15-bit table index.
+/// The value and cluster of the codeword with this [`pattern`].
 pub(crate) fn lookup(pattern: u32) -> Option<(usize, usize)> {
     static TABLE: OnceLock<Vec<u16>> = OnceLock::new();
-    if pattern >= (1 << 17) || pattern & 0x1_0000 == 0 || pattern & 1 != 0 {
-        return None;
-    }
+    // The first module of a codeword is dark and the last one light.
+    let index = |pattern: u32| (pattern as usize & 0xffff) >> 1;
     let table = TABLE.get_or_init(|| {
         let mut table = vec![0; 1 << 15];
-        for (cluster, row) in CODES.iter().enumerate() {
-            for (value, &pattern) in row.iter().enumerate() {
-                assert!(pattern < (1 << 17) && pattern & 0x1_0000 != 0 && pattern & 1 == 0);
-                let index = ((pattern & 0xffff) >> 1) as usize;
-                let encoded = u16::try_from((cluster << 10) | value)
-                    .expect("PDF417 cluster and value fit the packed lookup word")
-                    + 1;
-                assert_eq!(table[index], 0, "duplicate PDF417 codeword pattern");
-                table[index] = encoded;
-            }
+        for (&pattern, code) in CODES.as_flattened().iter().zip(1..) {
+            table[index(pattern)] = code;
         }
         table
     });
-    let encoded = table[((pattern & 0xffff) >> 1) as usize];
-    if encoded == 0 {
+    if pattern >> 16 != 1 || pattern & 1 != 0 {
         return None;
     }
-    let encoded = usize::from(encoded - 1);
-    Some((encoded & 0x3ff, encoded >> 10))
+    let code = usize::from(table[index(pattern)].checked_sub(1)?);
+    Some((code % 929, code / 929))
 }
 
-#[cfg(test)]
-fn sorted_lookup_reference() -> Vec<(u32, usize, usize)> {
-    let mut v = Vec::new();
-    for (c, row) in CODES.iter().enumerate() {
-        for (i, &p) in row.iter().enumerate() {
-            v.push((p, i, c));
+/// The pattern, dark modules as set bits, of elements of these `widths`, the first of which is a
+/// bar, if none has more than `widest` modules and all of them have `units`.
+#[inline]
+pub(crate) fn pattern(
+    widths: impl Iterator<Item = usize>,
+    widest: usize,
+    units: usize,
+) -> Option<u32> {
+    let (mut pattern, mut sum) = (0, 0);
+    for (i, width) in widths.enumerate() {
+        if width == 0 || width > widest {
+            return None;
         }
+        let bar = if i % 2 == 0 { (1 << width) - 1 } else { 0 };
+        pattern = pattern << width | bar;
+        sum += width;
     }
-    v.sort_unstable();
-    v
+    (sum == units).then_some(pattern)
 }
 fn quantized_symbol(r: &[f32]) -> Option<(usize, usize, f32)> {
-    if r.len() < 8 {
-        return None;
-    }
-    let module = r[..8].iter().sum::<f32>() / 17.;
-    if module < linear::MIN_MODULE {
-        return None;
-    }
-    let mut widths: [usize; 8] =
-        std::array::from_fn(|i| f32_usize((r[i] / module).round().clamp(1., 6.)));
-    let total = widths.iter().sum::<usize>();
-    if !(15..=19).contains(&total) {
-        return None;
-    }
-    while widths.iter().sum::<usize>() != 17 {
-        let add = widths.iter().sum::<usize>() < 17;
-        let i = (0..8)
-            .filter(|&i| if add { widths[i] < 6 } else { widths[i] > 1 })
-            .max_by(|&a, &b| {
-                let score = |i: usize| {
-                    if add {
-                        r[i] / module - usize_f32(widths[i])
-                    } else {
-                        usize_f32(widths[i]) - r[i] / module
-                    }
-                };
-                score(a).total_cmp(&score(b))
-            })?;
-        if add {
-            widths[i] += 1;
-        } else {
-            widths[i] -= 1;
-        }
-    }
-    let mut pattern = 0;
-    for (i, &count) in widths.iter().enumerate() {
-        for _ in 0..count {
-            pattern = (pattern << 1) | u32::from(i % 2 == 0);
-        }
-    }
-    let (value, cluster) = lookup(pattern)?;
-    let pattern: [u8; 8] = widths.map(|v| (v).to_le_bytes()[0]);
-    Some((value, cluster, linear::pattern_error(r, &pattern)))
+    let widths = module_widths::<8>(r, 17, 6)?;
+    let (value, cluster) = lookup(pattern(widths.iter().map(|&w| w.into()), 6, 17)?)?;
+    Some((value, cluster, linear::pattern_error(r, &widths)))
 }
+/// The value and cluster of the codeword whose elements the eight runs `r` show, bars up to
+/// 0.3 modules wider or narrower than printed.
 pub(crate) fn symbol(r: &[f32]) -> Option<(usize, usize)> {
-    if r.len() < 8 {
-        return None;
-    }
-    let module = r[..8].iter().sum::<f32>() / 17.;
-    let mut candidates = [(0, 0, f32::INFINITY); 3];
-    let mut count = 0;
-    for gain in [0f32, -0.3, 0.3] {
-        let adjusted: [f32; 8] =
-            std::array::from_fn(|i| r[i] - gain * module * if i % 2 == 0 { 1. } else { -1. });
-        if let Some((value, cluster, error)) = quantized_symbol(&adjusted) {
-            let error = error + gain.abs() * 0.02;
-            if error < 0.23 {
-                candidates[count] = (value, cluster, error);
-                count += 1;
+    let r: &[f32; 8] = r.first_chunk()?;
+    let module = r.iter().sum::<f32>() / 17.;
+    let found = [0f32, -0.3, 0.3].map(|gain| {
+        let shift = gain * module;
+        let printed = from_fn::<f32, 8, _>(|i| {
+            if i % 2 == 0 {
+                r[i] - shift
+            } else {
+                r[i] + shift
             }
-        }
-    }
-    let candidates = &mut candidates[..count];
-    candidates.sort_by(|a, b| a.2.total_cmp(&b.2));
-    let &(value, cluster, error) = candidates.first()?;
-    if candidates
-        .iter()
-        .skip(1)
-        .any(|&(v, c, e)| (v, c) != (value, cluster) && e - error < 0.012)
-    {
-        return None;
-    }
-    Some((value, cluster))
+        });
+        let (value, cluster, error) = quantized_symbol(&printed)?;
+        let error = error + gain.abs() * 0.02;
+        (error < 0.23).then_some(((value, cluster), error))
+    });
+    let mut found = found.into_iter().flatten();
+    let best = found.clone().min_by(|a, b| a.1.total_cmp(&b.1))?;
+    let alone = found.all(|other| other.0 == best.0 || other.1 - best.1 >= 0.012);
+    alone.then_some(best.0)
 }
 /// Check codewords a decode with erasures must leave unused: spending every
 /// check codeword on erasures leaves nothing to confirm the result.
@@ -142,6 +95,8 @@ const SMALL_AREA: f32 = 30_000.;
 const MOST_SCANLINES: usize = 500;
 /// Most pixels of a module in the first crop of a proposal.
 const CROP_MODULE: f32 = 4.;
+/// What a line shows of a row of a symbol: its indicators, the values of the codewords between
+/// them, if they are of its cluster, and its ends.
 #[derive(Clone)]
 struct Row {
     left: Option<usize>,
@@ -184,7 +139,7 @@ fn accepted_start(offsets: &[usize], start: usize, gray: &[u8], reverse: bool) -
         previous = edge;
         width
     });
-    linear::pattern_error(&widths, &[8, 1, 1, 1, 1, 1, 1, 3]) <= 0.18
+    linear::pattern_error(&widths, &START) <= 0.18
 }
 pub(crate) fn left_indicator(gray: &[u8], mode: usize) -> Option<(usize, usize, f32)> {
     let bits = threshold(gray, mode);
@@ -194,8 +149,7 @@ pub(crate) fn left_indicator(gray: &[u8], mode: usize) -> Option<(usize, usize, 
         return None;
     }
     let (r, _) = refine_run_offsets(offsets, gray, false);
-    if r.len() < start + 16 || linear::pattern_error(&r[start..], &[8, 1, 1, 1, 1, 1, 1, 3]) > 0.18
-    {
+    if r.len() < start + 16 || linear::pattern_error(&r[start..], &START) > 0.18 {
         return None;
     }
     let (value, cluster) = symbol(&r[start + 8..])?;
@@ -205,87 +159,67 @@ pub(crate) fn left_indicator(gray: &[u8], mode: usize) -> Option<(usize, usize, 
         r[start..start + 16].iter().sum::<f32>() / 34.,
     ))
 }
-fn read_row_reuse(
+/// The rows that a line at `y` shows between their guards, of a symbol or from any of its bars
+/// that looks like one. `offsets` and `refined` are buffers for its runs.
+fn read_row(
     bits: &[bool],
     gray: &[u8],
     reversed: bool,
     y: f32,
-    offsets: &mut Vec<usize>,
-    refined: &mut Vec<f32>,
+    (offsets, refined): (&mut Vec<usize>, &mut Vec<f32>),
 ) -> Vec<Row> {
     run_offsets_into(bits, offsets);
-    let first = usize::from(!bits[0]);
-    let runs = offsets.len().saturating_sub(1);
-    if !(first..runs.saturating_sub(24))
-        .step_by(2)
-        .any(|start| accepted_start(offsets, start, gray, reversed))
-    {
+    let starts = (usize::from(!bits[0])..offsets.len().saturating_sub(25)).step_by(2);
+    let mut accepted = starts.clone();
+    if !accepted.any(|start| accepted_start(offsets, start, gray, reversed)) {
         return Vec::new();
     }
     refine_run_offsets_into(offsets, gray, reversed, refined);
     let r = refined.as_slice();
     let mut out = Vec::new();
-    let mut s = usize::from(!bits[0]);
-    while s + 25 <= r.len() {
-        if linear::pattern_error(&r[s..], &[8, 1, 1, 1, 1, 1, 1, 3]) > 0.18 {
-            s += 2;
+    for start in starts {
+        if linear::pattern_error(&r[start..], &START) > 0.18 {
             continue;
         }
-        let left_symbol = symbol(&r[s + 8..]);
-        let mut at = s + 16;
+        let left = symbol(&r[start + 8..]);
+        let row =
+            |values: &[Option<(usize, usize)>], right: Option<(usize, usize)>, cluster, end| {
+                let of_row = |read: &Option<(usize, usize)>| read.filter(|read| read.1 == cluster);
+                let value = |read: Option<(usize, usize)>| read.map(|(value, _)| value);
+                Row {
+                    left: value(left),
+                    right: value(right),
+                    cluster,
+                    values: values.iter().map(|read| value(of_row(read))).collect(),
+                    x0: usize_f32(offsets[start]),
+                    x1: usize_f32(offsets[end]),
+                    y,
+                }
+            };
         let mut values = Vec::new();
-        while at + 9 <= r.len() && values.len() < 32 {
-            let val = symbol(&r[at..]);
-            if at + 17 <= r.len()
-                && linear::pattern_error(&r[at + 8..], &[7, 1, 1, 3, 1, 1, 1, 2, 1]) < 0.18
-            {
-                if let Some((_, cluster)) = left_symbol.or(val)
+        for at in (start + 16..r.len().saturating_sub(8)).step_by(8).take(32) {
+            let read = symbol(&r[at..]);
+            let next = &r[at + 8..];
+            if next.len() >= 9 && linear::pattern_error(next, &STOP) < 0.18 {
+                if let Some((_, cluster)) = left.or(read)
                     && !values.is_empty()
-                    && left_symbol.is_none_or(|(_, c)| c == cluster)
-                    && val.is_none_or(|(_, c)| c == cluster)
+                    && read.is_none_or(|(_, of)| of == cluster)
                 {
-                    out.push(Row {
-                        left: left_symbol.map(|(v, _)| v),
-                        right: val.map(|(v, _)| v),
-                        cluster,
-                        values: values
-                            .iter()
-                            .map(|&v: &Option<(usize, usize)>| {
-                                v.and_then(|(v, c)| if c == cluster { Some(v) } else { None })
-                            })
-                            .collect(),
-                        x0: usize_f32(offsets[s]),
-                        x1: usize_f32(offsets[at + 17]),
-                        y,
-                    });
+                    out.push(row(&values, read, cluster, at + 17));
                 }
                 break;
             }
-            values.push(val);
+            values.push(read);
             // Compact PDF417 ends after the data cells with a single-module
             // black bar. It has no right row indicator or full stop pattern.
             let module = r[at..at + 8].iter().sum::<f32>() / 17.;
-            if r[at + 8] >= module * 0.5
-                && r[at + 8] <= module * 1.8
-                && (at + 9 == r.len() || r[at + 9] >= module * 1.75)
-                && let Some((left, cluster)) = left_symbol
+            if (module * 0.5..=module * 1.8).contains(&next[0])
+                && next.get(1).is_none_or(|&quiet| quiet >= module * 1.75)
+                && let Some((_, cluster)) = left
             {
-                out.push(Row {
-                    left: Some(left),
-                    right: None,
-                    cluster,
-                    values: values
-                        .iter()
-                        .map(|v| v.and_then(|(value, c)| (c == cluster).then_some(value)))
-                        .collect(),
-                    x0: usize_f32(offsets[s]),
-                    x1: usize_f32(offsets[at + 9]),
-                    y,
-                });
+                out.push(row(&values, None, cluster, at + 9));
             }
-            at += 8;
         }
-        s += 2;
     }
     out
 }
@@ -308,87 +242,61 @@ fn numeric(values: &[usize]) -> Option<Vec<u8>> {
     }
     Some(decimal[1..].iter().map(|&d| d + b'0').collect())
 }
+/// Reads the half `value` of a text codeword in the sub-`mode`, or the one that a `shift` gives
+/// for this value: upper case, lower case, mixed and punctuation.
 fn text_value(
-    v: usize,
+    value: usize,
     mode: &mut usize,
     shift: &mut Option<usize>,
     out: &mut Vec<u8>,
 ) -> Option<()> {
+    const CHARACTERS: [&[u8]; 4] = [
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZ ",
+        b"abcdefghijklmnopqrstuvwxyz ",
+        // The value 25 between the last two latches.
+        b"0123456789&\r\t,:#-.$/+%*=^  ",
+        b";<>@[\\]_`~!\r\t,:\n-.$/\"|*()?{}'",
+    ];
     let active = shift.take().unwrap_or(*mode);
-    let c = match active {
-        0 => match v {
-            0..=25 => Some(b'A' + (v).to_le_bytes()[0]),
-            26 => Some(b' '),
-            27 => {
-                *mode = 1;
-                None
-            }
-            28 => {
-                *mode = 2;
-                None
-            }
-            29 => {
-                *shift = Some(3);
-                None
-            }
-            _ => return None,
-        },
-        1 => match v {
-            0..=25 => Some(b'a' + (v).to_le_bytes()[0]),
-            26 => Some(b' '),
-            27 => {
-                *shift = Some(0);
-                None
-            }
-            28 => {
-                *mode = 2;
-                None
-            }
-            29 => {
-                *shift = Some(3);
-                None
-            }
-            _ => return None,
-        },
-        2 => match v {
-            0..=24 => Some(b"0123456789&\r\t,:#-.$/+%*=^"[v]),
-            25 => {
-                *mode = 3;
-                None
-            }
-            26 => Some(b' '),
-            27 => {
-                *mode = 1;
-                None
-            }
-            28 => {
-                *mode = 0;
-                None
-            }
-            29 => {
-                *shift = Some(3);
-                None
-            }
-            _ => return None,
-        },
-        3 => match v {
-            0..=28 => Some(b";<>@[\\]_`~!\r\t,:\n-.$/\"|*()?{}'"[v]),
-            29 => {
-                *mode = 0;
-                None
-            }
-            _ => return None,
-        },
-        _ => return None,
-    };
-    if let Some(c) = c {
-        out.push(c);
+    match (active, value) {
+        (0 | 2, 27) => *mode = 1,
+        (1, 27) => *shift = Some(0),
+        (0 | 1, 28) => *mode = 2,
+        (2, 25) => *mode = 3,
+        (2, 28) | (3, 29) => *mode = 0,
+        (0..=2, 29) => *shift = Some(3),
+        _ => out.push(*CHARACTERS[active].get(value)?),
     }
     Some(())
 }
-#[cfg(test)]
-fn payload(code: &[usize]) -> Option<Vec<u8>> {
-    Some(parse_payload(code)?.text.into_bytes())
+/// The data codewords from `at` on, up to the next function codeword.
+fn run(code: &[usize], at: usize) -> &[usize] {
+    let rest = code.get(at..).unwrap_or_default();
+    &rest[..rest.iter().take_while(|&&word| word < 900).count()]
+}
+/// Appends the bytes of the codewords after a byte latch: five of them are six bytes, those
+/// that remain a byte each. A last group of five that fits bytes is five of them, unless the
+/// latch says that the number of bytes is a `multiple` of six.
+fn append_bytes(values: &[usize], multiple: bool, out: &mut Vec<u8>) -> Option<()> {
+    let whole = values.len().is_multiple_of(5);
+    if multiple && !whole {
+        return None;
+    }
+    let last = &values[values.len().saturating_sub(5)..];
+    let single = !multiple && whole && last.iter().all(|&value| value <= 255);
+    let groups = (values.len() / 5).saturating_sub(usize::from(single));
+    let (groups, rest) = values.split_at(groups * 5);
+    for group in groups.chunks(5) {
+        let value = group.iter().fold(0, |sum, &value| sum * 900 + value as u64);
+        let [0, 0, bytes @ ..] = value.to_be_bytes() else {
+            return None;
+        };
+        out.extend(bytes);
+    }
+    for &value in rest {
+        out.push(u8::try_from(value).ok()?);
+    }
+    Some(())
 }
 /// `MicroPDF417` omits the length descriptor and begins in byte compaction.
 pub(crate) fn micro_payload(words: &[usize]) -> Option<Payload> {
@@ -447,206 +355,110 @@ fn reported(format: Format, mut read: Payload) -> Option<(Format, Payload)> {
 /// last-segment terminator 922. Returns the next codeword position and the
 /// sequence position, which is only exposed once the segment count is known
 /// (field 1 or a terminator).
-fn macro_block(
-    code: &[usize],
-    mut at: usize,
-    end: usize,
-) -> Option<(usize, Option<StructuredAppend>)> {
-    let digits = numeric(&[*code.get(at)?, *code.get(at + 1)?])?;
-    at += 2;
-    if digits.len() != 5 || at > end {
+fn macro_block(code: &[usize], mut at: usize) -> Option<(usize, Option<StructuredAppend>)> {
+    let number = |digits: Vec<u8>| String::from_utf8(digits).ok()?.parse::<usize>().ok();
+    let digits = numeric(code.get(at..at + 2)?)?;
+    if digits.len() != 5 {
         return None;
     }
-    let index: usize = std::str::from_utf8(&digits).ok()?.parse().ok()?;
-    let begin = at;
-    while at < end && code[at] < 900 {
-        at += 1;
-    }
-    let id: Vec<_> = (code[begin..at].iter())
-        .map(|v| format!("{v:03}"))
-        .collect();
+    let index = number(digits)? + 1;
+    let id = run(code, at + 2);
+    at += 2 + id.len();
     let mut count = None;
-    let mut last = false;
-    while at < end {
-        match code[at] {
-            923 => {
-                let tag = *code.get(at + 1)?;
-                at += 2;
-                let begin = at;
-                while at < end && code[at] < 900 {
-                    at += 1;
-                }
-                if tag == 1 {
-                    let digits = numeric(code.get(begin..at.min(begin + 15))?)?;
-                    count = std::str::from_utf8(&digits).ok()?.parse::<usize>().ok();
-                }
-            }
-            922 => {
-                last = true;
-                at += 1;
-                break;
-            }
-            _ => break,
+    while code.get(at) == Some(&923) {
+        let field = run(code, at + 2);
+        if *code.get(at + 1)? == 1 {
+            count = number(numeric(&field[..field.len().min(15)])?);
         }
+        at += 2 + field.len();
     }
-    let count = count.or(last.then_some(index + 1));
-    Some((
-        at,
-        count.map(|count| StructuredAppend {
-            index: index + 1,
-            count,
-            id: Some(id.concat()),
-            parity: None,
-        }),
-    ))
+    if code.get(at) == Some(&922) {
+        at += 1;
+        count = count.or(Some(index));
+    }
+    let append = count.map(|count| StructuredAppend {
+        index,
+        count,
+        id: Some((id.iter()).fold(String::new(), |id, value| format!("{id}{value:03}"))),
+        parity: None,
+    });
+    Some((at, append))
 }
 fn parse_payload(code: &[usize]) -> Option<Payload> {
     parse_payload_mode(code, 900)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "PDF417 compaction modes share a payload cursor, ECI and macro state in one sequential dispatcher."
-)]
 fn parse_payload_mode(code: &[usize], initial_mode: usize) -> Option<Payload> {
-    let length = *code.first()?;
-    if length < 2 || length > code.len() {
-        return None;
-    }
-    let mut at = 1;
-    let mut out = Vec::new();
-    let mut mode = 0;
-    let mut shift = None;
-    let mut eci = None;
-    let mut segment_start = 0;
-    let mut text = String::new();
+    let code = code.get(..*code.first()?)?;
+    let mut read = Payload::default();
     let mut compaction = initial_mode;
-    let mut reader_initialization = false;
-    let mut component = false;
-    let mut structured_append = None;
-    while at < length {
-        let mut c = code[at];
-        at += 1;
+    let (mut mode, mut shift) = (0, None);
+    // The character set and the start of the bytes that the text does not hold yet.
+    let (mut eci, mut pending) = (None, 0);
+    let mut at = 1;
+    while let Some(&word) = code.get(at) {
         // An ECI boundary changes character interpretation, not the active
         // compaction mode. Continue byte/numeric segments after that boundary.
-        if c < 900 && compaction != 900 {
-            at -= 1;
-            c = compaction;
-        }
-        match c {
-            0..=899 => {
-                text_value(c / 30, &mut mode, &mut shift, &mut out)?;
-                text_value(c % 30, &mut mode, &mut shift, &mut out)?;
+        let latch = if word < 900 { compaction } else { word };
+        at += usize::from(word >= 900 || latch == 900);
+        match latch {
+            900 if word < 900 => {
+                text_value(word / 30, &mut mode, &mut shift, &mut read.bytes)?;
+                text_value(word % 30, &mut mode, &mut shift, &mut read.bytes)?;
             }
-            900 => {
-                compaction = 900;
-                mode = 0;
-                shift = None;
-            }
+            900 => (compaction, mode, shift) = (900, 0, None),
             913 => {
                 // A pending punctuation shift can be the text padding before
                 // a byte shift. The byte consumes it; it must not affect the
                 // next text-compacted character.
                 shift = None;
-                let b = *code.get(at)?;
-                if b > 255 {
-                    return None;
-                }
-                out.push((b).to_le_bytes()[0]);
+                read.bytes.push(u8::try_from(*code.get(at)?).ok()?);
                 at += 1;
             }
-            901 | 924 => {
-                compaction = c;
-                let begin = at;
-                while at < length && code[at] < 900 {
-                    at += 1;
-                }
-                let values = &code[begin..at];
-                // A byte-latch run whose length is a multiple of five is read
-                // as raw bytes unless a value above 255 proves it is a group.
-                let groups = if c == 901
-                    && !(!values.is_empty()
-                        && values.len().is_multiple_of(5)
-                        && values[values.len() - 5..].iter().any(|&v| v > 255))
-                {
-                    values.len().saturating_sub(1) / 5
+            901 | 902 | 924 => {
+                compaction = latch;
+                let values = run(code, at);
+                at += values.len();
+                if latch == 902 {
+                    for group in values.chunks(15) {
+                        read.bytes.extend(numeric(group)?);
+                    }
                 } else {
-                    values.len() / 5
-                };
-                for block in values[..groups * 5].as_chunks::<5>().0 {
-                    let mut value = 0u64;
-                    for &v in block {
-                        value = value * 900 + v as u64;
-                    }
-                    if value >= 1u64 << 48 {
-                        return None;
-                    }
-                    for i in (0..6).rev() {
-                        out.push((value >> (i * 8)).to_le_bytes()[0]);
-                    }
-                }
-                if c == 924 && !values.len().is_multiple_of(5) {
-                    return None;
-                }
-                for &v in &values[groups * 5..] {
-                    if v > 255 {
-                        return None;
-                    }
-                    out.push((v).to_le_bytes()[0]);
-                }
-            }
-            902 => {
-                compaction = 902;
-                while at < length && code[at] < 900 {
-                    let start = at;
-                    while at < length && at - start < 15 && code[at] < 900 {
-                        at += 1;
-                    }
-                    out.extend(numeric(&code[start..at])?);
+                    append_bytes(values, latch == 924, &mut read.bytes)?;
                 }
             }
             925..=927 => {
                 // Unknown character sets matter only when bytes follow them.
-                if out.len() > segment_start {
-                    text.push_str(&encoding::decode_segment(&out[segment_start..], eci)?);
+                if read.bytes.len() > pending {
+                    let segment = encoding::decode_segment(&read.bytes[pending..], eci)?;
+                    read.text.push_str(&segment);
                 }
-                segment_start = out.len();
+                pending = read.bytes.len();
                 let first = *code.get(at)?;
-                let (number, next) = match c {
-                    927 => (first, at + 1),
-                    926 => (900 + first * 900 + *code.get(at + 1)?, at + 2),
-                    _ => (810_900 + first, at + 1),
-                };
-                (eci, at) = (Some(number), next);
+                at += 1;
+                eci = Some(match latch {
+                    927 => first,
+                    926 => {
+                        at += 1;
+                        900 + first * 900 + *code.get(at - 1)?
+                    }
+                    _ => 810_900 + first,
+                });
             }
-            928 => {
-                let (next, sequence) = macro_block(code, at, length)?;
-                at = next;
-                structured_append = sequence;
-            }
-            921 if at == 2 => reader_initialization = true,
-            composite::COMPONENT_MARKER if at == 2 => component = true,
+            928 => (at, read.structured_append) = macro_block(code, at)?,
+            921 if at == 2 => read.reader_initialization = true,
+            composite::COMPONENT_MARKER if at == 2 => read.syntax = Syntax::Gs1,
             _ => return None,
         }
     }
-    if out.is_empty() {
+    if read.bytes.is_empty() {
         return None;
     }
-    if out.len() > segment_start {
-        text.push_str(&encoding::decode_segment(&out[segment_start..], eci)?);
+    if read.bytes.len() > pending {
+        let segment = encoding::decode_segment(&read.bytes[pending..], eci)?;
+        read.text.push_str(&segment);
     }
-    Some(Payload {
-        bytes: out,
-        text,
-        reader_initialization,
-        structured_append,
-        syntax: if component {
-            Syntax::Gs1
-        } else {
-            Syntax::Plain
-        },
-        ..Payload::default()
-    })
+    Some(read)
 }
 /// The rows, the data columns and the check codewords most indicators agree on.
 fn group_metadata(rows: &[Row]) -> Option<(usize, usize, usize)> {
@@ -763,14 +575,8 @@ fn read_rows(gray: &[u8], width: usize, height: usize, mirrored: bool) -> Vec<De
                 }
                 previous = row;
             }
-            for mut r in read_row_reuse(
-                &bits,
-                row,
-                mirrored,
-                usize_f32(y),
-                &mut run_offsets,
-                &mut refined_runs,
-            ) {
+            let buffers = (&mut run_offsets, &mut refined_runs);
+            for mut r in read_row(&bits, row, mirrored, usize_f32(y), buffers) {
                 if mirrored {
                     let x0 = usize_f32(width) - r.x1;
                     r.x1 = usize_f32(width) - r.x0;
@@ -812,6 +618,9 @@ fn read_rows(gray: &[u8], width: usize, height: usize, mirrored: bool) -> Vec<De
     results
 }
 
+/// Frames up to this size are read again after sharpening.
+const SHARPEN_MAX_PIXELS: usize = 1_048_576;
+
 /// Whether a quadrilateral reaches within a few pixels of the image border.
 fn touches_border(polygon: &[[f32; 2]; 4], w: usize, h: usize) -> bool {
     let margin = 8.;
@@ -846,7 +655,7 @@ pub fn detect(
     // Blur in which the guards are still found but that merges the narrow runs of
     // every codeword: read the frame again after sharpening. Its regions stay those of
     // the plain pass.
-    if results.is_empty() && localized(regions) > before && w * h <= qr_detect::SHARPEN_MAX_PIXELS {
+    if results.is_empty() && localized(regions) > before && w * h <= SHARPEN_MAX_PIXELS {
         let sharp = qr_enhance::sharpen(gray, w, h);
         let (sharp_results, sharp_limited) =
             detect_plain(&sharp, w, h, &mut regions::Regions::default(), &mut unread);
@@ -1043,8 +852,9 @@ fn drop_conflicting_corrections(results: &mut Vec<Detection>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::multiformat::numeric::{f32_u8, f32_usize, usize_f32};
+    use crate::multiformat::numeric::f32_usize;
     use crate::multiformat::refined_runs;
+    use crate::multiformat::sampling::pictures::drawn;
 
     /// `pixels` turned and shrunk into the middle of a light image.
     fn turned(
@@ -1052,9 +862,9 @@ mod tests {
         shrink: f32,
         degrees: f32,
     ) -> (Vec<u8>, usize, usize) {
-        let (width, height) = (320usize, 160usize);
+        let (width, height) = (320, 160);
         let (sin, cos) = degrees.to_radians().sin_cos();
-        let value = |x: f32, y: f32| {
+        let image = drawn([width, height], |x, y| {
             let (x, y) = (x - 160., y - 80.);
             let along = (x * cos + y * sin) * shrink + usize_f32(*w) / 2.;
             let across = (y * cos - x * sin) * shrink + usize_f32(*h) / 2.;
@@ -1062,20 +872,8 @@ mod tests {
                 return 255.;
             }
             f32::from(pixels[f32_usize(across) * w + f32_usize(along)])
-        };
-        let out = (0..width * height)
-            .map(|at| {
-                let (x, y) = (usize_f32(at % width), usize_f32(at / width));
-                let sum: f32 = (0..16)
-                    .map(|i| {
-                        let part = |i: usize| (usize_f32(i) + 0.5) / 4.;
-                        value(x + part(i % 4), y + part(i / 4))
-                    })
-                    .sum();
-                f32_u8(sum / 16.)
-            })
-            .collect();
-        (out, width, height)
+        });
+        (image, width, height)
     }
 
     #[test]
@@ -1136,32 +934,14 @@ mod tests {
     }
 
     #[test]
-    fn dense_lookup_matches_sorted_reference_for_every_pattern() {
-        let reference = sorted_lookup_reference();
-        for pattern in 0..(1_u32 << 17) {
-            let expected = reference
-                .binary_search_by_key(&pattern, |entry| entry.0)
-                .ok()
-                .map(|index| (reference[index].1, reference[index].2));
-            assert_eq!(lookup(pattern), expected, "pattern {pattern:#07x}");
+    fn only_the_patterns_of_codewords_have_values() {
+        let codes = (0..1 << 21).filter_map(|pattern| Some((pattern, lookup(pattern)?)));
+        let mut count = 0;
+        for (pattern, (value, cluster)) in codes {
+            assert_eq!(CODES[cluster][value], pattern);
+            count += 1;
         }
-        for row in CODES {
-            for &pattern in &row {
-                assert!(lookup(pattern).is_some());
-            }
-        }
-    }
-
-    #[test]
-    fn dense_lookup_rejects_invalid_fixed_bits() {
-        assert_eq!(lookup(0), None);
-        assert_eq!(lookup(0x1_0001), None);
-        assert_eq!(lookup(0xffff), None);
-        for row in CODES {
-            for &pattern in &row {
-                assert_eq!(lookup(pattern | (1 << 20)), None);
-            }
-        }
+        assert_eq!(count, 3 * 929);
     }
 
     #[test]
@@ -1171,7 +951,6 @@ mod tests {
         reason = "Bounded test generator uses positive module widths and mirrors the integer guard's production casts."
     )]
     fn integer_guard_bounds_preserve_subpixel_accepted_starts() {
-        let pattern = [8, 1, 1, 1, 1, 1, 1, 3];
         let mut seed = 48721_u32;
         let mut accepted = 0;
         for module in 1..=8 {
@@ -1182,7 +961,9 @@ mod tests {
                 };
                 let mut widths = vec![5];
                 widths.extend(
-                    pattern.map(|n| (n * module + (random() % 3) as i32 - 1).max(1) as usize),
+                    START.map(|n| {
+                        (i32::from(n) * module + (random() % 3) as i32 - 1).max(1) as usize
+                    }),
                 );
                 widths.push(5);
                 let mut bits = Vec::new();
@@ -1203,8 +984,7 @@ mod tests {
                     gray.reverse();
                 }
                 let (refined, offsets) = refined_runs(&bits, &gray, reverse);
-                let expected =
-                    linear::pattern_error(&refined[1..], &[8, 1, 1, 1, 1, 1, 1, 3]) <= 0.18;
+                let expected = linear::pattern_error(&refined[1..], &START) <= 0.18;
                 assert_eq!(accepted_start(&offsets, 1, &gray, reverse), expected);
                 if expected {
                     accepted += 1;
@@ -1215,11 +995,19 @@ mod tests {
         assert!(accepted > 1000);
     }
     #[test]
-    fn byte_compaction_continues_after_an_eci_boundary() {
-        assert_eq!(
-            payload(&[8, 901, 65, 927, 3, 66, 67, 900]),
-            Some(b"ABC".to_vec())
-        );
+    fn compaction_modes_go_on_after_shifts_and_eci_boundaries() {
+        for (code, text) in [
+            (&[8, 901, 65, 927, 3, 66, 67, 900][..], "ABC"),
+            // A byte shift consumes the shift that pads the text before it.
+            (&[5, 29, 913, 29, 13 * 30 + 4], "A\x1dNE"),
+            (&[9, 927, 7, 913, 0xb0, 927, 3, 913, 0xa3], "А£"),
+            // Five codewords below 256 are bytes, any others six bytes.
+            (&[7, 901, 65, 66, 67, 68, 69], "ABCDE"),
+            (&[7, 924, 141, 366, 691, 899, 567], "Tapirs"),
+            (&[4, 902, 1, 824], "724"),
+        ] {
+            assert_eq!(parse_payload(code).unwrap().text, text);
+        }
     }
     #[test]
     fn initialization_is_leading_metadata() {
@@ -1227,20 +1015,6 @@ mod tests {
         assert_eq!(read.text, "AB");
         assert!(read.reader_initialization);
         assert!(parse_payload(&[4, 1, 921, 900]).is_none());
-    }
-    #[test]
-    fn byte_shift_consumes_text_padding_shift() {
-        assert_eq!(
-            payload(&[5, 29, 913, 29, 13 * 30 + 4]),
-            Some(b"A\x1dNE".to_vec())
-        );
-    }
-    #[test]
-    fn character_sets_change_at_eci_boundaries() {
-        assert_eq!(
-            payload(&[9, 927, 7, 913, 0xb0, 927, 3, 913, 0xa3]),
-            Some("А£".as_bytes().to_vec())
-        );
     }
 
     #[test]

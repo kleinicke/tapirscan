@@ -153,6 +153,23 @@ fn cells<const N: usize>(
     )
 }
 
+/// Pictures for the tests of the readers.
+#[cfg(test)]
+pub(crate) mod pictures {
+    use crate::multiformat::numeric::{f32_u8, usize_f32};
+
+    /// An image of `[width, height]` in which every pixel has the mean `level` of 16 places in it.
+    pub(crate) fn drawn([width, height]: [usize; 2], level: impl Fn(f32, f32) -> f32) -> Vec<u8> {
+        let part = |k: usize| usize_f32(k) / 4. + 0.125;
+        let pixel = |i: usize| {
+            let [x, y] = [i % width, i / width].map(usize_f32);
+            let levels = (0..16).map(|k| level(x + part(k % 4), y + part(k / 4)));
+            f32_u8(levels.sum::<f32>() / 16.)
+        };
+        (0..width * height).map(pixel).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

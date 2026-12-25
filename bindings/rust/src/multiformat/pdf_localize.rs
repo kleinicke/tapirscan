@@ -7,7 +7,7 @@ use crate::multiformat::{qr_detect, regions, resample, reverse_runs, runs_into, 
 use std::array::from_fn;
 
 pub(crate) mod blurred;
-mod lines;
+pub(crate) mod lines;
 mod rows;
 
 type Quad = [[f32; 2]; 4];
@@ -50,13 +50,17 @@ const BLURRED_PATIENCE: usize = 16;
 /// Probe rows on which a blurred start guard must match.
 const BLURRED_PROBES: usize = 4;
 
+/// The modules of the bars and spaces of the start and the stop guard.
+pub(crate) const START: [u8; 8] = [8, 1, 1, 1, 1, 1, 1, 3];
+pub(crate) const STOP: [u8; 9] = [7, 1, 1, 3, 1, 1, 1, 2, 1];
+
 /// The run widths of a start or stop guard and their sum in modules.
 #[inline]
 fn guard(start: bool) -> (&'static [u8], f32) {
     if start {
-        (&[8, 1, 1, 1, 1, 1, 1, 3], START_MODULES)
+        (&START, START_MODULES)
     } else {
-        (&[7, 1, 1, 3, 1, 1, 1, 2, 1], STOP_MODULES)
+        (&STOP, STOP_MODULES)
     }
 }
 
@@ -337,7 +341,7 @@ type Buffers = ([Vec<u8>; 2], Vec<bool>, Vec<f32>, Vec<usize>);
 /// The start guards on row `y` of `lines`, in both directions, with `blurred` ones, at the local
 /// threshold only if the global one shows no guards: it may part a label from its ground.
 fn probe(
-    lines: &lines::Lines,
+    lines: &lines::Lines<u8>,
     y: usize,
     blurred: bool,
     ([row, back], bits, runs, offsets): &mut Buffers,
@@ -398,7 +402,7 @@ fn probe(
 /// The bands of rows that can show guards, from a probe of sparse rows: all rows, if a guard
 /// matches on enough of them, or the surroundings of guards that may be too low for that and
 /// also match `fine` rows further on.
-fn guard_bands(lines: &lines::Lines, step: usize, fine: usize) -> Vec<(usize, usize)> {
+fn guard_bands(lines: &lines::Lines<u8>, step: usize, fine: usize) -> Vec<(usize, usize)> {
     let height = lines.height;
     let step = step * GUARD_PROBE_STRIDE;
     let mut bands: Vec<(usize, usize)> = Vec::new();
@@ -520,7 +524,7 @@ impl Strips {
 /// after undoing print gain; they never mix with exact ones, so gain tolerance cannot disturb a
 /// symbol that localizes without it. Slots 4 and 5 hold start guards whose narrow bars blur into
 /// one gray band. Guards seen on a few rows only are looked for on rows `fine` apart.
-fn guard_strips(lines: &lines::Lines, step: usize, fine: usize) -> ([Strips; 6], bool) {
+fn guard_strips(lines: &lines::Lines<u8>, step: usize, fine: usize) -> ([Strips; 6], bool) {
     let mut slots: [Strips; 6] = Default::default();
     let mut limited = false;
     // The row before and its dark pixels at the two thresholds, which an equal row shares.
@@ -634,7 +638,7 @@ fn guard_strips(lines: &lines::Lines, step: usize, fine: usize) -> ([Strips; 6],
 
 /// The corners of the symbol between a start guard `a` and a stop guard `b`, a sampling `step`
 /// taller than the guards, and its module width.
-fn between_guards(a: &Fit, b: &Fit, lines: &lines::Lines, step: f32) -> Option<(Quad, f32)> {
+fn between_guards(a: &Fit, b: &Fit, lines: &lines::Lines<u8>, step: f32) -> Option<(Quad, f32)> {
     if (a.slope - b.slope).abs() > 0.12 || !(0.7..=1.4).contains(&(a.module / b.module)) {
         return None;
     }
@@ -900,31 +904,24 @@ mod guard_tests {
 
     #[test]
     #[expect(
-        clippy::cast_possible_truncation,
         clippy::cast_precision_loss,
         clippy::cast_possible_wrap,
-        clippy::cast_sign_loss,
-        reason = "Bounded test generator creates positive integer run widths and deliberately converts them to the production f32 representation."
+        reason = "The test makes small run widths."
     )]
     fn cheap_guard_check_retains_accepted_patterns() {
         let mut seed = 193_u32;
         let mut accepted = 0;
-        for pattern in [
-            &[8, 1, 1, 1, 1, 1, 1, 3][..],
-            &[7, 1, 1, 3, 1, 1, 1, 2, 1][..],
-        ] {
+        for pattern in [&START[..], &STOP[..]] {
             for module in 1..=12 {
                 for _ in 0..1000 {
                     let runs: Vec<f32> = pattern
                         .iter()
                         .map(|&n| {
                             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                            (n * module + (seed % 5) as i32 - 2).max(1) as f32
+                            (i32::from(n) * module + (seed % 5) as i32 - 2).max(1) as f32
                         })
                         .collect();
-                    if pattern_error(&runs, &pattern.iter().map(|&v| v as u8).collect::<Vec<_>>())
-                        <= 0.12
-                    {
+                    if pattern_error(&runs, pattern) <= 0.12 {
                         accepted += 1;
                         assert!(possible_guard(&runs));
                     }
@@ -940,7 +937,7 @@ mod guard_tests {
         // A blurred start guard of 10-pixel modules, cut below mid-gray (measured on a
         // photo): the narrow bars lose 3 pixels to their spaces.
         let start = [83., 12., 7., 14., 7., 14., 7., 35.];
-        assert!(pattern_error(&start, &[8, 1, 1, 1, 1, 1, 1, 3]) > GUARD_ERROR);
+        assert!(pattern_error(&start, &START) > GUARD_ERROR);
         assert_eq!(match_guard(&start, true), Some(false));
         // Print gain the other way still matches.
         let gained = [83., 7., 13., 7., 13., 7., 13., 27.];

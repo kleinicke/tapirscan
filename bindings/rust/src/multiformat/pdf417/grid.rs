@@ -11,7 +11,7 @@
 use super::{accepted_start, metadata};
 use crate::Format;
 use crate::multiformat::blur::{System, center, dot, interpolate, phi};
-use crate::multiformat::pdf_localize::blurred;
+use crate::multiformat::pdf_localize::{START, STOP, blurred};
 use crate::multiformat::pdf417_tables::CODES;
 use crate::multiformat::qr::Payload;
 use crate::multiformat::{
@@ -41,8 +41,6 @@ const ROW_BLUR: f32 = 1.4;
 const INDICATOR_ERROR: f32 = 0.55;
 /// Lines whose row indicators are read at most.
 const INDICATOR_LINES: usize = 192;
-/// The stop pattern in modules.
-const STOP: [u8; 9] = [7, 1, 1, 3, 1, 1, 1, 2, 1];
 /// Lines compared with the end of a symbol, and how alike they must be.
 const LEVEL_LINES: usize = 16;
 const LEAST_END: f32 = 0.3;
@@ -82,7 +80,7 @@ fn start_guard(pixels: &[u8]) -> Option<(f32, f32)> {
         .step_by(2)
         .find(|&s| {
             accepted_start(&offsets, s, pixels, false)
-                && linear::pattern_error(&widths[s..], &[8, 1, 1, 1, 1, 1, 1, 3]) <= 0.18
+                && linear::pattern_error(&widths[s..], &START) <= 0.18
         })
         .map(|s| {
             let left = widths[..s].iter().sum::<f32>();
@@ -1076,7 +1074,7 @@ pub(super) fn read(
 
 #[cfg(test)]
 pub(super) mod tests {
-    use super::{Edge, MIN_LINES, Match, Middle, correct};
+    use super::{Edge, MIN_LINES, Match, Middle, START, STOP, correct};
     use crate::multiformat::blur::phi;
     use crate::multiformat::numeric::{f32_u8, f32_usize, usize_f32};
     use crate::multiformat::pdf417::Row;
@@ -1154,7 +1152,7 @@ pub(super) mod tests {
     }
 
     /// Dark and light run widths, in modules, of every row.
-    fn rows(full: bool, columns: usize) -> Vec<Vec<usize>> {
+    fn rows(full: bool, columns: usize) -> Vec<Vec<u8>> {
         let code = codewords();
         let rows = code.chunks(columns).enumerate();
         rows.map(|(row, code)| {
@@ -1165,7 +1163,7 @@ pub(super) mod tests {
             if full {
                 values.push(right);
             }
-            let mut runs = vec![8, 1, 1, 1, 1, 1, 1, 3];
+            let mut runs = START.to_vec();
             for value in values {
                 let pattern = CODES[cluster][value];
                 let mut previous = true;
@@ -1181,11 +1179,7 @@ pub(super) mod tests {
                 }
                 runs.push(width);
             }
-            runs.extend_from_slice(if full {
-                &[7, 1, 1, 3, 1, 1, 1, 2, 1]
-            } else {
-                &[1]
-            });
+            runs.extend_from_slice(if full { &STOP } else { &[1] });
             runs
         })
         .collect()
@@ -1209,15 +1203,15 @@ pub(super) mod tests {
     ) -> (Vec<u8>, usize, usize) {
         let quiet = 10. * module;
         let rows = rows(full, columns);
-        let modules: usize = rows[0].iter().sum();
-        let width = f32_usize((quiet * 2. + module * usize_f32(modules)).ceil());
+        let modules: f32 = rows[0].iter().map(|&run| f32::from(run)).sum();
+        let width = f32_usize((quiet * 2. + module * modules).ceil());
         let lines = 8 * ROWS / rows.len();
         let height = 8 * ROWS + 16;
         let mut pixels = vec![255u8; width * height];
         for (row, runs) in rows.iter().enumerate() {
             let mut edges = vec![quiet];
             for &run in runs {
-                edges.push(edges.last().unwrap() + module * usize_f32(run));
+                edges.push(edges.last().unwrap() + module * f32::from(run));
             }
             let line: Vec<u8> = (0..width)
                 .map(|x| {

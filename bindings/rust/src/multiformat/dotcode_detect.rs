@@ -805,39 +805,32 @@ pub fn detect(
 mod tests {
     use super::*;
     use crate::multiformat::dotcode::tests::{PLAIN, grid};
+    use crate::multiformat::sampling::pictures::drawn;
 
-    /// A white image of the symbol with a quiet zone of three modules, turned
-    /// by `degrees` and 4x4 supersampled.
-    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
-    #[allow(clippy::cast_sign_loss)] // test renderer: small positive coordinates
+    /// A white image of the symbol with a quiet zone of three modules, turned by `degrees`.
     fn render(module: f32, degrees: f32, inverted: bool) -> (Vec<u8>, usize) {
-        let (columns, rows) = (PLAIN.0, PLAIN.1.len());
         let dots = grid(PLAIN);
-        let extent = [columns as f32 + 6., rows as f32 + 6.];
-        let side = (extent[0].hypot(extent[1]) * module) as usize;
+        let extent = [PLAIN.0, PLAIN.1.len()].map(usize_f32);
+        let side = f32_usize((extent[0] + 6.).hypot(extent[1] + 6.) * module);
         let (sin, cos) = degrees.to_radians().sin_cos();
-        let centre = side as f32 / 2.;
-        let gray = (0..side * side)
-            .map(|i| {
-                let mut ink = 0;
-                for sample in 0..16 {
-                    let x = (i % side) as f32 + (sample % 4) as f32 / 4. + 0.125 - centre;
-                    let y = (i / side) as f32 + (sample / 4) as f32 / 4. + 0.125 - centre;
-                    let column = (x * cos + y * sin) / module + columns as f32 / 2.;
-                    let row = (y * cos - x * sin) / module + rows as f32 / 2.;
-                    let (c, r) = (column.floor(), row.floor());
-                    if c >= 0. && r >= 0. && (c as usize) < columns && (r as usize) < rows {
-                        let lit = dots[r as usize * columns + c as usize] > 0.5
-                            && (c as usize + r as usize).is_multiple_of(2);
-                        if lit && (column - c - 0.5).hypot(row - r - 0.5) < 0.4 {
-                            ink += 1;
-                        }
-                    }
-                }
-                let value = u8::try_from(235 - ink * 13).unwrap();
-                if inverted { 255 - value } else { value }
-            })
-            .collect();
+        let centre = usize_f32(side) / 2.;
+        let mut gray = drawn([side; 2], |x, y| {
+            let (x, y) = ((x - centre) / module, (y - centre) / module);
+            let place = [x * cos + y * sin, y * cos - x * sin];
+            let [x, y] = [0, 1].map(|i| place[i] + extent[i] / 2.);
+            let is_inside = x >= 0. && y >= 0. && x < extent[0] && y < extent[1];
+            let [column, row] = [x, y].map(f32_usize);
+            let is_dot = is_inside
+                && (column + row).is_multiple_of(2)
+                && dots[row * PLAIN.0 + column] > 0.5
+                && (x.fract() - 0.5).hypot(y.fract() - 0.5) < 0.4;
+            if is_dot { 27. } else { 235. }
+        });
+        if inverted {
+            for level in &mut gray {
+                *level = 255 - *level;
+            }
+        }
         (gray, side)
     }
 
