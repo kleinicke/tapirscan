@@ -9,7 +9,7 @@
 //!
 //! On a reduced copy of an image, larger symbols whose borders are cut look the same.
 //! QR Codes of any size are read in the same way between three finder patterns or within a
-//! region that another reader found, Han Xin and rMQR symbols where their finders place them.
+//! region that another reader found, Han Xin symbols where their finders place them.
 use crate::Format;
 use crate::multiformat::aztec_detect::rotate;
 use crate::multiformat::module_fit::{Center, Line, fit, placed, rectangle, weights};

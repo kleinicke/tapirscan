@@ -4,13 +4,6 @@ use crate::multiformat::numeric::{f32_isize, f32_usize, f64_f32, u64_f64, usize_
 use crate::multiformat::patches::{Patch, patches};
 use crate::multiformat::{count_finder_work, finder_budget, qr_detect, transition_offsets_into};
 
-#[derive(Clone, Copy)]
-enum ContrastCut {
-    Uncomputed,
-    Unavailable,
-    Value(u8),
-}
-
 type Finders = (Vec<qr_detect::Finder>, bool);
 
 #[derive(Clone)]
@@ -19,12 +12,12 @@ pub struct Images<'a> {
     width: usize,
     height: usize,
     // Shared so that clones (one per parallel reader) do not copy the images.
-    cached: [Option<std::sync::Arc<Vec<bool>>>; 8],
+    cached: [Option<std::sync::Arc<Vec<bool>>>; 7],
     row_offsets: [Option<std::sync::Arc<RowOffsets>>; 4],
-    finders: [Option<std::sync::Arc<Finders>>; 8],
+    finders: [Option<std::sync::Arc<Finders>>; 6],
     identical_thresholds: Option<bool>,
-    qr_contrast_cut: ContrastCut,
-    qr_upper_cut: ContrastCut,
+    /// The cuts of the modes 4 and 6, once they are known.
+    splits: Option<[Option<u8>; 2]>,
 }
 
 /// The places where the rows of a threshold image that the finders scan change color, as
@@ -115,17 +108,20 @@ impl<'a> Images<'a> {
             gray,
             width,
             height,
-            cached: [const { None }; 8],
+            cached: [const { None }; 7],
             row_offsets: [const { None }; 4],
-            finders: [const { None }; 8],
+            finders: [const { None }; 6],
             identical_thresholds: None,
-            qr_contrast_cut: ContrastCut::Uncomputed,
-            qr_upper_cut: ContrastCut::Uncomputed,
+            splits: None,
         }
     }
     /// The grayscale frame the thresholds derive from.
     pub fn gray(&self) -> &'a [u8] {
         self.gray
+    }
+    /// Width and height of the frame.
+    pub fn size(&self) -> [usize; 2] {
+        [self.width, self.height]
     }
     /// Counts of the gray levels on the rows that the finders scan.
     fn histogram(&self) -> [usize; 256] {
@@ -133,47 +129,27 @@ impl<'a> Images<'a> {
         let rows = self.gray.chunks(self.width.max(1)).step_by(step);
         crate::multiformat::histogram(&rows.collect::<Vec<_>>().concat())
     }
-    /// A second foreground split recovers low-contrast ink surrounded by a bright background.
-    pub(crate) fn has_qr_contrast(&mut self) -> bool {
-        if matches!(self.qr_contrast_cut, ContrastCut::Uncomputed) {
-            let histogram = self.histogram();
-            let cut = otsu_cut(&histogram);
-            let nested = cut.and_then(|cut| {
-                let lower = &histogram[..=cut];
-                let min = lower.iter().position(|&count| count > 0)?;
-                let max = lower.iter().rposition(|&count| count > 0)?;
-                if max - min < 6 {
-                    return None;
-                }
-                otsu_cut(lower).map(|value| u8::try_from(value).expect("histogram has 256 bins"))
-            });
-            self.qr_contrast_cut = nested.map_or(ContrastCut::Unavailable, ContrastCut::Value);
-            let upper = cut.and_then(|cut| {
-                let values = &histogram[cut + 1..];
-                let min = values.iter().position(|&count| count > 0)?;
-                let max = values.iter().rposition(|&count| count > 0)?;
-                if max - min < 6 {
-                    return None;
-                }
-                otsu_cut(values)
-                    .map(|value| u8::try_from(value + cut + 1).expect("histogram has 256 bins"))
-            });
-            self.qr_upper_cut = upper.map_or(ContrastCut::Unavailable, ContrastCut::Value);
-        }
-        matches!(self.qr_contrast_cut, ContrastCut::Value(_))
-    }
-    /// An upper foreground split recovers light ink on a darker background.
-    pub(crate) fn has_qr_upper_contrast(&mut self) -> bool {
-        let _ = self.has_qr_contrast();
-        matches!(self.qr_upper_cut, ContrastCut::Value(_))
-    }
-    /// Whether the frame has the foreground split of mode 4 or 6.
+    /// Whether the frame has the foreground split of mode 4, which finds dim ink in a bright
+    /// surround, or that of mode 6, which finds light ink on a darker one.
     pub(crate) fn has_split(&mut self, mode: usize) -> bool {
-        if mode < 6 {
-            self.has_qr_contrast()
-        } else {
-            self.has_qr_upper_contrast()
+        self.splits()[usize::from(mode == 6)].is_some()
+    }
+    /// The cuts of the gray levels on either side of the cut of all.
+    fn splits(&mut self) -> [Option<u8>; 2] {
+        if let Some(splits) = self.splits {
+            return splits;
         }
+        let histogram = self.histogram();
+        let split = |from: usize, to: usize| {
+            let levels = &histogram[from..to];
+            let least = levels.iter().position(|&count| count > 0)?;
+            let most = levels.iter().rposition(|&count| count > 0)?;
+            let cut = (most - least >= 6).then(|| otsu_cut(levels))??;
+            u8::try_from(from + cut).ok()
+        };
+        let cut = otsu_cut(&histogram).map(|cut| cut + 1);
+        let splits = cut.map_or([None; 2], |cut| [split(0, cut), split(cut, 256)]);
+        *self.splits.insert(splits)
     }
     /// Pixel-exact equality permits omitting deterministic repeated work.
     /// Callers with adaptive proposal grouping must also check their own state.
@@ -192,39 +168,25 @@ impl<'a> Images<'a> {
         }
         self.identical_thresholds == Some(true)
     }
-    /// Whether two modes give the same image.
-    pub(crate) fn same(&mut self, first: usize, second: usize) -> bool {
-        let _ = self.get(first);
-        let _ = self.get(second);
-        self.cached[first] == self.cached[second]
-    }
-    /// Return global/local threshold pixels (modes 0/1) or their inverse (2/3).
-    /// The global one follows the light, see [`crate::qr_detect::binarize_midrange`]. The
-    /// QR reader additionally uses checked lower (4/5) and upper (6/7) foreground splits.
+    /// The global and the local threshold image (modes 0 and 1), their inverses (2 and 3), and
+    /// the foreground splits that [`Self::has_split`] tells of (4 and 6) with the inverse of the
+    /// first (5). The global one follows the light, see [`qr_detect::binarize_midrange`].
     ///
     /// # Panics
     ///
-    /// Panics if `mode` is outside the eight cached slots. Local thresholding
+    /// Panics for another `mode` or a split that the frame does not have. Local thresholding
     /// may also panic if the dimensions are inconsistent with the grayscale buffer.
     pub fn get(&mut self, mode: usize) -> &[bool] {
         if self.cached[mode].is_none() {
-            let image: Vec<bool> = if mode == 4 || mode == 6 {
-                let ContrastCut::Value(cut) = (if mode == 4 {
-                    self.qr_contrast_cut
-                } else {
-                    self.qr_upper_cut
-                }) else {
-                    unreachable!("QR contrast availability checked before use");
-                };
-                self.gray.iter().map(|&pixel| pixel <= cut).collect()
-            } else if mode == 5 || mode == 7 {
-                self.get(mode - 1).iter().map(|bit| !*bit).collect()
-            } else if mode == 0 {
-                qr_detect::binarize_midrange(self.gray, self.width, self.height)
-            } else if mode == 1 {
-                qr_detect::binarize(self.gray, self.width, self.height)
-            } else {
-                self.get(mode - 2).iter().map(|b| !*b).collect()
+            let image: Vec<bool> = match mode {
+                0 => qr_detect::binarize_midrange(self.gray, self.width, self.height),
+                1 => qr_detect::binarize(self.gray, self.width, self.height),
+                2 | 3 => inverted(self.get(mode - 2)),
+                5 => inverted(self.get(4)),
+                _ => {
+                    let cut = self.splits()[usize::from(mode == 6)].expect("a split of the frame");
+                    self.gray.iter().map(|&pixel| pixel <= cut).collect()
+                }
             };
             self.cached[mode] = Some(std::sync::Arc::new(image));
         }
@@ -242,14 +204,13 @@ impl<'a> Images<'a> {
             return;
         }
         let (gray, width, height) = (self.gray, self.width, self.height);
-        let invert = |image: &[bool]| std::sync::Arc::new(image.iter().map(|b| !*b).collect());
         let chain = |local: bool| {
             let image = std::sync::Arc::new(if local {
                 qr_detect::binarize(gray, width, height)
             } else {
                 qr_detect::binarize_midrange(gray, width, height)
             });
-            let inverse = invert(&image);
+            let inverse = std::sync::Arc::new(inverted(&image));
             (image, inverse)
         };
         let ((global, global_inverse), (local, local_inverse)) = std::thread::scope(|scope| {
@@ -309,6 +270,10 @@ impl<'a> Images<'a> {
         }
         self.finders[mode].clone().unwrap()
     }
+}
+
+fn inverted(image: &[bool]) -> Vec<bool> {
+    image.iter().map(|dark| !dark).collect()
 }
 
 /// `gray` for the modes 0 and 1 of [`Images`], where symbols are dark, or its inverse for the
@@ -421,13 +386,11 @@ mod foreground_tests {
         for value in [0u8, 127, 255] {
             let pixels = vec![value; 64];
             let mut images = super::Images::new(&pixels, 8, 8);
-            assert!(!images.has_qr_contrast());
-            assert!(!images.has_qr_upper_contrast());
+            assert!(!images.has_split(4) && !images.has_split(6));
         }
         let pixels: Vec<_> = (0..64).map(|i| if i % 2 == 0 { 0 } else { 255 }).collect();
         let mut images = super::Images::new(&pixels, 8, 8);
-        assert!(!images.has_qr_contrast());
-        assert!(!images.has_qr_upper_contrast());
+        assert!(!images.has_split(4) && !images.has_split(6));
     }
     #[test]
     fn splits_come_from_the_rows_that_the_finders_scan() {
@@ -446,26 +409,21 @@ mod foreground_tests {
         }
     }
     #[test]
-    fn lower_and_upper_splits_keep_independent_inverse_run_caches() {
+    fn the_splits_keep_rows_of_their_own_and_an_inverse_shares_them() {
         let pixels: Vec<_> = (0..64)
             .map(|i| [0, 10, 20, 30, 220, 230, 240, 250][i % 8])
             .collect();
         let mut images = super::Images::new(&pixels, 8, 8);
-        assert!(images.has_qr_contrast());
-        assert!(images.has_qr_upper_contrast());
-        let lower = images.get(4).to_vec();
-        let upper = images.get(6).to_vec();
-        assert_ne!(lower, upper);
-        for (mode, bits) in [(4, lower), (6, upper)] {
-            let (normal, rows) = images.get_with_runs(mode);
-            assert_eq!(normal, bits);
+        assert!(images.has_split(4) && images.has_split(6));
+        let mut changes = |mode: usize| {
+            let (image, rows) = images.get_with_runs(mode);
             let mut offsets = Vec::new();
-            rows.copy_or_extract(0, &bits[..8], &mut offsets);
-            let (inverse, rows) = images.get_with_runs(mode + 1);
-            assert_eq!(inverse, bits.iter().map(|bit| !*bit).collect::<Vec<_>>());
-            let mut inverted_offsets = Vec::new();
-            rows.copy_or_extract(0, &inverse[..8], &mut inverted_offsets);
-            assert_eq!(offsets, inverted_offsets);
-        }
+            rows.copy_or_extract(0, &image[..8], &mut offsets);
+            (image[..8].to_vec(), offsets)
+        };
+        let [(lower, first), (upper, second), (inverse, third)] = [4, 6, 5].map(&mut changes);
+        assert_eq!((first, second), (vec![0, 2, 8], vec![0, 6, 8]));
+        assert_eq!((third, inverse), (vec![0, 2, 8], super::inverted(&lower)));
+        assert_ne!(lower, upper);
     }
 }

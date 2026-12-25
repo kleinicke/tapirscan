@@ -81,10 +81,6 @@ pub struct Regions {
     /// records them. Not part of the output: the QR frontend pairs the unread ones
     /// into windows for a local retry.
     pub qr_finders: Vec<[f32; 4]>,
-    /// Whether an unread QR grid came close to localization without reaching an
-    /// undecoded region: its two format copies agree. Not part of the output: Low's
-    /// evidence retry runs on it.
-    pub near_qr: bool,
 }
 impl Regions {
     pub fn add(&mut self, format: Format, polygon: Quad, score: f32, support: usize) {

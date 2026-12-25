@@ -553,7 +553,7 @@ pub(super) mod tests {
     use super::{FIT_WORK, Found, Frame, View, recover};
     use crate::multiformat::numeric::{f32_usize, usize_f32};
     use crate::multiformat::qr;
-    use crate::multiformat::qr_detect::{Grid, Pass, Policy, detect_with};
+    use crate::multiformat::qr_detect::{Grid, Pass, Policy, detect};
     use crate::multiformat::{binarization::Images, regions::Regions};
 
     pub const TEXT: &str = "TAPIRSCAN ALIGNMENT GRID TEST: VERSION SEVEN";
@@ -645,7 +645,7 @@ pub(super) mod tests {
         let mut images = Images::new(gray, size, size);
         let mut regions = Regions::default();
         let (policy, pass) = (Policy::for_mode(1), Pass::standard());
-        detect_with(size, size, &mut regions, &mut images, policy, pass)
+        detect(&mut images, &mut regions, policy, pass)
             .0
             .into_iter()
             .map(|read| read.text)

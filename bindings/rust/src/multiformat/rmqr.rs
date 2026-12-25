@@ -1,6 +1,6 @@
 //! Rectangular Micro QR sampled-grid decoding for all 32 sizes, M/H correction.
 //! This module does not locate symbols in images or guess a sampling transform.
-use crate::multiformat::{qr, reed_solomon, rmqr_tables as table};
+use crate::multiformat::{qr, rmqr_tables as table};
 
 /// Wrong modules that a format word counts at most, and most in both words.
 const LOST: usize = 5;
@@ -125,42 +125,6 @@ fn codewords(matrix: &[bool], w: usize, h: usize, count: usize) -> Option<Vec<u8
     (at >= count * 8 && at < count * 8 + 8).then_some(bytes)
 }
 
-fn correct(stream: &[u8], data_count: usize, block_count: usize) -> Option<(Vec<u8>, usize)> {
-    let ecc = (stream.len() - data_count) / block_count;
-    if !(stream.len() - data_count).is_multiple_of(block_count) {
-        return None;
-    }
-    let short = data_count / block_count;
-    let short_count = block_count - data_count % block_count;
-    let sizes: Vec<_> = (0..block_count)
-        .map(|i| short + usize::from(i >= short_count))
-        .collect();
-    let mut blocks: Vec<_> = sizes.iter().map(|&n| vec![0; n + ecc]).collect();
-    let mut at = 0;
-    for col in 0..=short {
-        for (block, &n) in blocks.iter_mut().zip(&sizes) {
-            if col < n {
-                block[col] = *stream.get(at)?;
-                at += 1;
-            }
-        }
-    }
-    for col in 0..ecc {
-        for (block, &n) in blocks.iter_mut().zip(&sizes) {
-            block[n + col] = *stream.get(at)?;
-            at += 1;
-        }
-    }
-    let mut data = Vec::with_capacity(data_count);
-    let mut corrected = 0;
-    let field = reed_solomon::gf256(0x11d);
-    for (block, &n) in blocks.iter_mut().zip(&sizes) {
-        corrected += field.correct(block, ecc, 0)?;
-        data.extend_from_slice(&block[..n]);
-    }
-    Some((data, corrected))
-}
-
 /// Decode an upright module grid without quiet zones. Dimensions and format
 /// information must agree; ambiguous format copies are rejected.
 pub fn decode_matrix(matrix: &[bool], width: usize, height: usize) -> Option<qr::Payload> {
@@ -170,7 +134,8 @@ pub fn decode_matrix(matrix: &[bool], width: usize, height: usize) -> Option<qr:
     }
     let info = format(matrix, version)?;
     let stream = codewords(matrix, width, height, table::TOTAL_CODEWORDS[version])?;
-    let (data, corrected) = correct(&stream, table::DATA_CODEWORDS[info], table::BLOCKS[info])?;
+    let (data_count, blocks) = (table::DATA_CODEWORDS[info], table::BLOCKS[info]);
+    let (data, corrected) = qr::correct_blocks(&stream, data_count, blocks)?;
     let mut payload = qr::parse(&data, version, true)?;
     payload.corrected = corrected;
     Some(payload)

@@ -1,23 +1,9 @@
-//! The QR-only reader: the shared detector under the [`Policy`] of an effort, 0 for Low
-//! and 1 for Medium, plus evidence and finder-pair window retries and halved copies of
-//! unread frames with large finders. The multi-format groups use the same detector and
-//! policy without the window retry.
+//! The QR reader: the detector under the [`Policy`] of an effort, 0 for Low and 1 for Medium, and
+//! in Medium windows around finder pairs beside a read and a halved copy of unread frames with
+//! large finders.
 use crate::multiformat::numeric::{f32_usize, usize_f32};
-use crate::multiformat::qr_detect::{self, FULL_BUDGET, Pass, Policy, Symbols};
+use crate::multiformat::qr_detect::{self, FOREGROUND_MODES, FULL_BUDGET, Pass, Policy};
 use crate::multiformat::{Detection, Scan, binarization, regions};
-
-/// Run one detection pass under the policy of `effort`.
-fn detect(
-    width: usize,
-    height: usize,
-    regions: &mut regions::Regions,
-    binary: &mut binarization::Images<'_>,
-    effort: usize,
-    pass: Pass,
-) -> (Vec<Detection>, bool) {
-    let policy = Policy::for_mode(effort);
-    qr_detect::detect_with(width, height, regions, binary, policy, pass)
-}
 
 /// [`scan_with_images`] with its own thresholds.
 #[cfg(test)]
@@ -40,8 +26,8 @@ pub fn scan_with_images(
         return Scan::default();
     }
     let mut regions = regions::Regions::default();
-    let pass = Pass::standard();
-    let (mut reads, limited) = detect(width, height, &mut regions, binary, effort, pass);
+    let (policy, pass) = (Policy::for_mode(effort), Pass::standard());
+    let (mut reads, limited) = qr_detect::detect(binary, &mut regions, policy, pass);
     if reads.is_empty()
         && effort >= 1
         && width.max(height) <= FULL_HD_SIDE
@@ -49,16 +35,6 @@ pub fn scan_with_images(
     {
         reads = scan_half(image, width, height);
     }
-    // Low retries a frame that read nothing but holds QR evidence.
-    qr_detect::evidence_retry(
-        image,
-        [width, height],
-        &mut reads,
-        &regions,
-        binary,
-        Policy::for_mode(effort),
-        Symbols::QR,
-    );
     if effort >= 1 && !reads.is_empty() {
         let further = further_symbols(image, width, height, &regions.qr_finders, &reads);
         reads.extend(further);
@@ -66,15 +42,16 @@ pub fn scan_with_images(
     Scan::of(reads, regions, limited)
 }
 
-/// Retry the two additional foreground thresholds on an unresolved source image.
+/// Scan the foreground split of an unresolved source image.
 pub fn scan_foreground(image: &[u8], width: usize, height: usize) -> Scan {
     let mut binary = binarization::Images::new(image, width, height);
     let mut regions = regions::Regions::default();
     let pass = Pass {
-        modes: 4..8,
+        modes: FOREGROUND_MODES,
         budget: FULL_BUDGET,
     };
-    let (reads, limited) = detect(width, height, &mut regions, &mut binary, 1, pass);
+    let policy = Policy::for_mode(1);
+    let (reads, limited) = qr_detect::detect(&mut binary, &mut regions, policy, pass);
     Scan::of(reads, regions, limited)
 }
 
@@ -104,13 +81,9 @@ const HALF_COPY_MODULE: f32 = 16.;
 /// Decode attempts of each window pass. A window holds one candidate symbol, whose
 /// triples rank first; the rest are triples of texture around it.
 const WINDOW_BUDGET: usize = 60;
-/// Threshold modes of a window's first pass: the global and local thresholds,
+/// Threshold modes of a window: the global and local thresholds,
 /// recomputed for the window at full row density.
 const WINDOW_MODES: std::ops::Range<usize> = 0..2;
-/// Threshold modes of a window's second pass: the foreground split, which separates a
-/// symbol from a dark surround. On the development sets the inverse and upper-contrast
-/// modes read nothing further in windows.
-const WINDOW_FOREGROUND: std::ops::Range<usize> = 4..6;
 /// Cell size in pixels of the finder counts that rank pairs.
 const COUNT_CELL: usize = 16;
 
@@ -324,25 +297,20 @@ pub fn window_pixels(
     (out, w, h)
 }
 
-/// Scan one window with its own thresholds, then its foreground split if that read
-/// nothing, and map the reads back to frame coordinates. Windows beyond
-/// [`WINDOW_MAX`] are scanned reduced.
+/// Scan one window with its own thresholds and map the reads back to frame coordinates.
+/// Windows beyond [`WINDOW_MAX`] are scanned reduced.
 fn scan_window(image: &[u8], width: usize, window: [usize; 4]) -> Vec<Detection> {
     let [x0, y0, x1, y1] = window;
     let factor = (x1 - x0).max(y1 - y0).div_ceil(WINDOW_MAX).max(1);
     let (crop, w, h) = window_pixels(image, width, window, factor);
     let mut binary = binarization::Images::new(&crop, w, h);
-    let mut read = |modes| {
-        let budget = WINDOW_BUDGET;
-        let pass = Pass { modes, budget };
-        let mut regions = regions::Regions::default();
-        let (reads, limited) = detect(w, h, &mut regions, &mut binary, 1, pass);
-        Scan::of(reads, regions, limited).barcodes
+    let mut regions = regions::Regions::default();
+    let pass = Pass {
+        modes: WINDOW_MODES,
+        budget: WINDOW_BUDGET,
     };
-    let mut reads = read(WINDOW_MODES);
-    if reads.is_empty() {
-        reads = read(WINDOW_FOREGROUND);
-    }
+    let policy = Policy::for_mode(1);
+    let mut reads = qr_detect::detect(&mut binary, &mut regions, policy, pass).0;
     map_back(&mut reads, factor, [x0, y0]);
     reads
 }
@@ -409,7 +377,8 @@ fn scan_half(image: &[u8], width: usize, height: usize) -> Vec<Detection> {
     let (copy, w, h) = window_pixels(image, width, [0, 0, width, height], 2);
     let mut binary = binarization::Images::new(&copy, w, h);
     let mut regions = regions::Regions::default();
-    let (mut reads, _) = detect(w, h, &mut regions, &mut binary, 1, Pass::standard());
+    let (policy, pass) = (Policy::for_mode(1), Pass::standard());
+    let mut reads = qr_detect::detect(&mut binary, &mut regions, policy, pass).0;
     map_back(&mut reads, 2, [0, 0]);
     reads
 }
@@ -420,44 +389,14 @@ mod tests {
         REDUCED_WINDOWS, WINDOW_MAX, WINDOW_REACH, large_triple, local_windows, scan_half,
         scan_window, scan_with_effort, unread_finders, window_pixels,
     };
+    use crate::multiformat::qr_detect::policy_tests::draw_tapirscan;
 
     /// Version 1-M "TAPIRSCAN", drawn dark on light with `scale`-pixel modules at
     /// `origin` in a `width` x `height` frame.
     fn frame(width: usize, height: usize, origin: [usize; 2], scale: usize) -> Vec<u8> {
-        let rows = [
-            "111111101101001111111",
-            "100000101100001000001",
-            "101110100011001011101",
-            "101110101110101011101",
-            "101110100001001011101",
-            "100000100111101000001",
-            "111111101010101111111",
-            "000000001111100000000",
-            "101101110111101001011",
-            "000001001001111100011",
-            "011110110111000001001",
-            "100011010001001011111",
-            "001100100010100100000",
-            "000000001101001010111",
-            "111111101111100101101",
-            "100000101010000110100",
-            "101110100010111000111",
-            "101110101101001101010",
-            "101110101000101100000",
-            "100000100110010100100",
-            "111111101000010011010",
-        ];
         let mut gray = vec![220; width * height];
-        for (y, row) in rows.iter().enumerate() {
-            for (x, bit) in row.bytes().enumerate() {
-                if bit == b'1' {
-                    for dy in 0..scale {
-                        let start = (origin[1] + y * scale + dy) * width + origin[0] + x * scale;
-                        gray[start..start + scale].fill(30);
-                    }
-                }
-            }
-        }
+        let corner = origin.map(|v| v - 4 * scale);
+        draw_tapirscan(&mut gray, width, corner, scale, [30, 220]);
         gray
     }
 

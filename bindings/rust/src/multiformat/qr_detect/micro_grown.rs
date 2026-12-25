@@ -5,7 +5,7 @@
 //! leads, each by the levels around it, and their borders correct it for the next line.
 use super::map;
 use super::micro_gray::{fixed, format, quarter_turn};
-use crate::multiformat::blur::System;
+use crate::multiformat::blur::{System, dot};
 use crate::multiformat::numeric::usize_f32;
 use crate::multiformat::sampling::Gray;
 use crate::multiformat::{micro_qr, qr};
@@ -56,10 +56,6 @@ fn terms(x: f32, y: f32) -> [f32; 10] {
     let [u, v] = [x, y].map(|v| (v - 3.5) / 8.);
     let (uu, uv, vv) = (u * u, u * v, v * v);
     [1., u, v, uu, uv, vv, uu * u, uu * v, u * vv, vv * v]
-}
-
-fn dot(a: &[f32; 10], b: &[f32; 10]) -> f32 {
-    a.iter().zip(b).map(|(a, b)| a * b).sum()
 }
 
 /// Columns and rows of the modules of a square.
@@ -265,7 +261,8 @@ fn read_turned(image: Gray<'_>, grid: [f32; 8]) -> Option<(qr::Payload, [[f32; 2
 mod tests {
     use super::super::micro_gray::tests::symbol;
     use super::{Gray, read};
-    use crate::multiformat::numeric::{f32_u8, f32_usize, usize_f32};
+    use crate::multiformat::numeric::f32_usize;
+    use crate::multiformat::sampling::pictures::drawn;
 
     /// Pixels per module, the corner of the symbol and the side of the picture.
     const MODULE: f32 = 6.;
@@ -286,15 +283,7 @@ mod tests {
             let is_dark = is_inside && modules[f32_usize(v) * 15 + f32_usize(u)];
             light(u, v, if is_dark { 60. } else { 200. })
         };
-        let pixels = (0..SIDE * SIDE).map(|i| {
-            let (x, y) = (usize_f32(i % SIDE), usize_f32(i / SIDE));
-            let parts = (0..16).map(|k| {
-                let [dx, dy] = [k % 4, k / 4].map(|part| (usize_f32(part) + 0.5) / 4.);
-                level(x + dx, y + dy)
-            });
-            f32_u8(parts.sum::<f32>() / 16.)
-        });
-        let gray: Vec<u8> = pixels.collect();
+        let gray = drawn([SIDE; 2], level);
         let finder = [MODULE, 0., CORNER, 0., MODULE, CORNER, 0., 0.];
         read(Gray::new(&gray, SIDE, SIDE), &finder).map(|(read, _)| read.text)
     }

@@ -410,8 +410,8 @@ pub fn detect(
 pub(crate) mod tests {
     use super::*;
     use crate::multiformat::module_fit::rectangle;
-    use crate::multiformat::numeric::f32_u8;
     use crate::multiformat::qr_detect::homography;
+    use crate::multiformat::sampling::pictures::{blurred, drawn};
 
     /// "TAPIR" as a symbol of 77 x 7 modules.
     pub const SYMBOL: [&str; 7] = [
@@ -455,29 +455,10 @@ pub(crate) mod tests {
                     .get(f32_usize(row))
                     .is_some_and(|modules| modules.as_bytes().get(f32_usize(column)) == Some(&b'1'))
         };
-        let level = |i: usize| {
-            let [x, y] = [i % size[0], i / size[0]].map(f);
-            let part = |k: usize| f(k) / 4. + 0.125;
-            let ink = (0..16).filter(|k| is_dark(x + part(k % 4), y + part(k / 4)));
+        drawn(size, |x, y| {
             let light = 1. - shade * x / f(size[0]);
-            f32_u8(light * (220. - 170. * f(ink.count()) / 16.))
-        };
-        (0..size[0] * size[1]).map(level).collect()
-    }
-
-    /// `gray` blurred by a standard deviation of the root of half of `passes` pixels.
-    fn blurred(mut gray: Vec<u8>, width: usize, passes: usize) -> Vec<u8> {
-        for _ in 0..passes {
-            for step in [1, width] {
-                let level = |at: usize| u16::from(gray.get(at).copied().unwrap_or(220));
-                let soft = |at: usize| {
-                    let sum = level(at.wrapping_sub(step)) + 2 * level(at) + level(at + step);
-                    u8::try_from(sum / 4).unwrap()
-                };
-                gray = (0..gray.len()).map(soft).collect();
-            }
-        }
-        gray
+            light * if is_dark(x, y) { 50. } else { 220. }
+        })
     }
 
     /// The corners of the symbol four modules inside an image, and the size of that one.

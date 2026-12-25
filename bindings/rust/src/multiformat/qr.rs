@@ -4,6 +4,7 @@ use crate::multiformat::numeric::{usize_f32, usize_u16, usize_u32};
 use crate::multiformat::qr_tables::{BLOCKS, ECC};
 use crate::multiformat::syntax::Syntax;
 use crate::multiformat::{StructuredAppend, encoding, reed_solomon};
+use std::array::from_fn;
 
 /// The decoded data of a matrix or stacked symbol.
 #[derive(Debug, Default)]
@@ -16,43 +17,26 @@ pub struct Payload {
     pub corrected: usize,
     pub syntax: Syntax,
 }
-type Coordinates = [(usize, usize); 15];
-fn format_coordinates(n: usize) -> (Coordinates, Coordinates) {
-    let a = [
-        (8, 0),
-        (8, 1),
-        (8, 2),
-        (8, 3),
-        (8, 4),
-        (8, 5),
-        (8, 7),
-        (8, 8),
-        (7, 8),
-        (5, 8),
-        (4, 8),
-        (3, 8),
-        (2, 8),
-        (1, 8),
-        (0, 8),
-    ];
-    let b = [
-        (n - 1, 8),
-        (n - 2, 8),
-        (n - 3, 8),
-        (n - 4, 8),
-        (n - 5, 8),
-        (n - 6, 8),
-        (n - 7, 8),
-        (n - 8, 8),
-        (8, n - 7),
-        (8, n - 6),
-        (8, n - 5),
-        (8, n - 4),
-        (8, n - 3),
-        (8, n - 2),
-        (8, n - 1),
-    ];
-    (a, b)
+/// The modules of the two copies of the format word in a symbol of `n` modules, lowest bit first.
+fn format_modules(n: usize) -> [[(usize, usize); 15]; 2] {
+    // Beside the finder pattern, but for the timing pattern.
+    const NEAR: [usize; 8] = [0, 1, 2, 3, 4, 5, 7, 8];
+    [
+        from_fn(|i| {
+            if i < 8 {
+                (8, NEAR[i])
+            } else {
+                (NEAR[14 - i], 8)
+            }
+        }),
+        from_fn(|i| {
+            if i < 8 {
+                (n - 1 - i, 8)
+            } else {
+                (8, n - 15 + i)
+            }
+        }),
+    ]
 }
 /// The 15-bit format words of all five-bit data, under `mask`.
 pub(crate) const fn format_words(mask: u16) -> [u16; 32] {
@@ -70,10 +54,7 @@ pub(crate) const fn format_words(mask: u16) -> [u16; 32] {
     }
     codes
 }
-const FORMAT_CODES: [u16; 32] = format_words(0x5412);
-fn format_code(data: u16) -> u16 {
-    FORMAT_CODES[usize::from(data)]
-}
+const FORMAT_WORDS: [u16; 32] = format_words(0x5412);
 
 /// The format-information copies read from a symbol grid: the first and second
 /// copy as they stand, then both mirrored. `None` when a module lies outside the image.
@@ -81,16 +62,21 @@ fn read_format_words(
     n: usize,
     mut read: impl FnMut(usize, usize) -> Option<bool>,
 ) -> Option<[u16; 4]> {
-    let (a, b) = format_coordinates(n);
     let mut formats = [0u16; 4];
-    for (index, coordinates) in [a, b].iter().enumerate() {
-        for (bit, &(x, y)) in coordinates.iter().enumerate() {
+    for (index, modules) in format_modules(n).iter().enumerate() {
+        for (bit, &(x, y)) in modules.iter().enumerate() {
             let (normal, mirrored) = (read(x, y)?, read(y, x)?);
             formats[index] |= u16::from(normal) << bit;
             formats[index + 2] |= u16::from(mirrored) << bit;
         }
     }
     Some(formats)
+}
+
+/// Wrong modules of both timing patterns of a symbol of `n` modules.
+fn timing_errors(n: usize, mut read: impl FnMut(usize, usize) -> Option<bool>) -> usize {
+    let mut wrong = |x, y| usize::from(read(x, y) != Some((x + y) % 2 == 0));
+    (8..n - 8).map(|i| wrong(6, i) + wrong(i, 6)).sum()
 }
 
 /// Cheap geometric header screening before allocating and sampling a full grid.
@@ -100,26 +86,12 @@ pub fn plausible_image_header(
     n: usize,
     mut read: impl FnMut(usize, usize) -> Option<bool>,
 ) -> bool {
-    let Some(formats) = read_format_words(n, &mut read) else {
-        return false;
+    let near = |word: u16| {
+        let distances = FORMAT_WORDS.map(|code| (word ^ code).count_ones());
+        distances.iter().any(|&distance| distance <= 3)
     };
-    if !(0..32).any(|data| {
-        let code = format_code(data);
-        formats
-            .iter()
-            .any(|&value| (value ^ code).count_ones() <= 3)
-    }) {
-        return false;
-    }
-    let mut errors = 0;
-    let mut total = 0;
-    for i in 8..n - 8 {
-        for (x, y) in [(6, i), (i, 6)] {
-            total += 1;
-            errors += usize::from(read(x, y) != Some(i % 2 == 0));
-        }
-    }
-    errors * 5 <= total * 2
+    read_format_words(n, &mut read).is_some_and(|words| words.into_iter().any(near))
+        && timing_errors(n, read) * 5 <= (n - 16) * 4
 }
 pub fn alignment_positions(version: usize) -> Vec<usize> {
     if version == 1 {
@@ -157,7 +129,6 @@ static LAYOUTS: [std::sync::OnceLock<Vec<(u16, u8)>>; 40] =
     [const { std::sync::OnceLock::new() }; 40];
 fn layout(version: usize) -> Vec<(u16, u8)> {
     let n = 17 + version * 4;
-    let (a, b) = format_coordinates(n);
     let mut function = vec![false; n * n];
     for y in 0..n {
         for x in 0..n {
@@ -181,7 +152,7 @@ fn layout(version: usize) -> Vec<(u16, u8)> {
             }
         }
     }
-    for (x, y) in a.into_iter().chain(b) {
+    for (x, y) in format_modules(n).into_iter().flatten() {
         function[y * n + x] = true;
     }
     function[(n - 8) * n + 8] = true;
@@ -222,9 +193,9 @@ pub fn decode_matrix(matrix: &[bool], n: usize) -> Option<Payload> {
         return None;
     }
     let version = (n - 17) / 4;
-    let copies = format_copies(matrix, n);
-    let (format, errors) = nearest((0..32).map(|data| {
-        let [a, b] = copies.map(|copy| (copy ^ format_code(data)).count_ones());
+    let copies = format_copies(matrix, n)?;
+    let (format, errors) = nearest(FORMAT_WORDS.iter().map(|word| {
+        let [a, b] = copies.map(|copy| (copy ^ word).count_ones());
         a.min(b)
     }))?;
     if errors > 3 {
@@ -248,44 +219,35 @@ pub fn decode_matrix(matrix: &[bool], n: usize) -> Option<Payload> {
             })
         })
         .collect();
-    let ecc = ECC[level][version];
-    let count = BLOCKS[level][version];
-    let short = code.len() / count;
-    let longs = code.len() % count;
-    let short_count = count - longs;
-    let lengths: Vec<usize> = (0..count)
-        .map(|i| short - ecc + usize::from(i >= short_count))
-        .collect();
-    let mut blocks: Vec<Vec<u8>> = lengths.iter().map(|&l| vec![0; l + ecc]).collect();
-    let mut at = 0;
-    for column in 0..*lengths.iter().max()? {
-        for (block, &data_length) in blocks.iter_mut().zip(&lengths) {
-            if let Some(value) = block[..data_length].get_mut(column) {
-                *value = *code.get(at)?;
-                at += 1;
-            }
-        }
-    }
-    for j in 0..ecc {
-        for i in 0..count {
-            blocks[i][lengths[i] + j] = *code.get(at)?;
-            at += 1;
-        }
-    }
-    if at != code.len() {
-        return None;
-    }
-    let field = reed_solomon::gf256(0x11d);
-    let mut corrected = 0;
-    let mut data = Vec::new();
-    for (mut block, length) in blocks.into_iter().zip(lengths) {
-        corrected += field.correct(&mut block, ecc, 0)?;
-        data.extend_from_slice(&block[..length]);
-    }
+    let blocks = BLOCKS[level][version];
+    let data_count = code.len().checked_sub(ECC[level][version] * blocks)?;
+    let (data, corrected) = correct_blocks(&code, data_count, blocks)?;
     Some(Payload {
         corrected,
         ..parse(&data, version, false)?
     })
+}
+/// The `data_count` data codewords of the interleaved `blocks` in `code`, and the number of
+/// corrections. The last blocks may hold a data codeword more than the others.
+pub(crate) fn correct_blocks(
+    code: &[u8],
+    data_count: usize,
+    blocks: usize,
+) -> Option<(Vec<u8>, usize)> {
+    let longer = data_count % blocks;
+    let (data, checks) = code.split_at(data_count);
+    let (common, last) = data.split_at(data_count - longer);
+    let field = reed_solomon::gf256(0x11d);
+    let (mut data, mut corrected) = (Vec::with_capacity(data_count), 0);
+    for i in 0..blocks {
+        let mut block: Vec<u8> = common.iter().skip(i).step_by(blocks).copied().collect();
+        block.extend((i + longer).checked_sub(blocks).map(|i| last[i]));
+        let length = block.len();
+        block.extend(checks.iter().skip(i).step_by(blocks));
+        corrected += field.correct(&mut block, checks.len() / blocks, 0)?;
+        data.extend_from_slice(&block[..length]);
+    }
+    Some((data, corrected))
 }
 /// The bytes of a segment of `count` characters: numeric (mode 1), alphanumeric (2), bytes
 /// (4), kanji (8) or hanzi (13).
@@ -475,12 +437,9 @@ fn application_indicator(value: usize) -> Option<String> {
 }
 
 /// The two copies of the format word of a sampled grid.
-fn format_copies(matrix: &[bool], n: usize) -> [u16; 2] {
-    let (a, b) = format_coordinates(n);
-    [a, b].map(|copy| {
-        let bits = copy.iter().map(|&(x, y)| u16::from(matrix[y * n + x]));
-        bits.enumerate().fold(0, |word, (i, bit)| word | bit << i)
-    })
+fn format_copies(matrix: &[bool], n: usize) -> Option<[u16; 2]> {
+    let [a, b, ..] = read_format_words(n, |x, y| matrix.get(y * n + x).copied())?;
+    Some([a, b])
 }
 
 /// The place and the distance of the least of `distances`; none if two are equally small.
@@ -500,15 +459,13 @@ pub(crate) fn nearest(distances: impl Iterator<Item = u32>) -> Option<(usize, u3
 
 /// Whether both format copies of a sampled grid lie within two bits of the same
 /// format word.
-pub fn format_copies_agree(matrix: &[bool], n: usize) -> bool {
-    if n < 21 || matrix.len() != n * n {
-        return false;
-    }
-    let [a, b] = format_copies(matrix, n);
-    (0..32).any(|d| {
-        let c = format_code(d);
-        (a ^ c).count_ones() <= 2 && (b ^ c).count_ones() <= 2
-    })
+fn format_copies_agree(matrix: &[bool], n: usize) -> bool {
+    n >= 21
+        && matrix.len() == n * n
+        && format_copies(matrix, n).is_some_and(|copies| {
+            let near = |word: &u16| copies.iter().all(|copy| (copy ^ word).count_ones() <= 2);
+            FORMAT_WORDS.iter().any(near)
+        })
 }
 
 /// Conservative localization evidence after payload failure: two agreeing BCH
@@ -517,12 +474,7 @@ pub fn localization_score(matrix: &[bool], n: usize) -> Option<f32> {
     if !format_copies_agree(matrix, n) {
         return None;
     }
-    let errors = (8..n - 8)
-        .map(|i| {
-            usize::from(matrix[6 * n + i] != (i % 2 == 0))
-                + usize::from(matrix[i * n + 6] != (i % 2 == 0))
-        })
-        .sum::<usize>();
+    let errors = timing_errors(n, |x, y| Some(matrix[y * n + x]));
     let score = 1. - usize_f32(errors) / usize_f32(2 * (n - 16));
     (score >= 0.8).then_some(score)
 }
@@ -641,41 +593,5 @@ mod payload_tests {
             ("AA\u{1d}".into(), Syntax::Application)
         );
         assert_eq!(read(&[(9, 4), (255, 8)]), ("A\u{1d}".into(), Syntax::Plain));
-    }
-}
-
-#[cfg(test)]
-mod header_proposal_tests {
-    use super::*;
-
-    type CoordinateList = Vec<(usize, usize)>;
-    fn reference_format_coordinates(n: usize) -> (CoordinateList, CoordinateList) {
-        let mut a: Vec<_> = (0..6).map(|i| (8, i)).collect();
-        a.extend([(8, 7), (8, 8), (7, 8)]);
-        a.extend((9..15).map(|i| (14 - i, 8)));
-        let mut b: Vec<_> = (0..8).map(|i| (n - 1 - i, 8)).collect();
-        b.extend((8..15).map(|i| (8, n - 15 + i)));
-        (a, b)
-    }
-
-    fn reference_format_code(data: u16) -> u16 {
-        let mut r = data;
-        for _ in 0..10 {
-            r = (r << 1) ^ if r & 512 != 0 { 0x537 } else { 0 };
-        }
-        ((data << 10) | r) ^ 0x5412
-    }
-
-    #[test]
-    fn fixed_header_tables_match_original_for_all_models_and_codes() {
-        for n in (21..=177).step_by(4) {
-            let (new_a, new_b) = format_coordinates(n);
-            let (reference_a, reference_b) = reference_format_coordinates(n);
-            assert_eq!(new_a.as_slice(), reference_a.as_slice());
-            assert_eq!(new_b.as_slice(), reference_b.as_slice());
-        }
-        for data in 0..32 {
-            assert_eq!(format_code(data), reference_format_code(data));
-        }
     }
 }

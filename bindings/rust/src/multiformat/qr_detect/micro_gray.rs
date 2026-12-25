@@ -382,7 +382,8 @@ pub(super) fn format(modules: &[bool], n: usize, most: u32) -> Option<(usize, us
 
 #[cfg(test)]
 pub(super) mod tests {
-    use crate::multiformat::numeric::{f32_u8, f32_usize, usize_f32};
+    use crate::multiformat::numeric::f32_usize;
+    use crate::multiformat::sampling::pictures::{blurred, drawn};
 
     /// Zint 2.16 `-b 97 --vers=3 --secure=2 -d abc`.
     const M3_M_ABC: [&str; 15] = [
@@ -426,65 +427,28 @@ pub(super) mod tests {
         (modules, symbol, mask)
     }
 
-    /// The `modules` of a symbol of side 15 under `truth`, dark 60 on light 200, area-sampled and blurred by a
-    /// Gaussian of `sigma` pixels, with a fixed noise pattern of `noise` levels.
-    fn render(modules: &[bool], truth: &[f32; 8], side: usize, sigma: f32, noise: f32) -> Vec<u8> {
+    /// The `modules` of a symbol of side 15 under `truth`, dark 60 on light 200, after `soft`
+    /// passes of the blur, with a fixed noise pattern.
+    fn render(modules: &[bool], truth: &[f32; 8], side: usize, soft: usize) -> Vec<u8> {
         let det = truth[0] * truth[4] - truth[1] * truth[3];
-        let mut plane = vec![0_f32; side * side];
-        for (index, value) in plane.iter_mut().enumerate() {
-            let mut sum = 0.;
-            for sub in 0..16 {
-                let px = usize_f32(index % side) + (usize_f32(sub % 4) + 0.5) / 4.;
-                let py = usize_f32(index / side) + (usize_f32(sub / 4) + 0.5) / 4.;
-                let (dx, dy) = (px - truth[2], py - truth[5]);
-                let x = (truth[4] * dx - truth[1] * dy) / det;
-                let y = (truth[0] * dy - truth[3] * dx) / det;
-                let inside = [x, y].iter().all(|v| (0. ..15.).contains(v));
-                let [column, row] = [x, y].map(f32_usize);
-                let dark = inside && modules[row * 15 + column];
-                sum += if dark { 60. } else { 200. };
+        let sharp = drawn([side; 2], |x, y| {
+            let (dx, dy) = (x - truth[2], y - truth[5]);
+            let x = (truth[4] * dx - truth[1] * dy) / det;
+            let y = (truth[0] * dy - truth[3] * dx) / det;
+            let is_inside = [x, y].iter().all(|v| (0. ..15.).contains(v));
+            let [column, row] = [x, y].map(f32_usize);
+            if is_inside && modules[row * 15 + column] {
+                60.
+            } else {
+                200.
             }
-            *value = sum / 16.;
+        });
+        let mut gray = blurred(sharp, side, soft);
+        for (i, level) in gray.iter_mut().enumerate() {
+            // Noise of up to four levels.
+            *level = *level - 4 + u8::try_from((i * 7919 + 13) % 17 / 2).unwrap();
         }
-        let reach = f32_usize((3. * sigma).ceil());
-        let kernel: Vec<f32> = (0..=2 * reach)
-            .map(|i| {
-                let d = usize_f32(i) - usize_f32(reach);
-                (-0.5 * d * d / (sigma * sigma)).exp()
-            })
-            .collect();
-        let total: f32 = kernel.iter().sum();
-        let pass = |plane: &[f32], step: usize| -> Vec<f32> {
-            (0..side * side)
-                .map(|i| {
-                    let (x, y) = (i % side, i / side);
-                    let along = if step == 1 { x } else { y };
-                    kernel
-                        .iter()
-                        .enumerate()
-                        .map(|(k, w)| {
-                            let at = (along + k).saturating_sub(reach).min(side - 1);
-                            let j = if step == 1 {
-                                y * side + at
-                            } else {
-                                at * side + x
-                            };
-                            w * plane[j]
-                        })
-                        .sum::<f32>()
-                        / total
-                })
-                .collect()
-        };
-        let blurred = pass(&pass(&plane, 1), side);
-        blurred
-            .iter()
-            .enumerate()
-            .map(|(i, v)| {
-                let wobble = usize_f32((i * 7919 + 13) % 17) / 8. - 1.;
-                f32_u8(noise.mul_add(wobble, *v).round().clamp(0., 255.))
-            })
-            .collect()
+        gray
     }
 
     #[test]
@@ -492,7 +456,7 @@ pub(super) mod tests {
         let side = 120;
         let module = 5.5;
         let truth = grid(module, 0.15, [30., 25.]);
-        let gray = render(&symbol().0, &truth, side, 0.6 * module, 4.);
+        let gray = render(&symbol().0, &truth, side, 22);
         let image = super::Gray::new(&gray, side, side);
         // The finder estimate: a third of a module off and 4 % too large.
         let start = grid(module * 1.04, 0.17, [31.8, 26.5]);
@@ -506,7 +470,7 @@ pub(super) mod tests {
     fn a_sharp_finder_without_timing_patterns_is_no_symbol() {
         let truth = grid(5.5, 0.15, [30., 25.]);
         let found = |modules: &[bool]| {
-            let gray = render(modules, &truth, 120, 1., 4.);
+            let gray = render(modules, &truth, 120, 2);
             super::symbol_at(super::Gray::new(&gray, 120, 120), &truth).map(|(_, n)| n)
         };
         let (mut modules, ..) = symbol();

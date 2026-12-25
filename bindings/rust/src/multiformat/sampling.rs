@@ -168,6 +168,21 @@ pub(crate) mod pictures {
         };
         (0..width * height).map(pixel).collect()
     }
+
+    /// `gray` blurred by a standard deviation of the root of half of `passes` pixels.
+    pub(crate) fn blurred(mut gray: Vec<u8>, width: usize, passes: usize) -> Vec<u8> {
+        for _ in 0..passes {
+            for step in [1, width] {
+                let level = |at: usize| u16::from(gray.get(at).copied().unwrap_or(220));
+                let soft = |at: usize| {
+                    let sum = level(at.wrapping_sub(step)) + 2 * level(at) + level(at + step);
+                    u8::try_from((sum + 2) / 4).unwrap()
+                };
+                gray = (0..gray.len()).map(soft).collect();
+            }
+        }
+        gray
+    }
 }
 
 #[cfg(test)]

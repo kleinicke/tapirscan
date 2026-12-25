@@ -9,13 +9,11 @@ use crate::multiformat::clusters::Clusters;
 use crate::multiformat::numeric::{
     f32_i32, f32_isize, f32_usize, f64_f32, i32_usize, usize_f32, usize_u32,
 };
-use crate::multiformat::sampling::Gray;
 use crate::multiformat::{
-    Detection, binarization, component_geometry, count_finder_work, finder_budget, qr, qr_enhance,
-    regions,
+    Detection, binarization, component_geometry, count_finder_work, finder_budget, qr, regions,
 };
 pub use gray_finders::{FinderTriple, finder_triples, gray_finders};
-pub use micro::decode_gray;
+pub use micro::{decode_gray, detect as detect_micro};
 mod missing;
 mod outer;
 pub mod rectangular;
@@ -539,13 +537,8 @@ fn local_shape_error(triple: [&Finder; 3]) -> Option<(f32, f32)> {
     let equal = (first_len - second_len).abs() / first_len.max(second_len);
     (orthogonal.is_finite() && equal.is_finite()).then_some((orthogonal, equal))
 }
-/// Triples of the exhaustive fallback that follows the ranked ones. It starts with
-/// the triples of the strongest finders; without a bound, a frame of 80 finders
-/// tries some 80,000 accidental ones, which use up the attempts of the later
-/// thresholds.
-const FALLBACK_TRIPLES: usize = 1024;
-// Nearby triples bound dense-scene work without the cubic combinations of all
-// finders. Prefer compact, approximately orthogonal, similarly sized groups.
+/// The triples of near finders and those of the strongest ones, the most plausible corners of a
+/// symbol first.
 fn local_triples(finders: &[Finder]) -> impl Iterator<Item = [usize; 3]> + use<> {
     let mut triples = Vec::new();
     for (a, finder) in finders.iter().enumerate() {
@@ -574,7 +567,6 @@ fn local_triples(finders: &[Finder]) -> impl Iterator<Item = [usize; 3]> + use<>
     }
     triples.sort_unstable();
     triples.dedup();
-    let local_keys = triples.clone();
     // Large single symbols can have many accidental finder-like data patches
     // nearer than their true corners, so the strongest finders' global triples
     // join the local ones. All are tried in order of geometric plausibility,
@@ -586,19 +578,7 @@ fn local_triples(finders: &[Finder]) -> impl Iterator<Item = [usize; 3]> + use<>
         .map(|triple| (triple_score(finders, triple), triple))
         .collect();
     ranked.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-    let out: Vec<_> = ranked.into_iter().map(|(_, t)| t).collect();
-    // Preserve the exhaustive fallback order, but do not allocate/generate its
-    // remaining triples after the caller reaches its decode-attempt budget.
-    let end = if finders.len() <= 80 {
-        finders.len()
-    } else {
-        0
-    };
-    let fallback = (0..end)
-        .flat_map(move |a| (a + 1..end).flat_map(move |b| (b + 1..end).map(move |c| [a, b, c])))
-        .filter(move |t| t[2] >= strong && local_keys.binary_search(t).is_err())
-        .take(FALLBACK_TRIPLES);
-    out.into_iter().chain(fallback)
+    ranked.into_iter().map(|(_, triple)| triple)
 }
 fn central_quad(bits: &[bool], w: usize, h: usize, finder: &Finder) -> Option<[[f32; 2]; 4]> {
     let x = f32_isize(finder.x.floor());
@@ -936,116 +916,69 @@ fn around(
     }
     values
 }
-/// Compares each pixel with the mean of the 33 by 33 pixels around it.
+/// Compares each pixel with the mean of the 33 by 33 pixels around it that lie in the frame.
 ///
 /// # Panics
 ///
 /// Panics if `gray` is shorter than `w * h` or if the dimensions overflow intermediate
 /// allocation/index calculations.
 pub fn binarize(gray: &[u8], w: usize, h: usize) -> Vec<bool> {
-    let radius = 16;
+    const REACH: usize = 16;
     let mut out = vec![false; w * h];
-    // Only the current 33-row window is needed. A full-frame u64
-    // integral image costs eight bytes per pixel; column sums cost two per
-    // image column (at most 33 * 255), with integer-exact window totals
-    // bounded by 33 * 33 * 255.
-    // Empty columns behind the last one fill up its group of eight.
-    let room = w.next_multiple_of(8);
+    let blank = vec![0; w];
+    let row = |y: usize| if y < h { &gray[y * w..][..w] } else { &blank };
+    // The sums of each column over the rows of the window, at most 33 * 255. Empty columns
+    // behind the last one take the reach of the window and fill up a group of eight.
+    let room = (w + REACH).next_multiple_of(8);
     let mut columns = vec![0_u16; room + 3];
+    for y in 0..REACH {
+        for (column, &pixel) in columns.iter_mut().zip(row(y)) {
+            *column += u16::from(pixel);
+        }
+    }
     let mut fours = vec![0_u16; room];
-    let mut prefix = vec![0_u32; room + 4];
-    let mut top = 0;
-    let mut bottom = 0;
+    // The sums of the columns before each one, from the reach of the window before the first.
+    let mut before = vec![0_u32; REACH + room + 4];
+    let widths = (0..w).map(|x| usize_u32((x + REACH + 1).min(w) - x.saturating_sub(REACH)));
+    let widths: Vec<u32> = widths.collect();
+    let mut areas = (0, Vec::new());
     for y in 0..h {
-        let next_top = y.saturating_sub(radius);
-        let next_bottom = y.saturating_add(radius + 1).min(h);
-        // Inside the frame the window slides by one row: add and remove in one pass.
-        if bottom + 1 == next_bottom && top + 1 == next_top {
-            let entering = &gray[bottom * w..(bottom + 1) * w];
-            let leaving = &gray[top * w..(top + 1) * w];
-            for ((column, &add), &remove) in columns.iter_mut().zip(entering).zip(leaving) {
-                // A column of 33 rows always fits; wrapping only skips the overflow checks.
-                *column = column
-                    .wrapping_add(u16::from(add))
-                    .wrapping_sub(u16::from(remove));
-            }
-            bottom += 1;
-            top += 1;
+        let (entering, leaving) = (row(y + REACH), row(y.wrapping_sub(REACH + 1)));
+        for ((column, &add), &remove) in columns.iter_mut().zip(entering).zip(leaving) {
+            // A column of 33 rows always fits; wrapping only skips the overflow checks.
+            *column = column
+                .wrapping_add(u16::from(add))
+                .wrapping_sub(u16::from(remove));
         }
-        while bottom < next_bottom {
-            for (column, &pixel) in columns.iter_mut().zip(&gray[bottom * w..(bottom + 1) * w]) {
-                *column += u16::from(pixel);
-            }
-            bottom += 1;
+        // Four sums at a time follow from the four before them.
+        for (four, c) in fours.iter_mut().zip(columns.windows(4)) {
+            *four = c[0] + c[1] + c[2] + c[3];
         }
-        while top < next_top {
-            for (column, &pixel) in columns.iter_mut().zip(&gray[top * w..(top + 1) * w]) {
-                *column -= u16::from(pixel);
-            }
-            top += 1;
+        let sums = &mut before[REACH..];
+        for x in 1..4 {
+            sums[x] = sums[x - 1] + u32::from(columns[x - 1]);
         }
-        if w >= 33 {
-            let rows = u32::try_from(bottom - top).expect("window height is at most 33");
-            let input = &gray[y * w..(y + 1) * w];
-            let output = &mut out[y * w..(y + 1) * w];
-            // Four sums at a time follow from the four before them.
-            for (four, c) in fours.iter_mut().zip(columns.windows(4)) {
-                *four = c[0] + c[1] + c[2] + c[3];
+        let mut last = [sums[0], sums[1], sums[2], sums[3]];
+        let groups = sums[4..].as_chunks_mut::<8>().0;
+        for (sums, group) in groups.iter_mut().zip(fours.as_chunks::<8>().0) {
+            let group = group.map(u32::from);
+            for i in 0..4 {
+                sums[i] = last[i].wrapping_add(group[i]);
+                last[i] = sums[i].wrapping_add(group[4 + i]);
+                sums[4 + i] = last[i];
             }
-            for x in 1..4 {
-                prefix[x] = prefix[x - 1] + u32::from(columns[x - 1]);
-            }
-            let mut last = [prefix[0], prefix[1], prefix[2], prefix[3]];
-            let sums = prefix[4..].as_chunks_mut::<8>().0;
-            for (sums, group) in sums.iter_mut().zip(fours.as_chunks::<8>().0) {
-                let group = group.map(u32::from);
-                for i in 0..4 {
-                    sums[i] = last[i].wrapping_add(group[i]);
-                    last[i] = sums[i].wrapping_add(group[4 + i]);
-                    sums[4 + i] = last[i];
-                }
-            }
-            // Prefix subtraction is exact modulo u32 even for very wide images:
-            // each local window remains bounded by 33*33*255.
-            for x in 0..16 {
-                let area = rows * u32::try_from(x + 17).expect("edge window is below 33");
-                output[x] = (u32::from(input[x]) + 5) * area < prefix[x + 17];
-            }
-            let area = rows * 33;
-            // Zipped slices keep bounds checks out of the loop, which matters
-            // most in WebAssembly.
-            let interior = output[16..w - 16].iter_mut().zip(&input[16..w - 16]);
-            let sums = prefix[33..].iter().zip(&prefix[..w - 32]);
-            for ((bit, &pixel), (&high, &low)) in interior.zip(sums) {
-                *bit = (u32::from(pixel) + 5) * area < high.wrapping_sub(low);
-            }
-            for x in w - 16..w {
-                let area = rows * u32::try_from(w - x + 16).expect("edge window is below 33");
-                let total = prefix[w].wrapping_sub(prefix[x - 16]);
-                output[x] = (u32::from(input[x]) + 5) * area < total;
-            }
-            continue;
         }
-        let mut left = 0;
-        let mut right = 0;
-        let mut total = 0_u32;
-        while right < w.min(radius + 1) {
-            total += u32::from(columns[right]);
-            right += 1;
+        let rows = usize_u32((y + REACH + 1).min(h) - y.saturating_sub(REACH));
+        if areas.0 != rows {
+            areas = (rows, widths.iter().map(|width| width * rows).collect());
         }
-        for x in 0..w {
-            let l = x.saturating_sub(radius);
-            let r = x.saturating_add(radius + 1).min(w);
-            while left < l {
-                total -= u32::from(columns[left]);
-                left += 1;
-            }
-            while right < r {
-                total += u32::from(columns[right]);
-                right += 1;
-            }
-            let area = usize_u32((bottom - top) * (r - l));
-            out[y * w + x] = (u32::from(gray[y * w + x]) + 5) * area < total;
+        // The difference of two sums is exact modulo u32 even for very wide images: each
+        // window is bounded by 33 * 33 * 255. Zipped slices keep bounds checks out of the
+        // loop, which matters most in WebAssembly.
+        let pixels = out[y * w..][..w].iter_mut().zip(row(y)).zip(&areas.1);
+        let windows = before[2 * REACH + 1..].iter().zip(&before);
+        for (((bit, &pixel), &area), (&high, &low)) in pixels.zip(windows) {
+            *bit = (u32::from(pixel) + 5) * area < high.wrapping_sub(low);
         }
     }
     out
@@ -1222,10 +1155,6 @@ const SEVERAL_PATIENCE: usize = 100;
 /// Reads after which a pass that stopped with work left likely holds further symbols
 /// whatever its finders look like; fewer reads need finders like a sheet's.
 const SHEET_READS: usize = 4;
-/// Decode attempts of each pass of [`evidence_retry`]. Texture that gave the evidence can
-/// hold hundreds of false triples; the budget bounds what a frame without QR pays, and
-/// the pass stops quietly.
-const EVIDENCE_BUDGET: usize = 200;
 /// Work limits of a QR detection that differ between Low and Medium. Every QR reader,
 /// alone or in a multi-format group, uses [`Policy::for_mode`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1238,8 +1167,6 @@ pub struct Policy {
     /// Finders of the standard threshold modes recorded in
     /// [`crate::regions::Regions::qr_finders`] for the QR frontend's window retry.
     pub recorded_finders: usize,
-    /// Whether [`evidence_retry`] runs.
-    pub evidence_retry: bool,
 }
 impl Policy {
     /// The policy of scanner `mode` 0 (Low) or 1 (Medium).
@@ -1250,14 +1177,11 @@ impl Policy {
             Self {
                 patience: 50,
                 recorded_finders: 0,
-                evidence_retry: true,
             }
         } else {
             Self {
                 patience: SEVERAL_PATIENCE,
                 recorded_finders: regions::MAX_QR_FINDERS,
-                // The scanner runs its own foreground and sharpened recoveries.
-                evidence_retry: false,
             }
         }
     }
@@ -1265,112 +1189,24 @@ impl Policy {
 /// The threshold modes and budgets of one detection.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pass {
-    /// Threshold modes of [`crate::binarization::Images`], in search order.
+    /// Threshold modes of [`crate::binarization::Images`], in search order. The foreground split
+    /// follows standard modes only if they stop with work left and further symbols are likely.
     pub modes: std::ops::Range<usize>,
     /// Decode attempts. A budget below [`FULL_BUDGET`] ends the pass at once and
     /// without a work-limited flag.
     pub budget: usize,
 }
-/// Threshold modes of a standard pass: the global, local and their inverses.
+/// Threshold modes of the whole frame: the global, local and their inverses.
 const STANDARD_MODES: usize = 4;
-/// Threshold modes up to the end of the foreground split.
-const EXTENDED_MODES: usize = 6;
+/// Threshold modes of the foreground split.
+pub const FOREGROUND_MODES: std::ops::Range<usize> = STANDARD_MODES..6;
 impl Pass {
-    /// The standard threshold modes under the full budget.
+    /// All threshold modes under the full budget.
     pub fn standard() -> Self {
         Self {
-            modes: 0..STANDARD_MODES,
+            modes: 0..FOREGROUND_MODES.end,
             budget: FULL_BUDGET,
         }
-    }
-}
-/// The QR reader of the multi-format groups under `policy`.
-///
-/// # Panics
-///
-/// Panics if a supplied binary image or region dimensions are inconsistent.
-pub fn detect_group(
-    image: &[u8],
-    [w, h]: [usize; 2],
-    regions: &mut regions::Regions,
-    binary_images: &mut binarization::Images<'_>,
-    policy: Policy,
-    symbols: Symbols,
-) -> (Vec<Detection>, bool) {
-    let pass = Pass::standard();
-    let (mut reads, limited) = detect_symbols(w, h, regions, binary_images, policy, pass, symbols);
-    evidence_retry(
-        image,
-        [w, h],
-        &mut reads,
-        regions,
-        binary_images,
-        policy,
-        symbols,
-    );
-    (reads, limited)
-}
-/// Frames up to this size take the sharpened pass of [`evidence_retry`].
-pub const SHARPEN_MAX_PIXELS: usize = 1_048_576;
-/// Retry a frame whose standard pass read nothing (`reads` empty) but left an
-/// undecoded QR Code region, or a grid close to one ([`crate::regions::Regions::near_qr`]),
-/// under [`Policy::evidence_retry`]:
-/// the localization found a symbol that the frame-wide thresholds or blur kept from
-/// decoding. The foreground split first separates the symbol from a dark surround,
-/// then frames up to [`SHARPEN_MAX_PIXELS`] are searched again after sharpening.
-/// Without such evidence it does nothing, so frames without QR keep their cost. Evidence
-/// from a pass cut by its work limits does not count: dense texture yields accidental QR
-/// grids, and the retry would repeat its costly finder search.
-///
-/// # Panics
-///
-/// Panics if a supplied binary image or region dimensions are inconsistent.
-pub fn evidence_retry(
-    image: &[u8],
-    [w, h]: [usize; 2],
-    reads: &mut Vec<Detection>,
-    regions: &regions::Regions,
-    binary_images: &mut binarization::Images<'_>,
-    policy: Policy,
-    symbols: Symbols,
-) {
-    let evidence = symbols.qr
-        && policy.evidence_retry
-        && !regions.limited
-        && (regions.near_qr
-            || regions
-                .candidates
-                .iter()
-                .any(|r| r.format == Format::QrCode));
-    if !reads.is_empty() || !evidence {
-        return;
-    }
-    // The frame's undecoded regions and work flag stay those of its standard pass:
-    // the retry's other geometry would displace the regions that later
-    // recoveries resample.
-    let mut scratch = regions::Regions::default();
-    let foreground = Pass {
-        modes: STANDARD_MODES..EXTENDED_MODES,
-        budget: EVIDENCE_BUDGET,
-    };
-    *reads = detect_symbols(
-        w,
-        h,
-        &mut scratch,
-        binary_images,
-        policy,
-        foreground,
-        symbols,
-    )
-    .0;
-    if reads.is_empty() && w * h <= SHARPEN_MAX_PIXELS {
-        let enhanced = qr_enhance::sharpen(image, w, h);
-        let mut recovery = binarization::Images::new(&enhanced, w, h);
-        let pass = Pass {
-            budget: EVIDENCE_BUDGET,
-            ..Pass::standard()
-        };
-        *reads = detect_symbols(w, h, &mut scratch, &mut recovery, policy, pass, symbols).0;
     }
 }
 /// Whether a pass that stopped with work left likely holds further symbols: it
@@ -1397,320 +1233,234 @@ fn further_symbols_likely(reads: usize, starved: bool, finders: &[Finder]) -> bo
     }
     group >= 12 && group * 20 >= modules.len() * 17
 }
-/// Detect QR symbols in the threshold modes of `pass` under `policy`.
-///
-/// # Panics
-///
-/// Panics if a supplied binary image or region dimensions are inconsistent.
-pub fn detect_with(
-    w: usize,
-    h: usize,
-    regions: &mut regions::Regions,
-    binary_images: &mut binarization::Images<'_>,
+/// The search of a frame: what it read and the work it did.
+struct Search<'a> {
     policy: Policy,
-    pass: Pass,
-) -> (Vec<Detection>, bool) {
-    detect_symbols(w, h, regions, binary_images, policy, pass, Symbols::QR)
+    /// The budget of the [`Pass`].
+    budget: usize,
+    regions: &'a mut regions::Regions,
+    reads: Vec<Detection>,
+    /// The finders of the reads.
+    used: Vec<Finder>,
+    /// The finders of symbols whose surfaces did not decode either.
+    unread: Vec<Finder>,
+    attempts: usize,
+    header_rejects: usize,
+    misfits: usize,
+    surface_work: usize,
+    /// Whether the standard modes used up the budget and the foreground split goes on with
+    /// [`FOREGROUND_ALLOWANCE`]. The global threshold depends on the whole frame, so a larger
+    /// frame around the same symbols could otherwise starve the split that reads them.
+    starved: bool,
 }
-/// The QR-family symbols a detection reads.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Symbols {
-    /// QR Code (Model 2), from finder triples and the single- and two-finder recoveries.
-    pub qr: bool,
-    /// Micro QR, from finders no read claims.
-    pub micro: bool,
-}
-impl Symbols {
-    /// QR Code only.
-    pub const QR: Self = Self {
-        qr: true,
-        micro: false,
-    };
-}
-/// [`detect_with`] for the selected QR-family `symbols`; both share one finder
-/// search per threshold mode.
-///
-/// # Panics
-///
-/// Panics if a supplied binary image or region dimensions are inconsistent.
-#[expect(
-    clippy::too_many_lines,
-    reason = "QR detection preserves its ordered finder hypotheses and shared work budgets in one transaction."
-)]
-pub fn detect_symbols(
-    w: usize,
-    h: usize,
-    regions: &mut regions::Regions,
-    binary_images: &mut binarization::Images<'_>,
-    policy: Policy,
-    Pass { modes, budget }: Pass,
-    symbols: Symbols,
-) -> (Vec<Detection>, bool) {
-    let mut results: Vec<Detection> = Vec::new();
-    let mut attempts = 0;
-    let mut header_rejects = 0_usize;
-    let mut misfits = 0_usize;
-    let mut surface_work = 0;
-    // The finders of symbols whose surfaces did not decode either.
-    let mut unread: Vec<Finder> = Vec::new();
-    let mut exhausted = false;
-    let mut micro_budget = micro::Budget::default();
-    let mut micro_renewed = false;
-    let mut micro_limited = false;
-    let mut used: Vec<Finder> = Vec::new();
-    let mut prior_count = 0;
-    let mut searched: Vec<(usize, Framed)> = Vec::new();
-    // A standard pass that stopped with work left and likely holds more symbols,
-    // such as a sheet or a crop of one, continues with its foreground split: it
-    // separates the symbols from a dark surround that the frame-wide thresholds
-    // share with them.
-    let dense = if modes.end == STANDARD_MODES {
-        STANDARD_MODES..EXTENDED_MODES
-    } else {
-        0..0
-    };
-    let standard_end = modes.end;
-    let foreground_follows = standard_end > STANDARD_MODES || !dense.is_empty();
-    // Set once the base thresholds (modes 0-3) used up the budget: the pass then
-    // continues with its foreground split under `FOREGROUND_ALLOWANCE` extra
-    // attempts instead of ending. The global threshold depends on the whole frame,
-    // so without this, padding or a larger frame around the same symbols could
-    // starve the split that reads them.
-    let mut starved = false;
-    for mode in modes.chain(dense) {
-        if mode >= STANDARD_MODES && !micro_renewed {
-            // Finders that fail in the standard modes are scored again in each of them; the
-            // foreground modes get their own scoring allowance so they are not starved.
-            micro_budget.renew_scoring();
-            micro_renewed = true;
+/// The decode attempts are used up.
+struct Spent;
+impl Search<'_> {
+    /// Decode attempts that the pass may take: a sheet needs some for each of its symbols.
+    fn allowance(&self) -> usize {
+        if self.budget < FULL_BUDGET {
+            return self.budget;
         }
-        if starved && mode < STANDARD_MODES {
-            continue;
-        }
-        if mode >= standard_end
-            && !(regions.limited
-                && searched.iter().any(|(_, found)| {
-                    further_symbols_likely(results.len(), starved, &found.finders)
-                }))
-        {
-            break;
-        }
-        let mut read_count = results.len();
-        let mut last_read = attempts;
-        if (STANDARD_MODES..EXTENDED_MODES).contains(&mode) && !binary_images.has_qr_contrast() {
-            continue;
-        }
-        if mode >= EXTENDED_MODES && !binary_images.has_qr_upper_contrast() {
-            continue;
-        }
-        if mode < STANDARD_MODES
-            && mode % 2 == 1
-            && results.len() == prior_count
-            && binary_images.same(0, 1)
-        {
-            continue;
-        }
-        // Once a symbol is read, the inverse modes are skipped, and the local mode decodes
-        // only when its own finders include unclaimed ones: three for a QR Code, one for a
-        // Micro QR. A further symbol in shadow shows its finders there.
-        let settled = !results.is_empty() && mode < STANDARD_MODES;
-        if settled && mode >= 2 {
-            continue;
-        }
-        prior_count = results.len();
-        let gray = binary_images.gray();
-        let (mut finders, capped) = (*binary_images.finders(mode)).clone();
-        let image = binary_images.get(mode);
-        let view = View {
-            image,
-            gray,
-            size: [w, h],
+        let extra = if self.starved {
+            FOREGROUND_ALLOWANCE
+        } else {
+            0
         };
-        if settled {
-            let unclaimed = finders
-                .iter()
-                .filter(|finder| !claimed(finder, &used))
-                .count();
-            if unclaimed < if symbols.micro { 1 } else { 3 } {
-                continue;
-            }
-        }
-        regions.limited |= capped;
-        if symbols.qr && mode < STANDARD_MODES {
-            let room = policy
-                .recorded_finders
-                .saturating_sub(regions.qr_finders.len());
-            regions.qr_finders.extend(
-                finders
-                    .iter()
-                    .take(room)
-                    .map(|f| [f.x, f.y, f.module, usize_f32(f.support)]),
-            );
-        }
-        // Already decoded patterns cannot form another physical QR symbol.
-        // Removing them also exposes distant corners of a large remaining code
-        // after surrounding small symbols were decoded on an earlier pass.
-        finders.retain(|finder| !claimed(finder, &used));
-        // Dense scenes skip the exhaustive fallback beyond the local triples.
-        regions.limited |= finders.len() > 80;
-        let found = Framed::new(finders);
-        let finders = &found.finders;
-        // Micro QR alone needs no finder triples.
-        let triples = if symbols.qr { finders.as_slice() } else { &[] };
-        'triples: for indices in local_triples(triples) {
-            if results.len() > read_count {
-                read_count = results.len();
-                last_read = attempts;
-            }
-            let patience = if read_count > 1 {
+        self.budget + extra + self.reads.len() * ATTEMPTS_PER_READ
+    }
+    fn keep(&mut self, (payload, polygon): surface::Read, support: usize) {
+        let read = Detection::from_payload(Format::QrCode, payload, polygon, support);
+        self.reads.push(read);
+    }
+    /// Reads the symbols between the finders `found` in a threshold image.
+    fn image(&mut self, view: &View<'_>, found: &Framed) -> Result<(), Spent> {
+        let (mut count, mut last_read) = (self.reads.len(), self.attempts);
+        for indices in local_triples(&found.finders) {
+            let patience = if count > 1 {
                 SEVERAL_PATIENCE
             } else {
-                policy.patience
+                self.policy.patience
             };
-            if read_count > 0 && attempts - last_read > patience {
-                // The remaining triples were skipped: report limited work.
-                regions.limited = true;
+            if count > 0 && self.attempts - last_read > patience {
+                self.regions.limited = true;
                 break;
             }
-            let finder_triple = indices.map(|i| &finders[i]);
-            // A decoded symbol owns its three finder patterns. Reusing those
-            // physical patterns creates duplicate or cross-symbol triples.
-            if finder_triple.iter().any(|finder| claimed(finder, &used)) {
+            let triple = indices.map(|i| &found.finders[i]);
+            // The finders of a read belong to no other symbol.
+            if triple.iter().any(|finder| claimed(finder, &self.used)) {
                 continue;
             }
-            let Some(corners) = Corners::of(finder_triple) else {
+            let corners = Corners::of(triple).filter(|corners| !corners.overlap(&self.reads));
+            if let Some(corners) = corners
+                && let Some(read) = self.symbol(view, found, &corners)?
+            {
+                self.keep(read, corners.support());
+                self.used.extend(triple.map(Finder::clone));
+                (count, last_read) = (self.reads.len(), self.attempts);
+            }
+        }
+        Ok(())
+    }
+    /// Reads the symbol with the `corners`, on a flat grid or else on a curved surface.
+    fn symbol(
+        &mut self,
+        view: &View<'_>,
+        found: &Framed,
+        corners: &Corners<'_>,
+    ) -> Result<Option<surface::Read>, Spent> {
+        let mut fits = false;
+        for n in sizes(corners.version) {
+            let Some(t) = corners.flat(view, n) else {
                 continue;
             };
-            if corners.overlap(&results) {
-                continue;
+            fits = true;
+            self.attempts += 1;
+            if self.attempts > self.allowance() {
+                return Err(Spent);
             }
-            let mut read = None;
-            let mut fits = false;
-            for n in sizes(corners.version) {
-                let Some(t) = corners.flat(&view, n) else {
-                    continue;
-                };
-                fits = true;
-                attempts += 1;
-                if attempts > budget && budget < FULL_BUDGET {
-                    // A bounded extra pass stops quietly.
-                    return (results, false);
-                }
-                // A sheet of many symbols needs attempts for each of them:
-                // the full budget grows with every read.
-                let allowance = if starved { FOREGROUND_ALLOWANCE } else { 0 };
-                if attempts > budget + allowance + results.len() * ATTEMPTS_PER_READ {
-                    if !starved
-                        && mode < STANDARD_MODES
-                        && foreground_follows
-                        && further_symbols_likely(results.len(), true, finders)
-                    {
-                        starved = true;
-                        regions.limited = true;
-                    } else {
-                        exhausted = true;
-                    }
-                    break 'triples;
-                }
-                let at = |x, y| map(&t, x, y);
-                match view.read(n, at) {
-                    Grid::Empty => {
-                        // A header rejection samples a few dozen modules. Once a
-                        // symbol is read it costs a quarter attempt, so the false
-                        // triples between the symbols of a dense sheet do not
-                        // exhaust patience; frames without a read keep the budget.
-                        header_rejects += usize::from(!results.is_empty());
-                        if !header_rejects.is_multiple_of(4) {
-                            attempts -= 1;
-                        }
-                    }
-                    Grid::Unread { bits, .. } => {
-                        add_region(regions, &bits, n, outline(n, at), corners.support());
-                        if policy.evidence_retry && !regions.near_qr {
-                            regions.near_qr = [false, true].into_iter().any(|mirror| {
-                                let bits = transpose_if_mirrored(&bits, n, mirror);
-                                qr::format_copies_agree(&bits, n)
-                            });
-                        }
-                    }
-                    Grid::Read(payload) => {
-                        read = Some((payload, outline(n, at)));
-                        break;
+            let at = |x, y| map(&t, x, y);
+            match view.read(n, at) {
+                Grid::Empty => {
+                    // A header rejection samples a few dozen modules. Once a symbol is read it
+                    // costs a quarter attempt, so the false triples between the symbols of a
+                    // dense sheet do not exhaust patience.
+                    self.header_rejects += usize::from(!self.reads.is_empty());
+                    if !self.header_rejects.is_multiple_of(4) {
+                        self.attempts -= 1;
                     }
                 }
-            }
-            if !fits && results.is_empty() {
-                misfits += 1;
-                attempts += usize::from(misfits.is_multiple_of(MISFITS_PER_ATTEMPT));
-            }
-            if read.is_none()
-                && surface_work < surface::WORK
-                && !finder_triple.iter().all(|finder| claimed(finder, &unread))
-            {
-                match found.surface(&view, &corners, &mut surface_work) {
-                    Found::Read(found) => read = Some(found),
-                    Found::Unread => unread.extend(finder_triple.map(Finder::clone)),
-                    Found::Nothing => {}
+                Grid::Unread { bits, .. } => {
+                    add_region(self.regions, &bits, n, outline(n, at), corners.support());
                 }
-            }
-            if let Some((payload, polygon)) = read {
-                let support = corners.support();
-                results.push(Detection::from_payload(
-                    Format::QrCode,
-                    payload,
-                    polygon,
-                    support,
-                ));
-                used.extend(finder_triple.map(Finder::clone));
+                Grid::Read(payload) => return Ok(Some((payload, outline(n, at)))),
             }
         }
-        if symbols.micro && !exhausted {
-            micro_limited |= micro::recover(
-                Gray::new(gray, w, h),
-                image,
-                w,
-                h,
-                finders,
-                &mut results,
-                &mut used,
-                &mut micro_budget,
-                regions,
-            );
+        if !fits && self.reads.is_empty() {
+            self.misfits += 1;
+            self.attempts += usize::from(self.misfits.is_multiple_of(MISFITS_PER_ATTEMPT));
+        }
+        let finders = [corners.tl, corners.tr, corners.bl];
+        if self.surface_work < surface::WORK
+            && !finders.iter().all(|finder| claimed(finder, &self.unread))
+        {
+            match found.surface(view, corners, &mut self.surface_work) {
+                Found::Read(read) => return Ok(Some(read)),
+                Found::Unread => self.unread.extend(finders.map(Finder::clone)),
+                Found::Nothing => {}
+            }
+        }
+        Ok(None)
+    }
+}
+/// Detects QR Codes in the threshold modes of a pass and tells whether a work limit ended the
+/// search.
+///
+/// # Panics
+///
+/// Panics if a supplied binary image or region dimensions are inconsistent.
+pub fn detect(
+    images: &mut binarization::Images<'_>,
+    regions: &mut regions::Regions,
+    policy: Policy,
+    Pass { modes, budget }: Pass,
+) -> (Vec<Detection>, bool) {
+    let (gray, size) = (images.gray(), images.size());
+    let whole = modes.start < STANDARD_MODES;
+    let mut search = Search {
+        policy,
+        budget,
+        regions,
+        reads: Vec::new(),
+        used: Vec::new(),
+        unread: Vec::new(),
+        attempts: 0,
+        header_rejects: 0,
+        misfits: 0,
+        surface_work: 0,
+        starved: false,
+    };
+    let mut limited = false;
+    let mut searched: Vec<(usize, Framed)> = Vec::new();
+    for mode in modes {
+        let standard = mode < STANDARD_MODES;
+        let (count, starved) = (search.reads.len(), search.starved);
+        // A dark surround shares the thresholds of the frame with the symbols of a sheet; the
+        // foreground split separates them.
+        let likely =
+            |(_, found): &(usize, Framed)| further_symbols_likely(count, starved, &found.finders);
+        if whole && !standard && !(search.regions.limited && searched.iter().any(likely)) {
+            break;
+        }
+        // Once a symbol is read the inverse modes are skipped, and the local mode decodes only
+        // if three of its finders are left, as a further symbol in shadow shows them there.
+        let settled = standard && count > 0;
+        let skipped = if standard {
+            starved || settled && mode >= 2 || !settled && images.is_duplicate(mode)
+        } else {
+            !images.has_split(mode)
+        };
+        if skipped {
+            continue;
+        }
+        let found = images.finders(mode);
+        let (all, capped) = &*found;
+        // Without the finders of small symbols that are read, the corners of a large one
+        // around them stand out.
+        let left = all.iter().filter(|finder| !claimed(finder, &search.used));
+        let finders: Vec<Finder> = left.cloned().collect();
+        if settled && finders.len() < 3 {
+            continue;
+        }
+        // Many triples of so many finders are not tried.
+        search.regions.limited |= *capped || finders.len() > 80;
+        if standard {
+            let recorded = &mut search.regions.qr_finders;
+            let room = policy.recorded_finders.saturating_sub(recorded.len());
+            let row = |f: &Finder| [f.x, f.y, f.module, usize_f32(f.support)];
+            recorded.extend(all.iter().take(room).map(row));
+        }
+        let found = Framed::new(finders);
+        let image = images.get(mode);
+        if search.image(&View { image, gray, size }, &found).is_err() {
+            if budget < FULL_BUDGET {
+                // A bounded extra pass stops quietly.
+                return (search.reads, false);
+            }
+            limited = true;
+            search.starved =
+                standard && further_symbols_likely(search.reads.len(), true, &found.finders);
+            search.regions.limited |= search.starved;
         }
         searched.push((mode, found));
-        if exhausted {
+        if limited && !search.starved {
             break;
         }
     }
-    let mut limited = starved || exhausted || micro_limited || surface_work >= surface::WORK;
-    if symbols.qr {
-        for (mode, found) in &searched {
-            let view = View {
-                gray: binary_images.gray(),
-                image: binary_images.get(*mode),
-                size: [w, h],
-            };
-            let work = &mut surface_work;
-            let (reads, more) = missing::recover(&view, found, regions, &used, &mut unread, work);
-            limited |= more;
-            for ((payload, polygon), support) in reads {
-                let inside = |finder: &&Finder| regions::inside(&polygon, [finder.x, finder.y]);
-                used.extend(found.finders.iter().filter(inside).cloned());
-                results.push(Detection::from_payload(
-                    Format::QrCode,
-                    payload,
-                    polygon,
-                    support,
-                ));
-            }
+    limited |= search.surface_work >= surface::WORK;
+    for (mode, found) in &searched {
+        let image = images.get(*mode);
+        let (reads, more) = missing::recover(
+            &View { image, gray, size },
+            found,
+            search.regions,
+            &search.used,
+            &mut search.unread,
+            &mut search.surface_work,
+        );
+        limited |= more;
+        for (read, support) in reads {
+            let inside = |finder: &&Finder| regions::inside(&read.1, [finder.x, finder.y]);
+            let finders = found.finders.iter().filter(inside);
+            search.used.extend(finders.cloned());
+            search.keep(read, support);
         }
     }
-    (results, limited)
+    (search.reads, limited)
 }
 
 #[cfg(test)]
 mod triple_tests {
-    use super::{FALLBACK_TRIPLES, Finder, local_triples};
+    use super::{Finder, local_triples};
     fn row(count: u8) -> Vec<Finder> {
         (0..count)
             .map(|i| Finder {
@@ -1723,24 +1473,15 @@ mod triple_tests {
             .collect()
     }
     #[test]
-    fn the_exhaustive_fallback_is_bounded() {
-        // 16 finders: all 560 triples are tried, each once.
-        let mut all: Vec<_> = local_triples(&row(16)).collect();
-        assert_eq!(all.len(), 560);
-        all.sort_unstable();
-        all.dedup();
-        assert_eq!(all.len(), 560);
-        // 80 finders have 82,160 triples: the ranked ones and a bounded fallback
-        // that starts with the strongest finders.
-        let finders = row(80);
-        let all: Vec<_> = local_triples(&finders).collect();
-        let ranked = all.len() - FALLBACK_TRIPLES;
-        assert!((220..6000).contains(&ranked));
-        assert_eq!(all[ranked][..2], [0, 1]);
-        let mut unique = all.clone();
-        unique.sort_unstable();
-        unique.dedup();
-        assert_eq!(unique.len(), all.len());
+    fn every_triple_comes_once_and_few_of_many_finders() {
+        for (count, most) in [(16, 560), (80, 6000)] {
+            let mut triples: Vec<_> = local_triples(&row(count)).collect();
+            let all = triples.len();
+            assert!((220..most).contains(&all));
+            triples.sort_unstable();
+            triples.dedup();
+            assert_eq!(triples.len(), all);
+        }
     }
 }
 
@@ -1857,56 +1598,24 @@ mod corner_tests {
 }
 #[cfg(test)]
 mod gray_bits_tests {
+    use super::policy_tests::{TAPIRSCAN, draw_tapirscan};
     use super::{gray_bits, transpose_if_mirrored};
     use crate::multiformat::qr;
 
     #[test]
     fn module_space_thresholds_read_a_symbol_under_an_illumination_gradient() {
-        // Version 1-M "TAPIRSCAN" under a strong illumination gradient.
-        let rows = [
-            "111111101101001111111",
-            "100000101100001000001",
-            "101110100011001011101",
-            "101110101110101011101",
-            "101110100001001011101",
-            "100000100111101000001",
-            "111111101010101111111",
-            "000000001111100000000",
-            "101101110111101001011",
-            "000001001001111100011",
-            "011110110111000001001",
-            "100011010001001011111",
-            "001100100010100100000",
-            "000000001101001010111",
-            "111111101111100101101",
-            "100000101010000110100",
-            "101110100010111000111",
-            "101110101101001101010",
-            "101110101000101100000",
-            "100000100110010100100",
-            "111111101000010011010",
-        ];
+        // A strong illumination gradient.
         let n = 21;
-        let bits: Vec<bool> = rows
-            .iter()
-            .flat_map(|r| r.bytes().map(|b| b == b'1'))
-            .collect();
+        let bits: Vec<bool> = TAPIRSCAN.concat().bytes().map(|b| b == b'1').collect();
         let (scale, margin) = (6, 4);
         let w = (n + 2 * margin) * scale;
-        let gray: Vec<u8> = (0..w * w)
-            .map(|i| {
-                let (x, y) = (i % w / scale, i / w / scale);
-                let dark = x >= margin
-                    && y >= margin
-                    && x < n + margin
-                    && y < n + margin
-                    && bits[(y - margin) * n + x - margin];
-                // Illumination falls from full on the right to a fifth on the left.
-                let value: usize = if dark { 40 } else { 220 };
-                let light = 20 + 80 * (i % w) / w;
-                u8::try_from(value * light / 100).unwrap()
-            })
-            .collect();
+        let mut gray = vec![0; w * w];
+        draw_tapirscan(&mut gray, w, [0, 0], scale, [40, 220]);
+        for (i, pixel) in gray.iter_mut().enumerate() {
+            // Illumination falls from full on the right to a fifth on the left.
+            let light = 20 + 80 * (i % w) / w;
+            *pixel = u8::try_from(usize::from(*pixel) * light / 100).unwrap();
+        }
         let places: Vec<usize> = (0..n * n)
             .map(|i| ((i / n + margin) * scale + 3) * w + (i % n + margin) * scale + 3)
             .collect();
@@ -2296,18 +2005,22 @@ pub(crate) mod policy_tests {
         "111111101000010011010",
     ];
 
-    /// `TAPIRSCAN` with 4-pixel modules and a 4-module quiet zone at `x0` in a
-    /// `w`-pixel-wide gray frame, dark and light modules as given.
-    fn draw_tapirscan(gray: &mut [u8], w: usize, x0: usize, [dark, light]: [u8; 2]) {
-        for y in 0..29 {
-            for x in 0..29 {
-                let bit = (4..25).contains(&y)
-                    && (4..25).contains(&x)
-                    && TAPIRSCAN[y - 4].as_bytes()[x - 4] == b'1';
-                for dy in 0..4 {
-                    let start = (12 + 4 * y + dy) * w + x0 + 4 * x;
-                    gray[start..start + 4].fill(if bit { dark } else { light });
-                }
+    /// Draws `TAPIRSCAN` in modules of `scale` pixels with a quiet zone of four modules, whose
+    /// first corner is `[left, top]`, into a frame `w` pixels wide, in the `levels` of dark and
+    /// light modules.
+    pub(crate) fn draw_tapirscan(
+        gray: &mut [u8],
+        w: usize,
+        [left, top]: [usize; 2],
+        scale: usize,
+        levels: [u8; 2],
+    ) {
+        for (y, line) in gray.chunks_mut(w).skip(top).take(29 * scale).enumerate() {
+            for (x, pixel) in line[left..].iter_mut().take(29 * scale).enumerate() {
+                let row = (y / scale).checked_sub(4).and_then(|y| TAPIRSCAN.get(y));
+                let module = row.zip((x / scale).checked_sub(4));
+                let module = module.and_then(|(row, x)| row.as_bytes().get(x));
+                *pixel = levels[usize::from(module != Some(&b'1'))];
             }
         }
     }
@@ -2426,77 +2139,23 @@ pub(crate) mod policy_tests {
     }
     #[test]
     fn settled_modes_still_read_a_symbol_in_shadow_but_not_one_inverted() {
-        use super::{Pass, detect_with};
+        use super::{Pass, detect};
         use crate::multiformat::{binarization::Images, regions::Regions};
         let (w, h) = (264, 140);
         let reads = |second: [u8; 2], mode: usize| {
             let mut gray = vec![200_u8; w * h];
-            draw_tapirscan(&mut gray, w, 8, [30, 220]);
-            draw_tapirscan(&mut gray, w, 136, second);
+            draw_tapirscan(&mut gray, w, [8, 12], 4, [30, 220]);
+            draw_tapirscan(&mut gray, w, [136, 12], 4, second);
             let mut images = Images::new(&gray, w, h);
-            let pass = Pass::standard();
-            let found = detect_with(
-                w,
-                h,
-                &mut Regions::default(),
-                &mut images,
-                Policy::for_mode(mode),
-                pass,
-            );
-            found.0.len()
+            let (policy, pass) = (Policy::for_mode(mode), Pass::standard());
+            let regions = &mut Regions::default();
+            detect(&mut images, regions, policy, pass).0.len()
         };
         for mode in 0..2 {
             // The local threshold shows the shaded symbol's finders.
             assert_eq!(reads([40, 95], mode), 2, "shadow, mode {mode}");
             assert_eq!(reads([220, 30], mode), 1, "inverted, mode {mode}");
         }
-    }
-
-    #[test]
-    fn only_low_retries_and_only_on_evidence() {
-        use super::{Symbols, evidence_retry};
-        use crate::multiformat::{binarization::Images, regions::Regions};
-        // Version 1-M "TAPIRSCAN" with 4-pixel modules, which a retry reads.
-        let rows = TAPIRSCAN;
-        let (w, h) = (140, 140);
-        let mut gray = vec![220_u8; w * h];
-        for (y, row) in rows.iter().enumerate() {
-            for (x, bit) in row.bytes().enumerate() {
-                if bit == b'1' {
-                    for dy in 0..4 {
-                        let start = (28 + 4 * y + dy) * w + 28 + 4 * x;
-                        gray[start..start + 4].fill(30);
-                    }
-                }
-            }
-        }
-        let retry = |policy: Policy, regions: &Regions| {
-            let mut reads = Vec::new();
-            let mut images = Images::new(&gray, w, h);
-            evidence_retry(
-                &gray,
-                [w, h],
-                &mut reads,
-                regions,
-                &mut images,
-                policy,
-                Symbols::QR,
-            );
-            reads
-        };
-        let mut evidence = Regions {
-            near_qr: true,
-            ..Regions::default()
-        };
-        let reads = retry(Policy::for_mode(0), &evidence);
-        assert_eq!(reads.len(), 1);
-        assert_eq!(reads[0].text, "TAPIRSCAN");
-        // No retry without evidence, after a work-limited pass, or above Low.
-        assert!(retry(Policy::for_mode(0), &Regions::default()).is_empty());
-        evidence.limited = true;
-        assert!(retry(Policy::for_mode(0), &evidence).is_empty());
-        evidence.limited = false;
-        assert!(retry(Policy::for_mode(1), &evidence).is_empty());
     }
 
     #[test]

@@ -2,7 +2,7 @@
 use crate::Format;
 use crate::multiformat::formats::{
     AZTEC, DATA_MATRIX, DOT_CODE, GS1_COMPOSITE, HAN_XIN, MAXI_CODE, MICRO_PDF417, MICRO_QR_CODE,
-    PDF417, QR_CODE, RMQR_CODE,
+    PDF417, RMQR_CODE,
 };
 use crate::multiformat::{
     Detection, Request, aztec_detect, binarization, dm_detect, dotcode_detect, han_xin_detect,
@@ -33,11 +33,11 @@ impl Stacked {
     }
 }
 
-/// One matrix reader. The QR reader reads QR Code, Micro QR or both; the
+/// One matrix reader but that of QR Code ([`crate::multiformat::qr_frontend`]). The
 /// stacked readers read their format, GS1 Composite components or both.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reader {
-    QrCode(qr_detect::Symbols),
+    MicroQrCode,
     DataMatrix,
     Aztec,
     MaxiCode,
@@ -55,17 +55,7 @@ impl Reader {
     /// of them.
     pub const fn select(self, mask: u64) -> Option<Self> {
         let bit = match self {
-            Self::QrCode(_) => {
-                let symbols = qr_detect::Symbols {
-                    qr: mask & QR_CODE != 0,
-                    micro: mask & MICRO_QR_CODE != 0,
-                };
-                return if symbols.qr || symbols.micro {
-                    Some(Self::QrCode(symbols))
-                } else {
-                    None
-                };
-            }
+            Self::MicroQrCode => MICRO_QR_CODE,
             Self::DataMatrix => DATA_MATRIX,
             Self::Aztec => AZTEC,
             Self::MaxiCode => MAXI_CODE,
@@ -105,10 +95,7 @@ impl Reader {
 /// Fixed reader order, also used when merging concurrent reader results. Restrict
 /// each entry to the selected formats with [`Reader::select`].
 pub const ORDER: [Reader; 10] = [
-    Reader::QrCode(qr_detect::Symbols {
-        qr: true,
-        micro: true,
-    }),
+    Reader::MicroQrCode,
     Reader::DataMatrix,
     Reader::Aztec,
     Reader::MaxiCode,
@@ -160,14 +147,7 @@ pub fn read(
     binary_images: &mut binarization::Images<'_>,
 ) -> (Vec<Detection>, bool) {
     match reader {
-        Reader::QrCode(symbols) => qr_detect::detect_group(
-            image,
-            [width, height],
-            regions,
-            binary_images,
-            qr_detect::Policy::for_mode(mode.scanner()),
-            symbols,
-        ),
+        Reader::MicroQrCode => qr_detect::detect_micro([width, height], binary_images, regions),
         Reader::DataMatrix => {
             dm_detect::detect(width, height, regions, binary_images, effort > 1, mode)
         }
