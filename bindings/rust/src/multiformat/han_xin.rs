@@ -10,8 +10,9 @@
 //! 18030; Zint's encoder served as cross-check for the layout and test symbols.
 use crate::multiformat::bit_reader::BitReader;
 use crate::multiformat::han_xin_tables::{
-    BLOCKS, BOTTOM_RIGHT, MODULE_K, MODULE_M, MODULE_R, SIDE, TOP_LEFT,
+    BLOCKS, BOTTOM_RIGHT, MODULE_K, MODULE_M, SIDE, TOP_LEFT,
 };
+use crate::multiformat::numeric::usize_u32;
 use crate::multiformat::qr::Payload;
 use crate::multiformat::{encoding, reed_solomon};
 
@@ -33,8 +34,8 @@ pub const fn version(size: usize) -> Option<usize> {
 }
 
 /// A module of the function layout.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Module {
+#[derive(Clone, Copy, PartialEq)]
+enum Module {
     /// Data and parity.
     Data,
     /// Function information.
@@ -45,54 +46,33 @@ pub enum Module {
     Dark,
 }
 
+impl Module {
+    fn fixed(dark: bool) -> Self {
+        if dark { Self::Dark } else { Self::Light }
+    }
+}
+
 /// The function layout of `version`, row-major.
-pub fn layout(version: usize) -> Vec<Module> {
+fn layout(version: usize) -> Vec<Module> {
     let s = size(version);
-    let mut grid = vec![Module::Data; s * s];
-    for (x, y, rows) in [
-        (0, 0, TOP_LEFT),
-        (0, s - 7, SIDE),
-        (s - 7, 0, SIDE),
-        (s - 7, s - 7, BOTTOM_RIGHT),
-    ] {
-        for (dy, row) in rows.iter().enumerate() {
-            for dx in 0..7 {
-                grid[(y + dy) * s + x + dx] = if row & 0x40 >> dx == 0 {
-                    Module::Light
-                } else {
-                    Module::Dark
+    let module = |at: usize| {
+        let (row, column) = (at / s, at % s);
+        // How far the module lies from the nearest corner.
+        match row.min(s - 1 - row).max(column.min(s - 1 - column)) {
+            0..7 => {
+                let rows = match (row < 7, column < 7) {
+                    (true, true) => TOP_LEFT,
+                    (false, false) => BOTTOM_RIGHT,
+                    _ => SIDE,
                 };
+                Module::fixed(rows[row % (s - 7)] & 0x40 >> (column % (s - 7)) != 0)
             }
+            7 => Module::Light,
+            8 => Module::Info,
+            _ => Module::Data,
         }
-    }
-    for i in 0..8 {
-        for (r, c) in [
-            (7, i),
-            (i, 7),
-            (7, s - 1 - i),
-            (s - 1 - i, 7),
-            (i, s - 8),
-            (s - 8, i),
-            (s - 8, s - 1 - i),
-            (s - 1 - i, s - 8),
-        ] {
-            grid[r * s + c] = Module::Light;
-        }
-    }
-    for i in 0..9 {
-        for (r, c) in [
-            (8, i),
-            (i, 8),
-            (8, s - 1 - i),
-            (s - 1 - i, 8),
-            (i, s - 9),
-            (s - 9, i),
-            (s - 9, s - 1 - i),
-            (s - 1 - i, s - 9),
-        ] {
-            grid[r * s + c] = Module::Info;
-        }
-    }
+    };
+    let mut grid: Vec<Module> = (0..s * s).map(module).collect();
     if version > 3 {
         alignment(&mut grid, version);
     }
@@ -111,91 +91,50 @@ pub(crate) fn shared(size: usize) -> Vec<Option<bool>> {
     layout.into_iter().map(fixed).collect()
 }
 
-/// Alignment and assistant alignment patterns (ISO/IEC 20830 annex A).
+/// Alignment and assistant alignment patterns (ISO/IEC 20830 annex A). They lie on lines
+/// that are counted from the right and from the top end.
 fn alignment(grid: &mut [Module], version: usize) {
-    let side = i64::try_from(size(version)).unwrap_or(0);
-    let spacing = i64::from(MODULE_K[version - 1]);
-    let last = i64::from(MODULE_R[version - 1]);
-    let blocks = i64::from(MODULE_M[version - 1]);
-    let step = |n: i64| if n < blocks { spacing } else { last - 1 };
+    let side = size(version);
+    let [spacing, last] = [MODULE_K, MODULE_M].map(|table| usize::from(table[version - 1]));
+    let line = |n: usize| if n <= last { n * spacing } else { side - 1 };
     // Function modules already placed keep their value.
-    let mut plot = |x: i64, y: i64, dark: bool| {
-        if (0..side).contains(&x) && (0..side).contains(&y) {
-            let i = usize::try_from(y * side + x).unwrap_or(0);
-            if grid[i] == Module::Data {
-                grid[i] = if dark { Module::Dark } else { Module::Light };
+    let mut plot = |right: usize, down: usize, dark: bool| {
+        if right < side && down < side {
+            let module = &mut grid[down * side + side - 1 - right];
+            if *module == Module::Data {
+                *module = Module::fixed(dark);
             }
         }
     };
-    let assistant = |plot: &mut dyn FnMut(i64, i64, bool), x: i64, y: i64| {
-        for dy in -1..=1 {
-            for dx in -1..=1 {
-                plot(x + dx, y + dy, dx == 0 && dy == 0);
+    let crossings = (0..last + 2).flat_map(|row| (0..last + 2).map(move |column| [column, row]));
+    let is_corner = |[column, row]: [usize; 2]| (column + row).is_multiple_of(2);
+    for at in crossings.clone() {
+        let [right, down] = at.map(line);
+        let [first, second] = [at[0].min(at[1]), at[0].max(at[1])];
+        if (is_corner(at) && second > last) || (!is_corner(at) && first == 0) {
+            for i in 0..9 {
+                // Modules left of or above the symbol wrap around to no module.
+                let [x, y] = [right + i % 3, down + i / 3].map(|v| v.wrapping_sub(1));
+                plot(x, y, i == 4);
             }
         }
-    };
-    let (mut y, mut n) = (0, 0);
-    while y < side {
-        if n % 2 == 0 {
-            if blocks % 2 == 1 {
-                assistant(&mut plot, 0, y);
-            }
-        } else {
-            if blocks % 2 == 0 {
-                assistant(&mut plot, 0, y);
-            }
-            assistant(&mut plot, side - 1, y);
-        }
-        y += step(n);
-        n += 1;
     }
-    let (mut x, mut n) = (side - 1, 0);
-    while x >= 0 {
-        if n % 2 == 0 {
-            if blocks % 2 == 1 {
-                assistant(&mut plot, x, side - 1);
-            }
-        } else {
-            if blocks % 2 == 0 {
-                assistant(&mut plot, x, side - 1);
-            }
-            assistant(&mut plot, x, 0);
+    for at in crossings.filter(|&at| is_corner(at) && at != [0, 0]) {
+        let [right, down] = at.map(line);
+        let [wide, high] = at.map(|n| if n > last { 0 } else { line(n + 1) - line(n) });
+        for i in 0..=wide {
+            plot(right + i, down, true);
+            plot(right + i + 1, down + 1, false);
         }
-        x -= step(n);
-        n += 1;
-    }
-    let (mut y, mut row) = (0, 0);
-    let mut first = true;
-    while y < side {
-        let height = step(row);
-        let mut on = first;
-        first = !first;
-        let (mut x, mut column) = (side - 1, 0);
-        while x >= 0 {
-            let width = step(column);
-            if on && !(y == 0 && x == side - 1) {
-                plot(x, y, true);
-                plot(x - 1, y + 1, false);
-                for i in 1..=width {
-                    plot(x - i, y, true);
-                    plot(x - i - 1, y + 1, false);
-                }
-                for i in 1..height {
-                    plot(x, y + i, true);
-                    plot(x - 1, y + i + 1, false);
-                }
-            }
-            on = !on;
-            x -= width;
-            column += 1;
+        for i in 0..=high {
+            plot(right, down + i, true);
+            plot(right + 1, down + i + 1, false);
         }
-        y += height;
-        row += 1;
     }
 }
 
 /// Grid indices of the two copies of each function information bit.
-pub fn info_positions(s: usize) -> [[usize; 2]; 34] {
+fn info_positions(s: usize) -> [[usize; 2]; 34] {
     let mut positions = [[0; 2]; 34];
     for i in 0..9 {
         positions[i] = [8 * s + i, (s - 9) * s + s - 1 - i];
@@ -206,73 +145,53 @@ pub fn info_positions(s: usize) -> [[usize; 2]; 34] {
     positions
 }
 
-/// GF(16) with polynomial x^4 + x + 1.
-fn gf16_mul(a: u8, b: u8) -> u8 {
-    let mut product = 0;
-    let (mut a, mut b) = (a, b);
-    while b != 0 {
-        if b & 1 != 0 {
-            product ^= a;
-        }
-        a <<= 1;
-        if a & 0x10 != 0 {
-            a ^= 0x13;
-        }
-        b >>= 1;
-    }
-    product
-}
+/// Reed-Solomon parity over GF(16) of the bits of the function information, last bit first.
+/// That of several bits is the sum of theirs.
+const INFO_PARITY: [u32; 12] = [
+    0xDC87, 0x9B3E, 0x156F, 0x2ACD, 0x2B55, 0x45AA, 0x8A77, 0x37EE, 0x2E6E, 0x4FCF, 0x8DBD, 0x3959,
+];
 
 /// The 34 function information bits, first bit in bit 33.
-pub fn info_bits(version: usize, level: usize, mask: usize) -> u64 {
+fn info_bits(version: usize, level: usize, mask: usize) -> u64 {
     let data = (version + 20) << 4 | level << 2 | mask;
-    // Generator with roots a^1 to a^4, highest coefficient first.
-    let mut generator = vec![1u8];
-    let mut root = 1u8;
-    for _ in 0..4 {
-        root = gf16_mul(root, 2);
-        let mut next = vec![0u8; generator.len() + 1];
-        for (i, &g) in generator.iter().enumerate() {
-            next[i] ^= g;
-            next[i + 1] ^= gf16_mul(g, root);
-        }
-        generator = next;
-    }
-    let mut remainder = [0u8; 4];
-    for shift in [8, 4, 0] {
-        let nibble = u8::try_from(data >> shift & 15).unwrap_or(0);
-        let factor = nibble ^ remainder[0];
-        remainder.rotate_left(1);
-        remainder[3] = 0;
-        for (r, &g) in remainder.iter_mut().zip(&generator[1..]) {
-            *r ^= gf16_mul(factor, g);
-        }
-    }
-    let parity = remainder
-        .iter()
-        .fold(0u64, |acc, &n| acc << 4 | u64::from(n));
-    (u64::try_from(data).unwrap_or(0) << 16 | parity) << 6
+    let set = (0..12).filter(|bit| data >> bit & 1 == 1);
+    let parity = set.fold(0, |sum, bit| sum ^ INFO_PARITY[bit]);
+    u64::from(usize_u32(data) << 16 | parity) << 6
 }
 
-/// The error correction level (0 to 3) and mask (0 to 3) of `version` whose
-/// function information is nearest to `read` (both copies of each bit, first
-/// bit in bit 33), with the number of differing bits out of 68.
-pub fn nearest_info(version: usize, read: [u64; 2]) -> (usize, usize, u32) {
-    let mut best = (0, 0, u32::MAX);
-    for level in 0..4 {
-        for mask in 0..4 {
-            let bits = info_bits(version, level, mask);
-            let distance = (bits ^ read[0]).count_ones() + (bits ^ read[1]).count_ones();
-            if distance < best.2 {
-                best = (level, mask, distance);
-            }
-        }
-    }
-    best
+/// Function information of a symbol.
+pub struct Info {
+    /// The error correction level, 0 to 3.
+    level: usize,
+    /// The data mask, 0 to 3.
+    mask: usize,
+    /// How many of its 68 modules differ.
+    pub errors: u32,
 }
 
-/// Function information differing in more bits is not trusted.
-pub const MAX_INFO_ERRORS: u32 = 10;
+/// The function information nearest to that of a symbol with `side` modules per side, whose
+/// modules are dark where `is_dark` says so. One that differs in more than 10 modules is not
+/// trusted.
+pub fn info(side: usize, is_dark: impl Fn(usize) -> bool) -> Option<Info> {
+    let version = version(side)?;
+    let positions = info_positions(side);
+    let read = [0, 1].map(|copy| {
+        let bits = positions.iter().map(|pair| u64::from(is_dark(pair[copy])));
+        bits.fold(0, |word, bit| word << 1 | bit)
+    });
+    let infos = (0..16).map(|value| {
+        let (level, mask) = (value / 4, value % 4);
+        let bits = info_bits(version, level, mask);
+        Info {
+            level,
+            mask,
+            errors: read.map(|read| (bits ^ read).count_ones()).iter().sum(),
+        }
+    });
+    infos
+        .min_by_key(|info| info.errors)
+        .filter(|info| info.errors <= 10)
+}
 
 /// Whether data mask `mask` inverts the module at `row`, `column`.
 fn masked(mask: usize, row: usize, column: usize) -> bool {
@@ -291,63 +210,34 @@ pub(crate) fn decode_matrix(modules: &[bool], s: usize) -> Option<Payload> {
     if modules.len() != s * s {
         return None;
     }
-    let positions = info_positions(s);
-    let mut read = [0u64; 2];
-    for pair in positions {
-        for (copy, &p) in read.iter_mut().zip(&pair) {
-            *copy = *copy << 1 | u64::from(modules[p]);
-        }
-    }
-    let (level, mask, errors) = nearest_info(version, read);
-    if errors > MAX_INFO_ERRORS {
-        return None;
-    }
-    decode_data(modules, version, level, mask)
-}
-
-/// Decode the data of a matrix with known function information.
-pub fn decode_data(modules: &[bool], version: usize, level: usize, mask: usize) -> Option<Payload> {
-    let s = size(version);
-    let total = usize::from(TOTAL_CODEWORDS[version - 1]);
+    let Info { level, mask, .. } = info(s, |at| modules[at])?;
     let layout = layout(version);
-    let mut fenced = vec![0u8; total];
-    let mut bit = 0;
-    'place: for row in 0..s {
-        for column in 0..s {
-            let i = row * s + column;
-            if layout[i] != Module::Data {
-                continue;
-            }
-            if bit == total * 8 {
-                break 'place;
-            }
-            if modules[i] ^ masked(mask, row, column) {
-                fenced[bit / 8] |= 0x80 >> (bit % 8);
-            }
-            bit += 1;
-        }
-    }
-    if bit < total * 8 {
-        return None;
-    }
-    let mut stream = vec![0u8; total];
-    let mut source = fenced.iter();
+    let mut bits = (0..s * s)
+        .filter(|&at| layout[at] == Module::Data)
+        .map(|at| modules[at] ^ masked(mask, at / s, at % s));
+    let blocks = BLOCKS[version - 1][level].as_chunks::<3>().0;
+    let blocks = blocks.iter().map(|batch| batch.map(usize::from));
+    let total = blocks
+        .clone()
+        .map(|[count, k, parity]| count * (k + parity));
+    // Codewords beside each other in the symbol are 13 apart.
+    let mut codewords = vec![0u8; total.sum()];
     for start in 0..13 {
-        for i in (start..total).step_by(13) {
-            stream[i] = *source.next()?;
+        for codeword in codewords.iter_mut().skip(start).step_by(13) {
+            for _ in 0..8 {
+                *codeword = *codeword << 1 | u8::from(bits.next()?);
+            }
         }
     }
     let field = reed_solomon::gf256(0x163);
-    let mut data = Vec::with_capacity(total);
+    let mut data = Vec::with_capacity(codewords.len());
     let mut corrected = 0;
-    let mut at = 0;
-    for batch in BLOCKS[version - 1][level].as_chunks::<3>().0 {
-        let [blocks, k, parity] = batch.map(usize::from);
-        for _ in 0..blocks {
-            let block = stream.get_mut(at..at + k + parity)?;
+    let mut rest = &mut codewords[..];
+    for [count, k, parity] in blocks {
+        for _ in 0..count {
+            let block = rest.split_off_mut(..k + parity)?;
             corrected += field.correct(block, parity, 1)?;
             data.extend_from_slice(&block[..k]);
-            at += k + parity;
         }
     }
     let (text, bytes) = parse(&data)?;
@@ -534,130 +424,40 @@ fn eci_value(bits: &mut BitReader) -> Option<usize> {
     None
 }
 
-/// Total codewords per version (ISO/IEC 20830 table B.1).
-const TOTAL_CODEWORDS: [u16; 84] = [
-    25, 37, 50, 54, 69, 84, 100, 117, 136, 155, 161, 181, 203, 225, 249, 273, 299, 325, 353, 381,
-    411, 422, 453, 485, 518, 552, 587, 623, 660, 698, 737, 754, 794, 836, 878, 922, 966, 1011,
-    1058, 1105, 1126, 1175, 1224, 1275, 1327, 1380, 1434, 1489, 1513, 1569, 1628, 1686, 1745, 1805,
-    1867, 1929, 1992, 2021, 2086, 2151, 2218, 2286, 2355, 2425, 2496, 2528, 2600, 2673, 2749, 2824,
-    2900, 2977, 3056, 3135, 3171, 3252, 3334, 3416, 3500, 3585, 3671, 3758, 3798, 3886,
-];
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::multiformat::han_xin_detect::testing::zint_modules;
 
     /// `zint --dump --barcode=HANXIN` matrices with their text.
-    const SYMBOLS: [(&str, &[&str]); 4] = [
+    const SYMBOLS: [(&str, &str); 4] = [
         // --vers=1 --secure=3 (GB 18030 region 1 and 2)
         (
             "汉信码标准",
-            &[
-                "FE 88 FE", "80 E8 02", "BE EE FA", "A0 A4 0A", "AE 04 EA", "AE BC EA", "AE 7C EA",
-                "00 2C 00", "15 EF 00", "1D 88 28", "C2 FA 00", "C6 A0 16", "1C 91 54", "74 B5 0E",
-                "01 AB 50", "00 50 00", "FE 0C EA", "02 56 EA", "FA 2C EA", "0A 1E 0A", "EA 8A FA",
-                "EA 56 02", "EA 2A FE",
-            ],
+            "FE88FE 80E802 BEEEFA A0A40A AE04EA AEBCEA AE7CEA 002C00 15EF00 1D8828 C2FA00 C6A016 \
+             1C9154 74B50E 01AB50 005000 FE0CEA 0256EA FA2CEA 0A1E0A EA8AFA EA5602 EA2AFE",
         ),
         // --vers=2 --secure=1 (binary bytes)
         (
             "Grüße aus Köln",
-            &[
-                "FE EA BF 8",
-                "80 D5 00 8",
-                "BE EA BE 8",
-                "A0 56 02 8",
-                "AE 30 3A 8",
-                "AE A9 BA 8",
-                "AE 2A BA 8",
-                "00 55 00 0",
-                "16 73 80 0",
-                "D5 6C 64 8",
-                "AA 91 DA 8",
-                "54 7B 55 8",
-                "A5 32 AA 0",
-                "5A 8D 53 8",
-                "18 3A A3 8",
-                "F5 35 5D 0",
-                "00 8B 34 0",
-                "00 65 00 0",
-                "FE AA 3A 8",
-                "02 E7 BA 8",
-                "FA 7C 3A 8",
-                "0A 55 02 8",
-                "EA E6 BE 8",
-                "EA 15 80 8",
-                "EA AA BF 8",
-            ],
+            "FEEABF8 80D5008 BEEABE8 A056028 AE303A8 AEA9BA8 AE2ABA8 0055000 1673800 D56C648 \
+             AA91DA8 547B558 A532AA0 5A8D538 183AA38 F5355D0 008B340 0065000 FEAA3A8 02E7BA8 \
+             FA7C3A8 0A55028 EAE6BE8 EA15808 EAAABF8",
         ),
         // --vers=3 --secure=3 --mask=3 (text and numeric)
         (
             "Hello 123",
-            &[
-                "FE B6 8F E",
-                "80 92 A0 2",
-                "BE 98 AF A",
-                "A0 99 00 A",
-                "AE 52 4E A",
-                "AE 7A 4E A",
-                "AE C4 AE A",
-                "00 7D C0 0",
-                "17 FF A8 0",
-                "01 1B 6A 4",
-                "2F C2 A2 C",
-                "FF B5 49 4",
-                "85 27 19 8",
-                "1A B2 41 2",
-                "42 E1 FF 2",
-                "F9 33 6A 4",
-                "3A C8 35 2",
-                "FF 69 AB E",
-                "02 A4 BD 0",
-                "00 1B 40 0",
-                "FE 94 2E A",
-                "02 24 8E A",
-                "FA 12 0E A",
-                "0A 0D E0 A",
-                "EA A4 AF A",
-                "EA 90 E0 2",
-                "EA 67 EF E",
-            ],
+            "FEB68FE 8092A02 BE98AFA A09900A AE524EA AE7A4EA AEC4AEA 007DC00 17FFA80 011B6A4 \
+             2FC2A2C FFB5494 8527198 1AB2412 42E1FF2 F9336A4 3AC8352 FF69ABE 02A4BD0 001B400 \
+             FE942EA 02248EA FA120EA 0A0DE0A EAA4AFA EA90E02 EA67EFE",
         ),
         // --vers=4 --secure=3 (numeric, first version with alignment patterns)
         (
             "12345678901234567890",
-            &[
-                "FE A2 BB F8",
-                "80 50 58 08",
-                "BE AA DB E8",
-                "A0 BB D8 28",
-                "AE F7 0B A8",
-                "AE D5 53 A8",
-                "AE 28 C3 A8",
-                "00 5F 68 00",
-                "18 BA A4 00",
-                "D5 58 F9 00",
-                "AA AA A3 E8",
-                "D5 5F 2D 58",
-                "EF AA 97 70",
-                "C3 35 54 20",
-                "FF FE D4 08",
-                "00 03 35 40",
-                "F3 BA A8 68",
-                "56 23 13 E8",
-                "4A AB 32 48",
-                "B5 53 47 A8",
-                "01 53 A8 C0",
-                "00 D3 50 00",
-                "FE 2B D3 A8",
-                "02 3A BB A8",
-                "FA EA AB A8",
-                "0A D3 48 28",
-                "EA 92 BB E8",
-                "EA F3 50 08",
-                "EA AB FB F8",
-            ],
+            "FEA2BBF8 80505808 BEAADBE8 A0BBD828 AEF70BA8 AED553A8 AE28C3A8 005F6800 18BAA400 \
+             D558F900 AAAAA3E8 D55F2D58 EFAA9770 C3355420 FFFED408 00033540 F3BAA868 562313E8 \
+             4AAB3248 B55347A8 0153A8C0 00D35000 FE2BD3A8 023ABBA8 FAEAABA8 0AD34828 EA92BBE8 \
+             EAF35008 EAABFBF8",
         ),
     ];
 
@@ -676,9 +476,15 @@ mod tests {
             for level in 0..4 {
                 for mask in 0..4 {
                     let bits = info_bits(version, level, mask);
-                    let damaged = bits ^ 0b1000_0000_0100_0001;
-                    let (l, m, d) = nearest_info(version, [damaged, bits]);
-                    assert_eq!((l, m, d), (level, mask, 3));
+                    let copies = [bits ^ 0b1000_0000_0100_0001, bits];
+                    let positions = info_positions(size(version));
+                    let is_dark = |at| {
+                        let copy = usize::from(positions.iter().all(|pair| pair[0] != at));
+                        let bit = positions.iter().position(|pair| pair[copy] == at).unwrap();
+                        copies[copy] >> (33 - bit) & 1 == 1
+                    };
+                    let read = info(size(version), is_dark).unwrap();
+                    assert_eq!((read.level, read.mask, read.errors), (level, mask, 3));
                 }
             }
         }

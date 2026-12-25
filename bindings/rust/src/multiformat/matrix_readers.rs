@@ -210,7 +210,7 @@ pub fn read(
             regions,
             binary_images,
         ),
-        Reader::HanXin => han_xin_detect::detect(width, height, regions, binary_images),
+        Reader::HanXin => han_xin_detect::detect(width, height, binary_images),
         Reader::DotCode => dotcode_detect::detect(width, height, binary_images, mode.scanner()),
     }
 }

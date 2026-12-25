@@ -10,7 +10,7 @@
 
 use crate::bits::Bits;
 use crate::gf::Gf;
-use crate::han_xin_tables::{BLOCKS, BOTTOM_RIGHT, MODULE_K, MODULE_M, MODULE_R, SIDE, TOP_LEFT};
+use crate::han_xin_tables::{BLOCKS, BOTTOM_RIGHT, MODULE_K, MODULE_M, SIDE, TOP_LEFT};
 use crate::symbol::{BitMatrix, SymbolKind};
 use crate::{Encoded, Error, Options, Result};
 
@@ -102,8 +102,8 @@ fn layout(version: usize) -> Vec<Module> {
 fn alignment(grid: &mut [Module], version: usize) {
     let side = i32::try_from(size(version)).unwrap_or(0);
     let spacing = i32::from(MODULE_K[version - 1]);
-    let last = i32::from(MODULE_R[version - 1]);
     let blocks = i32::from(MODULE_M[version - 1]);
+    let last = side - blocks * spacing;
     let step = |n: i32| if n < blocks { spacing } else { last - 1 };
     // Function modules already placed keep their value.
     let mut plot = |x: i32, y: i32, dark: bool| {

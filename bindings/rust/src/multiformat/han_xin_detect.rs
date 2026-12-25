@@ -297,40 +297,33 @@ impl Symbol {
     }
 }
 
-/// How many bits of the function information read through `grid` differ from the nearest
-/// valid ones.
-fn info_errors(bits: &[bool], [width, height]: [usize; 2], grid: &Grid, side: usize) -> u32 {
-    let dark = |at: usize| {
-        let [x, y] = map(grid, usize_f32(at % side) + 0.5, usize_f32(at / side) + 0.5);
-        x >= 0.
-            && y >= 0.
-            && f32_usize(x) < width
-            && f32_usize(y) < height
-            && bits[f32_usize(y) * width + f32_usize(x)]
-    };
-    han_xin::version(side).map_or(u32::MAX, |version| {
-        let positions = han_xin::info_positions(side);
-        let read = [0, 1].map(|copy| {
-            let bits = positions.iter().map(|pair| u64::from(dark(pair[copy])));
-            bits.fold(0, |word, bit| word << 1 | bit)
-        });
-        han_xin::nearest_info(version, read).2
-    })
-}
-
-/// Reads the symbol of a binary image on one of its `grids`.
+/// Reads the symbol of a binary image on one of its `grids`, on that with the clearest
+/// function information first.
 fn read(
     bits: &[bool],
-    size: [usize; 2],
+    [width, height]: [usize; 2],
     grids: &[(usize, Grid)],
     support: usize,
 ) -> Option<Detection> {
-    let errors = |(side, grid): &(usize, Grid)| info_errors(bits, size, grid, *side);
-    let mut likely: Vec<_> = grids.iter().map(|grid| (errors(grid), grid)).collect();
-    likely.retain(|(errors, _)| *errors <= han_xin::MAX_INFO_ERRORS);
+    let info_errors = |&(side, grid): &(usize, Grid)| {
+        let is_dark = |at: usize| {
+            let [x, y] = map(
+                &grid,
+                usize_f32(at % side) + 0.5,
+                usize_f32(at / side) + 0.5,
+            );
+            let inside = x >= 0. && y >= 0. && f32_usize(x) < width && f32_usize(y) < height;
+            inside && bits[f32_usize(y) * width + f32_usize(x)]
+        };
+        Some(han_xin::info(side, is_dark)?.errors)
+    };
+    let mut likely: Vec<_> = grids
+        .iter()
+        .filter_map(|grid| Some((info_errors(grid)?, grid)))
+        .collect();
     likely.sort_by_key(|(errors, _)| *errors);
     likely.into_iter().find_map(|(_, &(side, grid))| {
-        let modules = sample(bits, size[0], size[1], side, &grid, 0.)?;
+        let modules = sample(bits, width, height, side, &grid, 0.)?;
         let payload = han_xin::decode_matrix(&modules, side)?;
         let end = usize_f32(side);
         let polygon = [[0., 0.], [end, 0.], [end, end], [0., end]].map(|[x, y]| map(&grid, x, y));
@@ -345,12 +338,7 @@ fn read(
 
 /// Reads Han Xin symbols from the binary images, or from the gray levels where a symbol
 /// between finders does not read.
-pub fn detect(
-    width: usize,
-    height: usize,
-    regions: &mut regions::Regions,
-    images: &mut Images<'_>,
-) -> (Vec<Detection>, bool) {
+pub fn detect(width: usize, height: usize, images: &mut Images<'_>) -> (Vec<Detection>, bool) {
     let size = [width, height];
     let mut results: Vec<Detection> = Vec::new();
     let mut limited = false;
@@ -367,7 +355,7 @@ pub fn detect(
         limited |= cut;
         let mut tried: Vec<Vec<(usize, Corner)>> = Vec::new();
         let pairs = (0..finders.len()).flat_map(|a| (0..finders.len()).map(move |b| [a, b]));
-        for pair in pairs.filter(|[a, b]| a != b) {
+        'pairs: for pair in pairs.filter(|[a, b]| a != b) {
             for corners in &OPPOSITE {
                 let is_read = |at: usize| {
                     let read =
@@ -385,7 +373,7 @@ pub fn detect(
                 }
                 if tried.len() == MAX_PAIRS {
                     limited = true;
-                    break;
+                    break 'pairs;
                 }
                 let grids = symbol.grids(&finders);
                 let support = symbol.finders.len();
@@ -398,10 +386,7 @@ pub fn detect(
                     found = reader.read_on_grids(image, Kind::HanXin, grids);
                 }
                 tried.push(symbol.finders);
-                if let Some(read) = found {
-                    regions.add(Format::HanXin, read.polygon, 1. - read.error, support);
-                    results.push(read);
-                }
+                results.extend(found);
             }
         }
     }
@@ -412,22 +397,17 @@ pub fn detect(
 pub(crate) mod testing {
     use crate::multiformat::four_state::testing::draw;
 
-    /// Modules of a `zint --dump` matrix, rows of hex bytes, leftmost module
-    /// in the high bit.
-    pub fn zint_modules(rows: &[&str]) -> (Vec<bool>, usize) {
-        let s = rows.len();
-        let mut modules = Vec::with_capacity(s * s);
-        for row in rows {
-            let bits = row
-                .split(' ')
-                .flat_map(|h| {
-                    let byte = u8::from_str_radix(&format!("{h:0<2}"), 16).unwrap();
-                    (0..8).map(move |i| byte & 0x80 >> i != 0)
-                })
-                .take(s);
-            modules.extend(bits);
-        }
-        (modules, s)
+    /// Modules of a `zint --dump` matrix: hexadecimal rows, leftmost module in the high bit.
+    pub fn zint_modules(rows: &str) -> (Vec<bool>, usize) {
+        let s = rows.split(' ').count();
+        let row = |row: &str| {
+            let digits = row.chars().filter_map(|digit| digit.to_digit(16));
+            let bits: Vec<bool> = digits
+                .flat_map(|digit| [8, 4, 2, 1].map(|bit| digit & bit != 0))
+                .collect();
+            bits.into_iter().take(s)
+        };
+        (rows.split(' ').flat_map(row).collect(), s)
     }
 
     /// The matrix [drawn](draw) with a quiet zone of three modules.
@@ -462,8 +442,7 @@ mod tests {
 
     fn scan(gray: &[u8], width: usize, height: usize) -> Vec<String> {
         let mut images = Images::new(gray, width, height);
-        let mut regions = regions::Regions::default();
-        detect(width, height, &mut regions, &mut images)
+        detect(width, height, &mut images)
             .0
             .into_iter()
             .map(|d| d.text)
@@ -471,41 +450,14 @@ mod tests {
     }
 
     /// zint --dump --barcode=HANXIN --vers=4 -d "汉信码 Han Xin 2026"
-    const VERSION_4: [&str; 29] = [
-        "FE 2A D3 F8",
-        "80 08 B0 08",
-        "BE EF EB E8",
-        "A0 D5 48 28",
-        "AE 41 43 A8",
-        "AE A8 93 A8",
-        "AE 93 4B A8",
-        "00 BD 08 00",
-        "18 A7 66 00",
-        "E3 BA 2B E8",
-        "8A 60 67 50",
-        "C4 27 4D 40",
-        "A7 A3 35 58",
-        "89 A5 E1 C0",
-        "FF FF 2F A8",
-        "00 02 DF 80",
-        "3E 52 C3 C0",
-        "CE 5A A9 E0",
-        "CC 12 D2 48",
-        "F7 52 CA E0",
-        "03 22 98 C0",
-        "00 D2 88 00",
-        "FE E3 0B A8",
-        "02 1B DB A8",
-        "FA 53 D3 A8",
-        "0A 92 28 28",
-        "EA BA 8B E8",
-        "EA 33 20 08",
-        "EA 63 F3 F8",
-    ];
+    const VERSION_4: &str = "FE2AD3F8 8008B008 BEEFEBE8 A0D54828 AE4143A8 AEA893A8 AE934BA8 00BD0800 18A76600 \
+        E3BA2BE8 8A606750 C4274D40 A7A33558 89A5E1C0 FFFF2FA8 0002DF80 3E52C3C0 CE5AA9E0 \
+        CC12D248 F752CAE0 032298C0 00D28800 FEE30BA8 021BDBA8 FA53D3A8 0A922828 EABA8BE8 \
+        EA332008 EA63F3F8";
 
     #[test]
     fn reads_rendered_symbols() {
-        let (modules, s) = zint_modules(&VERSION_4);
+        let (modules, s) = zint_modules(VERSION_4);
         assert_eq!(
             han_xin::decode_matrix(&modules, s)
                 .map(|r| r.text)
@@ -542,7 +494,7 @@ mod tests {
 
     #[test]
     fn a_tilted_symbol_reads_with_a_finder_covered() {
-        let (modules, s) = zint_modules(&VERSION_4);
+        let (modules, s) = zint_modules(VERSION_4);
         for degrees in [0., 40., 200.] {
             let (gray, width, height) = render(&modules, s, 5., degrees, 1);
             let mut gray = tilted(&gray, width, height);
@@ -582,7 +534,7 @@ mod tests {
 
     #[test]
     fn rows_past_the_height_are_ignored() {
-        let (modules, s) = zint_modules(&VERSION_4);
+        let (modules, s) = zint_modules(VERSION_4);
         let (mut gray, width, height) = render(&modules, s, 4., 0., 0);
         gray.extend((0..3 * width).map(|i| if i / 7 % 2 == 0 { 0 } else { 255 }));
         assert_eq!(scan(&gray, width, height), ["汉信码 Han Xin 2026"]);
