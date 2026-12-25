@@ -306,6 +306,13 @@ impl<'a> Whole<'a> {
         if may_go_on && !itf14 && beside.bar {
             return false;
         }
+        // Without a check, a scratch or an edge of glare may show another character.
+        if doubtful && !symbology.has_check() {
+            let mut again = self.clone();
+            if again.refine(symbology, true).is_none() || again.values != self.values {
+                return false;
+            }
+        }
         !short
             || self.light.residual <= 0.04
                 && choice.leads[0] >= 100.

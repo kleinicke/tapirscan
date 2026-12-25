@@ -516,6 +516,24 @@ fn darker_paper_beside_a_blurred_symbol_is_no_bar() {
     check(Symbology::Itf, &gray, ends, pitch, text);
 }
 
+#[test]
+fn a_scratch_that_makes_another_character_reads_nothing() {
+    for (symbology, text, ratio, scratch, lighter) in [
+        (Symbology::Code39, "TAPIR-39", 2.5, 297..313, 140.),
+        (Symbology::Codabar, "31117013206375", 2.5, 138..144, 150.),
+        (Symbology::Codabar, "31117013206375", 2.5, 214..225, 80.),
+        (Symbology::Msi, "40715293", 2., 141..153, 60.),
+    ] {
+        let (mut gray, ends) = row(&printed(symbology, text, ratio, 0), 2.4, 0.7);
+        check(symbology, &gray, ends, 2.4, text);
+        for level in &mut gray[scratch] {
+            *level = (*level + lighter).min(255.);
+        }
+        let found = read([symbology], &gray, ends, 1.).map(|found| found.read.text);
+        assert_eq!(found, None);
+    }
+}
+
 /// Scratches after which another character fits a little better than the printed one.
 #[test]
 fn the_check_character_corrects_one_character() {
