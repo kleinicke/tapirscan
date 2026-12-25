@@ -2,7 +2,7 @@
 //! pixel-scale modules that thresholded runs miss.
 use super::{point, quad};
 use crate::Format;
-use crate::multiformat::{fast_profile::Sampler, numeric::usize_f64};
+use crate::multiformat::{blur, fast_profile::Sampler, numeric::usize_f64};
 use crate::multiformat::{
     formats::{
         CODABAR, CODE11, CODE39, CODE93, CODE128, DATALOGIC25, EAN8, EAN13, IATA25, INDUSTRIAL25,
@@ -26,6 +26,126 @@ use std::{
 
 fn add(sum: &mut [f32], row: &[f32]) {
     sum.iter_mut().zip(row).for_each(|(s, v)| *s += v);
+}
+
+fn mean(rows: &[Vec<f32>]) -> Vec<f32> {
+    let mut sum = vec![0.; rows.first().map_or(0, Vec::len)];
+    for row in rows {
+        add(&mut sum, row);
+    }
+    for v in &mut sum {
+        *v /= usize_f32(rows.len());
+    }
+    sum
+}
+
+/// The level of the paper along `row`: its lightest places in the samples `seen` within the
+/// image, carried over dark ones up to an eighth of the `length` of a box, and past `seen`.
+fn paper(row: &[f32], seen: &Range<usize>, length: usize) -> Vec<f32> {
+    /// Cells of the box whose lightest place counts, and how many it is carried on to.
+    const CELLS: usize = 60;
+    const REACH: usize = 4;
+    let size = (length / CELLS).max(2);
+    // A single light sample may be noise.
+    let within = &row[seen.clone()];
+    let smooth = within.windows(3).map(|w| (w[0] + 2. * w[1] + w[2]) / 4.);
+    let smooth: Vec<f32> = smooth.collect();
+    let lightest = |cell: &[f32]| cell.iter().copied().fold(0., f32::max);
+    let cells: Vec<f32> = smooth.chunks(size).map(lightest).collect();
+    let near = |cells: &[f32], of: fn(f32, f32) -> f32| -> Vec<f32> {
+        let around = |i: usize| &cells[i.saturating_sub(REACH)..(i + REACH + 1).min(cells.len())];
+        let places = (0..cells.len()).map(around);
+        places
+            .filter_map(|cells| cells.iter().copied().reduce(of))
+            .collect()
+    };
+    let cells = near(&near(&cells, f32::max), f32::min);
+    let place = |i: usize| {
+        let i = i.clamp(seen.start, seen.end - 1) - seen.start;
+        (usize_f32(i) + 0.5) / usize_f32(size) - 0.5
+    };
+    let mut paper = Vec::with_capacity(row.len());
+    blur::sample(&cells, row.len(), place, &mut paper);
+    paper
+}
+
+/// `rows` along the bars between the samples `inner` in even light, each divided by the level of
+/// its paper, which beyond the outer bars counts as between them and those beside them. Also
+/// whether the image, of which the samples `seen` are, shows paper as light there in every row.
+/// `None` if the light is nearly even or no bars are in the middle.
+fn in_even_light(
+    rows: &[Vec<f32>],
+    inner: [usize; 2],
+    seen: &Range<usize>,
+) -> Option<(Vec<Vec<f32>>, bool)> {
+    /// Least ratio of the lightest to the darkest paper.
+    const UNEVEN: f32 = 1.4;
+    /// The darkest paper that shows bars, the level that all paper gets, and the lightest one
+    /// beyond the bars.
+    const BLACK: f32 = 30.;
+    const EVEN: f32 = 215.;
+    const MOST: f32 = 400.;
+    /// Usual distances between two bars to look at beyond them, and the least share of the light
+    /// between them there.
+    const BEYOND: f64 = 2.;
+    const LIGHT: f32 = 0.6;
+    let length = inner[1] - inner[0];
+    if seen.len() < length / 2 {
+        return None;
+    }
+    let even = |row: &[f32], paper: &[f32]| -> Vec<f32> {
+        let levels = row.iter().zip(paper);
+        let even = levels.map(|(v, paper)| (v * EVEN / paper.max(BLACK)).min(MOST));
+        even.collect()
+    };
+    let row = mean(rows);
+    let all = paper(&row, seen, length);
+    let [dark, light] = extremes(&all[inner[0]..inner[1]]);
+    if light < UNEVEN * dark.max(BLACK) {
+        return None;
+    }
+    let ([first, third, last_but_two, last], distance) =
+        bars_in_the_middle(&even(&row, &all), inner)?;
+    let beyond = f64_usize(BEYOND * distance);
+    let end = row.len();
+    let mut whole = true;
+    let rows = rows.iter().map(|row| {
+        let mut paper = paper(row, seen, length);
+        for (between, beside, outside) in [
+            (first..third, first.saturating_sub(beyond)..first, 0..first),
+            (
+                last_but_two..last,
+                last..(last + beyond).min(end),
+                last..end,
+            ),
+        ] {
+            let light = extremes(&paper[between])[1];
+            whole &= seen.start <= beside.start && beside.end <= seen.end;
+            whole &= paper[beside].iter().all(|&paper| paper >= LIGHT * light);
+            paper[outside].fill(light);
+        }
+        even(row, &paper)
+    });
+    Some((rows.collect(), whole))
+}
+
+/// The first and the third of the dark lines around the middle of `inner` in `row`, without a
+/// wide gap between them, the last but two and the last, and their usual distance.
+fn bars_in_the_middle(row: &[f32], inner: [usize; 2]) -> Option<([usize; 4], f64)> {
+    /// Least width of the gap in usual distances, and fewest lines, more than many textures have.
+    const GAP: f64 = 3.;
+    const LEAST: usize = 8;
+    let [low, high] = extremes(&row[inner[0]..inner[1]]);
+    let bars = dark_lines(row, SWING * (high - low));
+    let within = |bar: &&usize| (inner[0]..=inner[1]).contains(bar);
+    let within: Vec<_> = bars.iter().filter(within).copied().collect();
+    let distance = usual_distance(&within)?;
+    let middle = usize::midpoint(inner[0], inner[1]);
+    let bars = bars
+        .chunk_by(|a, b| usize_f64(b - a) < GAP * distance)
+        .find(|bars| (bars[0]..=bars[bars.len() - 1]).contains(&middle))?;
+    let last = bars.len() - 1;
+    (bars.len() >= LEAST).then(|| ([bars[0], bars[2], bars[last - 2], bars[last]], distance))
 }
 
 /// The sum of `rows` across box `q` between the shares `ends` of its length, each sampled
@@ -136,6 +256,17 @@ fn sharpened(row: &[f32]) -> Vec<f32> {
 fn samples(q: Quad, share: f64) -> usize {
     let middle = [lerp(q[0], q[3], 0.5), lerp(q[1], q[2], 0.5)];
     f64_usize(2. * share * distance(middle[0], middle[1])).clamp(32, 4096)
+}
+
+/// Those of `count` samples along the middle of box `q`, `pad` lengths longer at either end, that
+/// lie in the image.
+fn samples_in_image(im: Gray<'_>, q: Quad, pad: f64, count: usize) -> Option<Range<usize>> {
+    let inside = |i: &usize| {
+        let share = usize_f64(*i) / usize_f64(count - 1);
+        let [x, y] = point(q, share * (1. + 2. * pad) - pad, 0.5);
+        (0. ..usize_f64(im.width)).contains(&x) && (0. ..usize_f64(im.height)).contains(&y)
+    };
+    Some((0..count).find(inside)?..(0..count).rfind(inside)? + 1)
 }
 
 /// Whether light bars on dark ground may lie between the samples `inner` of the gray `row`:
@@ -996,57 +1127,58 @@ fn read_gray_box(
             sum_rows(im, q, [-PAD, 1. + PAD], [v], count, sampler)
         })
         .collect();
-    let total = |rows: &[Vec<f32>]| {
-        let mut sum = vec![0.; count];
-        for row in rows {
-            add(&mut sum, row);
-        }
-        sum
-    };
-    let mut sum = total(&rows);
-    for v in &mut sum {
-        *v /= usize_f32(ROWS);
-    }
-    let (upper, lower) = (total(&rows[..ROWS / 2]), total(&rows[ROWS / 2 + 1..]));
-    let last = usize_f64(sum.len() - 1);
+    let last = usize_f64(count - 1);
     let middle = lerp(q[0], q[3], 0.5);
     let end = lerp(q[1], q[2], 0.5);
     let length = (end[0] - middle[0]).hypot(end[1] - middle[1]) * (1. + 2. * PAD);
     let at = |u: f64| f64_f32((u + PAD) / (1. + 2. * PAD) * last);
-    // Bars run across the box: its upper and lower rows agree, as they do not in other textures.
     let inner = [at(0.), at(1.)];
-    let to = f32_usize(inner[1]).min(upper.len().min(lower.len()));
+    let to = f32_usize(inner[1]).min(count);
     let from = f32_usize(inner[0].max(0.)).min(to);
-    let (upper, lower) = (&upper[from..to], &lower[from..to]);
-    let fine = || is_fine(&sum[from..to], length / last) && agree_throughout(upper, lower);
-    let agreement = agreement(upper, lower);
     let px_per_sample = f64_f32(length / last);
-    let read = |row: &[f32], symbologies: &[gray_linear::Symbology]| {
+    let read_row = |row: &[f32], symbologies: &[gray_linear::Symbology]| {
         either_polarity(row, inner, |row| {
             let widths = module_widths(&row[from..to]);
             let symbologies = symbologies.iter().copied();
             gray_linear::read(symbologies, row, inner, px_per_sample, widths)
         })
     };
-    let found = if agreement >= CLEAR_AGREEMENT {
-        // Sharpening noise would hide more than it shows.
-        read(&sharpened(&sum), symbologies)
-    } else if agreement >= MIN_AGREEMENT || agreement >= MIN_FINE_AGREEMENT && fine() {
-        read(&sum, symbologies)
-    } else {
-        None
+    let read = |rows: &[Vec<f32>], symbologies: &[gray_linear::Symbology]| {
+        // Bars run across the box: its upper and lower rows agree, as they do not in other
+        // textures.
+        let mean = mean(rows);
+        let [upper, lower] = [&rows[..ROWS / 2], &rows[ROWS / 2 + 1..]].map(self::mean);
+        let (upper, lower) = (&upper[from..to], &lower[from..to]);
+        let fine = || is_fine(&mean[from..to], length / last) && agree_throughout(upper, lower);
+        let agreement = agreement(upper, lower);
+        if agreement >= CLEAR_AGREEMENT {
+            // Sharpening noise would hide more than it shows.
+            read_row(&sharpened(&mean), symbologies)
+        } else if agreement >= MIN_AGREEMENT || agreement >= MIN_FINE_AGREEMENT && fine() {
+            read_row(&mean, symbologies)
+        } else {
+            None
+        }
     };
-    // Glare may lie on some of the rows only. What the others show needs a check.
-    let found = found.or_else(|| {
-        let checked: Vec<_> = symbologies
-            .iter()
-            .copied()
-            .filter(|s| s.has_check())
-            .collect();
-        let rows = (!checked.is_empty()).then(|| rows.into_iter())?;
-        let row = without_glare(rows, &sum, from..to, &(LEAST_LINES..=usize::MAX))?;
-        read(&row, &checked)
-    })?;
+    let checked = symbologies.iter().copied().filter(|s| s.has_check());
+    let checked: Vec<_> = checked.collect();
+    let found = read(&rows, symbologies)
+        .or_else(|| {
+            // Glare may lie on some of the rows only. What the others show needs a check.
+            let all = (!checked.is_empty()).then(|| rows.iter().cloned())?;
+            let bars = LEAST_LINES..=usize::MAX;
+            read_row(
+                &without_glare(all, &mean(&rows), from..to, &bars)?,
+                &checked,
+            )
+        })
+        .or_else(|| {
+            // Beside bars that go on in the dark the paper does not show.
+            let seen = samples_in_image(im, q, PAD, count)?;
+            let (rows, whole) = in_even_light(&rows, [from, to], &seen)?;
+            let symbologies = if whole { symbologies } else { &checked };
+            (!symbologies.is_empty()).then(|| read(&rows, symbologies))?
+        })?;
     let u = |x: f32| f64::from(x) / last * (1. + 2. * PAD) - PAD;
     let (mut left, mut right) = (u(found.ends[0]), u(found.ends[1]));
     let mut read = found.read;

@@ -5,7 +5,7 @@ pub mod aztec_detect;
 pub mod bar_patches;
 pub mod binarization;
 mod bit_reader;
-mod blur;
+pub(crate) mod blur;
 pub mod blurred_matrix;
 mod clusters;
 pub mod code11;

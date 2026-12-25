@@ -548,6 +548,59 @@ fn a_symbol_with_a_check_under_a_spot_of_glare_is_read() {
     }
 }
 
+/// The texts read in the box of `bits` blurred by half a module where `light` falls on them,
+/// given for the share of the box from its left to its right end. The image ends `beside`
+/// pixels right of them.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn read_in(light: impl Fn(f64) -> f64, bits: &[u8], beside: usize) -> Vec<String> {
+    let (pixels, drawn, height) = drawn(1., [2, 120], bits);
+    let [right, bottom] = [drawn - 40, height - 40].map(usize_f64);
+    let width = drawn - 40 + beside;
+    let rows = pixels
+        .chunks(drawn)
+        .flat_map(|row| row[..width].iter().enumerate());
+    let lit =
+        rows.map(|(x, v)| (f64::from(*v) * light((usize_f64(x) - 40.) / (right - 40.))) as u8);
+    let pixels: Vec<u8> = lit.collect();
+    let boxed = Proposal {
+        polygon: [[40., 40.], [right, 40.], [right, bottom], [40., bottom]],
+        score: 1.,
+    };
+    let reads = recover_gray_linear(
+        gray_image(&pixels, width, height),
+        [&boxed],
+        &gray_symbologies(BOXES_ONLY),
+        &[],
+        &mut Vec::new(),
+        &mut Sampler::default(),
+    );
+    reads.into_iter().map(|read| read.text).collect()
+}
+
+#[test]
+fn a_symbol_in_uneven_light_is_read() {
+    // Code 39 without a check.
+    const TAPIR: &[u8] = b"100010111011101010101110111000101110101000101110101110111010001010111010001110101110101011100010100010111011101";
+    // A fifth of the light is left in a shadow, which gets dark between two places.
+    let shadow = |from: f64, to: f64, x: f64| 1. - 0.8 * ((x - from) / (to - from)).clamp(0., 1.);
+    for (bits, text) in [(A1B2C3, "A1B2C3"), (TAPIR, "TAPIR")] {
+        for [from, to] in [[0., 1.], [1., 0.], [0.2, 0.3], [0.4, 0.5], [0.6, 0.7]] {
+            let read = read_in(|x| shadow(from, to, x), bits, 40);
+            assert_eq!(read, [text], "{from}");
+        }
+    }
+    // Where the paper is dark beside the symbol, or the image ends, more bars may lie: that takes
+    // a check.
+    let both = |x: f64| shadow(0.8, 0.9, 1. - x) * shadow(1.05, 1.07, x);
+    for beside in [40, 4] {
+        assert_eq!(read_in(both, A1B2C3, beside), ["A1B2C3"]);
+        assert_eq!(read_in(both, TAPIR, beside), [""; 0]);
+    }
+    // The paper goes on as it is at the end of the image.
+    let left = |x: f64| shadow(0.2, 0.3, x);
+    assert_eq!(read_in(left, A1B2C3, 2), ["A1B2C3"]);
+}
+
 #[test]
 fn bars_of_one_or_two_whole_pixels_read_on_a_tilted_label() {
     const MODULE: f64 = 1.25;
