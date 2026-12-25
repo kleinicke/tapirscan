@@ -14,14 +14,13 @@ use crate::multiformat::small_symbols::find;
 use crate::multiformat::{Detection, Scan};
 use crate::scanner::{Gray, ScanOptions, matrix_frontend};
 
-/// The formats read here, in the order they are tried.
-const FORMATS: [u64; 9] = [
+/// The formats read on crops, in the order they are tried. rMQR reads from outlines alone.
+const CROPPED: [u64; 8] = [
     QR_CODE,
     DATA_MATRIX,
     AZTEC,
     MICRO_QR_CODE,
     MAXI_CODE,
-    RMQR_CODE,
     HAN_XIN,
     DOT_CODE,
     MICRO_PDF417,
@@ -60,11 +59,11 @@ type Reduced = (usize, usize, Vec<u8>);
 pub(super) fn read(image: Gray<'_>, selected: u64, options: ScanOptions, scans: &[Scan]) -> Scan {
     let level = usize::from(options.effort.is_medium());
     let stop_after_first = options.stop_after_first;
-    let mut formats: Vec<u64> = FORMATS
+    let mut formats: Vec<u64> = CROPPED
         .into_iter()
         .filter(|format| selected & format != 0)
         .collect();
-    let blobs = if formats.is_empty() {
+    let blobs = if formats.is_empty() && selected & RMQR_CODE == 0 {
         Vec::new()
     } else {
         find(image.data, image.width, image.height)
@@ -125,10 +124,12 @@ pub(super) fn read(image: Gray<'_>, selected: u64, options: ScanOptions, scans: 
             }
         } else {
             *failures += 1;
-            // Crops of slender blobs cost much, and nearly all of them show a line of print.
-            if *failures > patience || blob.upright || !blob.textured || blob.is_slender() {
+            if *failures > patience || blob.upright || !blob.textured {
                 continue;
             }
+        }
+        if fitting & !RMQR_CODE == 0 {
+            continue;
         }
         let Some(crop) = blob.crop(image.data, image.width, image.height) else {
             continue;

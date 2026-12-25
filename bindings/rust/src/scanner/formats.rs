@@ -26,8 +26,8 @@
 //! | regions, then Micro QR beside a finder                       | x | x |
 //! | blobs: small QR, rMQR, Aztec, Data Matrix and Han Xin from   |   |   |
 //! | their outlines                                               | x | x |
-//! | their enlarged crops: these, Micro QR (both QR also between  |   |   |
-//! | finders), MaxiCode, `DotCode` and `MicroPDF417`              | x | x |
+//! | their enlarged crops: these but rMQR, Micro QR (both QR also |   |   |
+//! | between finders), MaxiCode, `DotCode` and `MicroPDF417`      | x | x |
 //! | larger Data Matrix from outlines on copies of 1/4 and below  | x | x |
 //! | up to 2 near misses there: crops of the next larger copy     | x | x |
 //! | QR foreground thresholds, then sharpened (mixed: small only) |   | x |
