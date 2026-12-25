@@ -132,81 +132,64 @@ pub(crate) fn scan(
     mask: u64,
 ) -> crate::types::EngineScan {
     let start = crate::timer::Timer::start();
-    // Localize by bar-segment voting: one box per symbol, low-resolution safe.
     let sampler = &mut scanner.fast_profiles;
+    // Localize by bar-segment voting: one box per symbol, low-resolution safe.
     let voted = segment_voting::localize(image, options.effort, sampler);
-    let (mut proposals, sheet) = (voted.proposals, voted.more);
-    let local_count = proposals.len();
-    proposals.extend(full_frame_proposals(image));
+    let (mut boxes, sheet) = (voted.proposals, voted.more);
+    let strongest = boxes.len();
+    let (mut reads, mut refined, mut unread) = (Vec::new(), Vec::new(), Vec::new());
+    let ends = |read: &Read| read.can_stop_early() && !texture::texture_read(image, &read.polygon);
+    // Reads the rows of boxes and returns the number of reads so far, or `None` after one that
+    // ends a first-hit scan.
+    let mut read_rows = |boxes: &[Proposal], budgets: &mut Budgets| {
+        for proposal in boxes {
+            let voted = proposal.score > 0.;
+            let candidate = Candidate {
+                despeckled: voted,
+                ..Candidate::new(image, proposal.polygon, mask & LINEAR_MASK)
+            };
+            let before = reads.len() + refined.len();
+            candidate.scan(sampler, budgets, &mut reads, &mut refined);
+            if options.stop_after_first && reads.iter().any(ends) {
+                return None;
+            }
+            if options.include_regions && voted && reads.len() + refined.len() == before {
+                unread.push(Region::unknown(proposal.polygon));
+            }
+        }
+        Some(reads.len() + refined.len())
+    };
+    let mut budgets = FAST_PATH_BUDGETS;
+    let mut count = read_rows(&boxes, &mut budgets);
+    // The whole frame is for a symbol that voting finds no box for.
+    if count == Some(0) {
+        count = read_rows(&full_frame_proposals(image), &mut budgets);
+    }
     // A sheet of symbols that read through its first boxes continues with the boxes
     // segment voting kept beyond its limit, with budgets for them.
-    let sheet_count = sheet.len();
-    let mut sheet_scanned = false;
-    proposals.extend(sheet);
-    let mut accepted_first = false;
-    let mut reads = Vec::new();
-    let mut refined_reads = Vec::new();
-    let mut unread = Vec::new();
-    let mut budgets = FAST_PATH_BUDGETS;
-    for (index, proposal) in proposals
-        .iter()
-        .take(local_count + 2 + sheet_count)
-        .enumerate()
-    {
-        if index == local_count + 2 {
-            if reads.len() + refined_reads.len() < SHEET_READS {
-                break;
-            }
-            sheet_scanned = true;
-            let more = FAST_PATH_BUDGETS.share(sheet_count, local_count.max(24));
-            budgets.continuity += more.continuity;
-            budgets.refinement += more.refinement;
-            budgets.dense += more.dense;
-        }
-        let q = proposal.polygon;
-        let candidate = Candidate {
-            despeckled: proposal.score > 0.,
-            ..Candidate::new(image, q, mask & LINEAR_MASK)
-        };
-        let before = reads.len() + refined_reads.len();
-        let sampler = &mut scanner.fast_profiles;
-        candidate.scan(sampler, &mut budgets, &mut reads, &mut refined_reads);
-        if options.stop_after_first
-            && reads
-                .iter()
-                .any(|read| read.can_stop_early() && !texture::texture_read(image, &read.polygon))
-        {
-            accepted_first = true;
-            break;
-        }
-        if options.include_regions
-            && proposal.score > 0.
-            && reads.len() + refined_reads.len() == before
-        {
-            unread.push(Region::unknown(q));
-        }
+    if count.is_some_and(|count| count >= SHEET_READS) {
+        let more = FAST_PATH_BUDGETS.share(sheet.len(), strongest.max(24));
+        budgets.continuity += more.continuity;
+        budgets.refinement += more.refinement;
+        budgets.dense += more.dense;
+        count = read_rows(&sheet, &mut budgets);
+        boxes.extend(sheet);
     }
-    reads.extend(refined_reads);
-    if accepted_first {
+    reads.extend(refined);
+    if count.is_none() {
         reads.retain(Read::can_stop_early);
-    }
-    if !accepted_first && mask & !BOXES_ONLY != 0 {
+    } else if mask & !BOXES_ONLY != 0 {
         let (additional, regions) = formats::fast_additional(image, options, mask, &reads);
         reads.extend(additional);
         unread.extend(regions);
     }
     if !options.stop_after_first || reads.is_empty() {
-        let boxes = &proposals[..local_count];
-        recover_gray(image, boxes, mask, &mut scanner.fast_profiles, &mut reads);
+        recover_gray(image, &boxes[..strongest], mask, sampler, &mut reads);
     }
     let reads = drop_nested_short_retail(keep_one_per_symbol(
         linear_duplicates::merge_output(reads, image),
         image,
     ));
-    let further = if sheet_scanned { sheet_count } else { 0 };
-    let mut boxes = proposals;
-    boxes.drain(local_count..local_count + 2);
-    boxes.truncate(local_count + further);
     formats::ranked_result(image, reads, unread, true, Some(&boxes), options, &start)
 }
 

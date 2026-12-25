@@ -245,6 +245,29 @@ fn read((pixels, width, height): (Vec<u8>, usize, usize), mask: u64) -> Vec<Stri
 }
 
 #[test]
+fn the_whole_frame_is_read_if_no_box_reads() {
+    const EAN8: &[u8] = b"1010001011010111101111010110111010101001110111001010001001011100101";
+    const EAN13: &[u8] = b"10100011010100111001001101100010010001011100101010111001010001001010000111010011100101001110101";
+    let (faint, narrow, _) = drawn(1., [2, 120], EAN8);
+    let (mut pixels, width, _) = drawn(0.5, [2, 120], EAN13);
+    // Voting finds no box for blurred bars of a fifth of the contrast.
+    let beside: Vec<u8> = (faint.chunks(narrow))
+        .flat_map(|row| {
+            let row = row.iter().map(|v| 188 - (188 - v) / 5);
+            row.chain(std::iter::repeat(188)).take(width)
+        })
+        .collect();
+    let alone = [vec![188; pixels.len()], beside.clone()].concat();
+    pixels.extend(beside);
+    let height = pixels.len() / width;
+    assert_eq!(read((alone, width, height), RETAIL_MASK), ["96385074"]);
+    assert_eq!(
+        read((pixels, width, height), RETAIL_MASK),
+        ["4002575076905"]
+    );
+}
+
+#[test]
 fn blurred_boxes_are_read_from_their_gray_levels() {
     // Start, LGLLGG digits, centre, R digits, end.
     let ean13 = b"10100011010100111001001101100010010001011100101010111001010001001010000111010011100101001110101";
