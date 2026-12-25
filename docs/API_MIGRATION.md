@@ -14,6 +14,9 @@ The scanner's native ABI is unchanged.
   lead to `medium.wasm`; if you copy WASM files to your own server, copy
   `medium.wasm` for High.
 - JavaScript: the experimental Turbo presets are gone. Use `mode: "low"`.
+- The preview `ScanSession` is only in JavaScript, where nothing changes. In the other
+  languages, keep the format and text of each accepted barcode in a set, or in a map
+  to its quantity.
 - Rust: every build can scan in Low, and `mode-medium` adds Medium and High. The
   other `mode-*` features are still accepted.
 

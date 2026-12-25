@@ -10,14 +10,12 @@ mod multiformat;
 mod pixels;
 mod reduce;
 mod scanner;
-mod session;
 mod timer;
 mod types;
 pub use content::{Content, ContentKind, Field, parse_barcode_content, parse_content};
 pub use format::Format;
 use multiformat::{outline::overlap_quads, sampling::Gray};
 pub use pixels::Image;
-pub use session::{ScanEntry, ScanSession, ScanSessionMode};
 pub use types::*;
 
 /// Rows of an image above the working size, reduced as they arrive.

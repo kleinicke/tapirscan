@@ -53,6 +53,8 @@
 - `stop_after_first` ends sooner. On test photos with a readable code, Medium needs about a fifth
   of the work of a full scan with `formats="all"`, and about a tenth with every format selected,
   where it saved nothing before. Threads no longer change which code it returns.
+- Breaking: the preview `ScanSession` is only in JavaScript (`tapirscan/session`) from now on. In
+  the other languages, keep a set or a count of each read's format and text.
 - `rect` never starts below 0 when a barcode's outline reaches over the left or upper image
   border. Cropping with it could fail or give an empty picture before.
 - Python and the MCP server read transparent images as they look on white. A black code on a
@@ -917,8 +919,7 @@ and timing can differ from 1.5.0. See the
   symbols tilted away from the camera. It is not in `all` or `2D`.
 - Experimental `ScanSession` in the JavaScript, Python, Java, Android, Swift,
   Flutter, C++ and Rust bindings: it keeps the state of a scanning workflow
-  (duplicates, quantities, undo). Every binding accepts a decoded barcode; see
-  [scan sessions](docs/SCAN_SESSIONS.md).
+  (duplicates, quantities, undo). Every binding accepts a decoded barcode.
 - Experimental camera controls in JavaScript: zoom, torch, continuous focus and
   tap-to-focus where the browser supports them. iPhone and iPad browsers
   (WebKit) support zoom and torch but no focus controls. `CameraScanner` asks

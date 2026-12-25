@@ -67,10 +67,8 @@ every component do not stay compatible.
 Decoder improvements can change reads, geometry, ordering and runtime on a given
 image. Those outputs are not bit-for-bit compatibility promises. Supported format variants and limitations are documented in [format coverage](docs/FORMATS.md).
 Experimental APIs may change or be removed in minor releases: the JavaScript
-camera controller (`tapirscan/camera`), the scan-session helpers (JavaScript, Python, C++, Rust,
-Java, Android, Swift and Dart), the barcode writer, and the Swift, Android and
-Dart bindings. The camera controller, the writer and these bindings are
-previews.
+camera controller (`tapirscan/camera`) and scan-session helper (`tapirscan/session`), the
+barcode writer, and the Swift, Android and Dart bindings. All of these are previews.
 
 Undocumented internal counters, private modules and generated build paths are not
 public interfaces. The C ABI is version 8; Rust binary ABI stability is not

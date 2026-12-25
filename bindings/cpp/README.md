@@ -190,20 +190,6 @@ target_link_libraries(my_app PRIVATE tapirscan::cpp)
 
 The package also installs the C header for C consumers.
 
-## Scan sessions (preview)
-
-[Scan sessions](../../docs/SCAN_SESSIONS.md) turn decoded results into a single scan
-or a counted list; the shared page describes their behavior.
-
-```cpp
-tapirscan::ScanSession session(tapirscan::ScanSessionMode::List);
-for (const auto& barcode : result.barcodes) session.accept(barcode);
-// On an explicit "one more" action:
-session.accept(tapirscan::Format::Ean13, "4006381333931", true);
-session.undo();
-const auto entries = session.finish();
-```
-
 ## License
 
 Tapirscan is dual-licensed under **MIT OR Apache-2.0**, at your option.

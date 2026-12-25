@@ -180,17 +180,3 @@ Foreign Function & Memory API, which Android lacks; Android apps use the
 Tapirscan is dual-licensed under **MIT OR Apache-2.0**, at your option.
 See the [full license texts](https://tapirscan.dev/license/).
 Third-party components retain their own licenses and notices.
-
-## Scan sessions (preview)
-
-[Scan sessions](../../docs/SCAN_SESSIONS.md) turn decoded results into a single scan
-or a counted list; the shared page describes their behavior.
-
-```java
-var session = new ScanSession(ScanSession.Mode.LIST);
-for (var barcode : result.barcodes()) session.accept(barcode);
-// On an explicit "one more" action:
-session.accept(Format.EAN13, "4006381333931", true);
-session.undo();
-var entries = session.finish();
-```

@@ -154,17 +154,3 @@ cd bindings/swift && swift test
 
 The tests run on macOS. Build for iOS with
 `swift build --triple arm64-apple-ios15.0 --sdk "$(xcrun --sdk iphoneos --show-sdk-path)"`.
-
-## Scan sessions (preview)
-
-[Scan sessions](../../docs/SCAN_SESSIONS.md) turn decoded results into a single scan
-or a counted list; the shared page describes their behavior.
-
-```swift
-let session = ScanSession(mode: .list)
-for barcode in result.barcodes { session.accept(barcode) }
-// On an explicit "one more" action:
-session.accept(format: .ean13, text: "4006381333931", repeat: true)
-session.undo()
-let entries = session.finish()
-```
