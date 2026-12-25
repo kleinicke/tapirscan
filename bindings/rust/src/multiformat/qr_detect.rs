@@ -923,12 +923,23 @@ fn around(
 /// Panics if `gray` is shorter than `w * h` or if the dimensions overflow intermediate
 /// allocation/index calculations.
 pub fn binarize(gray: &[u8], w: usize, h: usize) -> Vec<bool> {
-    const REACH: usize = 16;
+    below_mean::<16>(gray, w, h, 5)
+}
+
+/// Whether each pixel is more than `margin` below the mean of the pixels in the frame that are at
+/// most `REACH` rows and columns away.
+pub(crate) fn below_mean<const REACH: usize>(
+    gray: &[u8],
+    w: usize,
+    h: usize,
+    margin: u32,
+) -> Vec<bool> {
     let mut out = vec![false; w * h];
     let blank = vec![0; w];
     let row = |y: usize| if y < h { &gray[y * w..][..w] } else { &blank };
-    // The sums of each column over the rows of the window, at most 33 * 255. Empty columns
-    // behind the last one take the reach of the window and fill up a group of eight.
+    // The sums of each column over the rows of the window, at most 33 * 255 with the largest
+    // reach. Empty columns behind the last one take the reach of the window and fill up a
+    // group of eight.
     let room = (w + REACH).next_multiple_of(8);
     let mut columns = vec![0_u16; room + 3];
     for y in 0..REACH {
@@ -978,7 +989,7 @@ pub fn binarize(gray: &[u8], w: usize, h: usize) -> Vec<bool> {
         let pixels = out[y * w..][..w].iter_mut().zip(row(y)).zip(&areas.1);
         let windows = before[2 * REACH + 1..].iter().zip(&before);
         for (((bit, &pixel), &area), (&high, &low)) in pixels.zip(windows) {
-            *bit = (u32::from(pixel) + 5) * area < high.wrapping_sub(low);
+            *bit = (u32::from(pixel) + margin) * area < high.wrapping_sub(low);
         }
     }
     out

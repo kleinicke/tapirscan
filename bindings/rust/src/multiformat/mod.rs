@@ -499,15 +499,19 @@ pub enum DetectorMode {
     /// own, which cost as much as the rest of the copy and read little. For a Data
     /// Matrix-only mask.
     AveragedDataMatrixCopy,
+    #[allow(dead_code, reason = "Low built alone does not use it.")]
+    /// Medium's small copy of a frame without a read, searched for dark `MaxiCode` symbols with
+    /// one threshold that follows the gray levels closely. For a `MaxiCode`-only mask.
+    CloseMaxiCode,
 }
 
 impl DetectorMode {
-    /// The scanner mode whose limits the readers other than Data Matrix take; both Data
-    /// Matrix retries belong to Medium's.
+    /// The scanner mode whose limits the readers without modes of their own take; the retries
+    /// belong to Medium's.
     pub const fn scanner(self) -> usize {
         match self {
             Self::Scanner(mode) => mode,
-            Self::FairDataMatrixCrop | Self::AveragedDataMatrixCopy => 1,
+            Self::FairDataMatrixCrop | Self::AveragedDataMatrixCopy | Self::CloseMaxiCode => 1,
         }
     }
 }

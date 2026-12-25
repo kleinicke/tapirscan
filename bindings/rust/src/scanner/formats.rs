@@ -48,6 +48,7 @@
 //! | nothing at all read: best boxes of votes with faint edges    |   |   |
 //! | (one of them in even light and, if large, reduced), on a     |   |   |
 //! | finer raster and for low bars, more while they read          |   | x |
+//! | still nothing: MaxiCode with a close threshold, small copy   |   | x |
 //! | deduplication; texture and fragments dropped; ranking        | x | x |
 use crate::Format;
 use crate::multiformat::binarization::Images as Thresholds;
@@ -71,6 +72,7 @@ use crate::scanner::{
 };
 use crate::types::{EanAddOnPolicy, EngineScan};
 use serde_json::json;
+use std::borrow::Cow;
 
 /// Linear formats with a weak check or none beside those of [`Read::can_stop_early`], of which a
 /// first-hit scan wants [`FIRST_WEAK_SUPPORT`] rows, too.
@@ -259,6 +261,7 @@ impl Scanner {
                 scans = readers.retries(&[quick, slow].concat(), scans);
             }
             data_matrix_averaged_copies(image, mask, &mut scans);
+            unread_copies(image, mask, &mut scans);
         }
         found.add(scans, options);
         found
@@ -304,6 +307,11 @@ impl Scanner {
         if mask & LINEAR_MASK != 0 {
             self.recover_linear_regions(image, options, mask, retail.as_ref(), voted, &mut found);
             found.unfinished = true;
+        }
+        if !options.partly_read && found.reads.is_empty() {
+            let mut scans = Vec::new();
+            unread_copies(image, mask & MAXI_CODE, &mut scans);
+            found.add(scans, options);
         }
         if let Some(Retail { boxes, reads, .. }) = retail {
             found.tried = reads.tried;
@@ -1102,6 +1110,33 @@ fn reported_regions(regions: Vec<regions::Region>) -> impl Iterator<Item = Regio
             support: region.support as u64,
             localization_score: Some(f64::from(region.localization_score)),
         })
+}
+
+/// Longest side of the copy on which [`unread_copies`] looks for `MaxiCode` symbols.
+const UNREAD_COPY_SIDE: usize = 1024;
+
+/// Look again at a small copy of a frame of which the `scans` read nothing for `MaxiCode`, if
+/// `mask` holds it, with a threshold for blurred and shaded symbols.
+fn unread_copies(image: Gray<'_>, mask: u64, scans: &mut Vec<Scan>) {
+    if mask & MAXI_CODE != 0 && scans.iter().all(|scan| scan.barcodes.is_empty()) {
+        let mut size = [image.width, image.height];
+        let mut copy = Cow::Borrowed(image.data);
+        let mut scale = 1;
+        while size[0].max(size[1]) > UNREAD_COPY_SIDE && size[0].min(size[1]) > 1 {
+            let (width, height, half) = halved_frame(&copy, size[0], size[1]);
+            (size, copy, scale) = ([width, height], half.into(), 2 * scale);
+        }
+        let request = Request {
+            mask: MAXI_CODE,
+            effort: 2,
+            mode: DetectorMode::CloseMaxiCode,
+        };
+        let mut scan = scan_reader(&copy, size, request);
+        scale_polygons(&mut scan, size, size.map(|side| side * scale));
+        // Unread places are listed as the scans of the whole frame show them.
+        scan.regions.clear();
+        scans.push(scan);
+    }
 }
 
 /// Large, blurred Data Matrix symbols span tens of pixels per module, far

@@ -7,8 +7,8 @@ use crate::multiformat::maxicode_tables::{GRID, MARKERS};
 use crate::multiformat::numeric::{f32_usize, usize_f32};
 use crate::multiformat::sampling::Gray;
 use crate::multiformat::{
-    Detection, binarization, count_finder_work, finder_budget, maxicode, module_fit, qr, regions,
-    resample,
+    Detection, DetectorMode, binarization, count_finder_work, finder_budget, maxicode, module_fit,
+    qr, qr_detect, regions, resample,
 };
 /// A bullseye: its center, the pitches of its rings along the image axes and the number of rows
 /// that found it.
@@ -500,17 +500,18 @@ const ENLARGED_CROPS: usize = 2;
 /// Rows that must show a bullseye before its crop is enlarged.
 const ENLARGED_SUPPORT: usize = 8;
 /// `MaxiCode` symbols in the frame, and whether a work limit cut the search. From Medium up
-/// (scanner `mode` 1 and above), crops around small bullseyes are searched at twice their size.
+/// (scanner mode 1 and above), crops around small bullseyes are searched at twice their size.
 pub fn detect(
     images: &mut binarization::Images<'_>,
     regions: &mut regions::Regions,
-    mode: usize,
+    mode: DetectorMode,
 ) -> (Vec<Detection>, bool) {
     let [w, h] = images.size();
     let mut near = Clusters::new(w, h);
-    let (mut results, limited) = find(images, regions, &mut near);
+    let is_close = mode == DetectorMode::CloseMaxiCode;
+    let (mut results, limited) = find(images, regions, &mut near, is_close);
     let mut near = near.means;
-    near.retain(|(_, support)| mode > 0 && *support >= ENLARGED_SUPPORT);
+    near.retain(|(_, support)| mode.scanner() > 0 && *support >= ENLARGED_SUPPORT);
     near.sort_by_key(|(_, support)| std::cmp::Reverse(*support));
     let mut searched: Vec<[f32; 2]> = Vec::new();
     for ([x, y, pitch], _) in near {
@@ -532,7 +533,7 @@ pub fn detect(
         let mut large = binarization::Images::new(&large, width, height);
         let unused = &mut regions::Regions::default();
         let near = &mut Clusters::new(width, height);
-        let (reads, _) = find(&mut large, unused, near);
+        let (reads, _) = find(&mut large, unused, near, is_close);
         let [left, top] = [left, top].map(usize_f32);
         results.extend(reads.into_iter().map(|read| Detection {
             polygon: read.polygon.map(|[x, y]| [left + x / 2., top + y / 2.]),
@@ -542,11 +543,14 @@ pub fn detect(
     (results, limited)
 }
 /// The symbols of [`detect`] without enlarged crops. Adds the places of small bullseyes that
-/// only a row shows to `near`.
+/// only a row shows to `near`. They are looked for in the shared binary images or, if `is_close`,
+/// in one of dark pixels whose threshold follows the gray levels so closely that it parts rings
+/// which blur or a shadow joins in the shared ones.
 fn find(
     images: &mut binarization::Images<'_>,
     regions: &mut regions::Regions,
     near: &mut Clusters<3>,
+    is_close: bool,
 ) -> (Vec<Detection>, bool) {
     let [w, h] = images.size();
     let mut results: Vec<Detection> = Vec::new();
@@ -554,11 +558,20 @@ fn find(
     let template = template();
     let gray = Gray::new(images.gray(), w, h);
     let mut refined = Refinements::default();
-    for mode in 0..4 {
+    let close = is_close.then(|| {
+        let dark = qr_detect::below_mean::<4>(images.gray(), w, h, 3);
+        let rows = binarization::RowOffsets::new(&dark, w, h);
+        (dark, rows)
+    });
+    let modes = if is_close { 1 } else { 4 };
+    for mode in 0..modes {
         if images.is_duplicate(mode) {
             continue;
         }
-        let (dark, row_cache) = images.get_with_runs(mode);
+        let (dark, row_cache) = match &close {
+            Some((dark, rows)) => (&dark[..], rows),
+            None => images.get_with_runs(mode),
+        };
         let image = Bits { dark, w, h };
         let (centers, cut) = centers_with_rows(image, row_cache, near);
         limited |= cut || centers.len() > 32;
@@ -639,7 +652,10 @@ fn starts(
 #[cfg(test)]
 mod bounded_work_tests {
     use super::*;
-    use crate::multiformat::take_finder_work;
+    use crate::multiformat::sampling::pictures::{blurred, drawn};
+    use crate::multiformat::{formats, take_finder_work};
+    use crate::scanner::{ScanOptions, Scanner};
+    use crate::types::EanAddOnPolicy;
     fn centers(bits: &[bool], w: usize, h: usize) -> (Vec<Center>, bool) {
         let rows = binarization::RowOffsets::new(bits, w, h);
         let image = Bits { dark: bits, w, h };
@@ -711,6 +727,55 @@ mod bounded_work_tests {
             h: 200,
         };
         assert_eq!(ellipse(image, &center), None);
+    }
+    /// A white image of this `side` with a symbol of `module` pixels per module around `center`.
+    fn render(module: f32, center: f32, side: usize) -> Vec<u8> {
+        let matrix = maxicode::tests::matrix();
+        drawn([side; 2], |x, y| {
+            let [x, y] = [x, y].map(|v| (v - center) / module);
+            let radius = x.hypot(y);
+            let is_dark = if radius < 4.7 {
+                // Three rings around the light middle, all as wide.
+                (0.58..4.4).contains(&radius)
+                    && f32_usize((radius - 0.58) / 0.764).is_multiple_of(2)
+            } else {
+                let row = f32_usize((y / 0.866_025_4 + 16.5).max(0.)).min(32);
+                let near = (row * 30..990).take(30).map(|i| (i, cell(i)));
+                let mut near = near.filter(|(_, [u, v])| (x - u).hypot(y - v) < 0.5);
+                near.next().is_some_and(|(i, _)| matrix[i])
+            };
+            if is_dark { 30. } else { 225. }
+        })
+    }
+    #[test]
+    #[cfg_attr(not(feature = "mode-medium"), ignore = "scans in Medium, the default")]
+    fn blurred_symbols_read() {
+        // Rings of 3, 4.6 and 7.6 pixels blurred by a standard deviation of 2, 3.5 and 4.5. The
+        // last frame is halved.
+        for (module, blur, center, side) in [
+            (4., 8, 72., 144),
+            (6., 24, 108., 216),
+            (10., 40, 300., 1100),
+        ] {
+            let gray = blurred(render(module, center, side), side, blur);
+            let scan = Scanner::default().scan_formats_typed_with_addons(
+                Gray::new(&gray, side, side),
+                ScanOptions::default(),
+                formats::MAXI_CODE,
+                EanAddOnPolicy::Ignore,
+            );
+            let [read] = &scan.barcodes[..] else {
+                panic!("{} reads in {side}", scan.barcodes.len());
+            };
+            assert_eq!(read.text, "1\x1d276\x1d001\x1d");
+            for i in 0..2 {
+                let middle = read.polygon.iter().map(|corner| corner[i]).sum::<f64>() / 4.;
+                assert!(
+                    (middle - f64::from(center)).abs() < 6.,
+                    "{middle} in {side}"
+                );
+            }
+        }
     }
     #[test]
     fn light_symbols_have_the_matrix_of_dark_ones() {

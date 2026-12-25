@@ -1261,7 +1261,7 @@ fn mode_retries(mode: DetectorMode) -> Retries {
             region_error: CLEAN_BORDER,
             ..medium
         },
-        DetectorMode::Scanner(_) => medium,
+        DetectorMode::Scanner(_) | DetectorMode::CloseMaxiCode => medium,
         DetectorMode::FairDataMatrixCrop => Retries {
             thresholds: 2,
             ..medium

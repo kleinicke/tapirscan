@@ -218,31 +218,49 @@ fn parse(data: &[u16]) -> Option<Payload> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    use crate::multiformat::maxicode_tables::MARKERS;
 
     /// The check words of a secondary message of PADs, the same in both of its blocks.
     const PADS: [u16; 20] = [
         60, 40, 9, 43, 14, 50, 12, 53, 57, 58, 36, 28, 10, 53, 37, 30, 14, 5, 31, 40,
     ];
 
-    /// What a symbol with this primary message and an empty secondary one says.
-    fn read(primary: [u16; 20]) -> Option<Payload> {
+    /// The primary message of mode 2 with postal code 1, country 276 and service 1.
+    const CARRIER: [u16; 20] = [
+        18, 0, 0, 0, 0, 16, 0, 5, 5, 0, 40, 19, 9, 33, 3, 50, 56, 19, 45, 60,
+    ];
+
+    /// The words of a symbol with this primary message and an empty secondary one.
+    fn words(primary: [u16; 20]) -> [u16; 144] {
         let mut words = [33; 144];
         words[..20].copy_from_slice(&primary);
         for (i, word) in words[104..].iter_mut().enumerate() {
             *word = PADS[i / 2];
         }
-        decode_words(&mut words)
+        words
+    }
+
+    /// What this symbol says.
+    fn read(primary: [u16; 20]) -> Option<Payload> {
+        decode_words(&mut words(primary))
+    }
+
+    /// Whether each module of the symbol with [`CARRIER`] is dark.
+    pub(crate) fn matrix() -> Vec<bool> {
+        let words = words(CARRIER);
+        let is_dark = |(i, &position): (usize, &u16)| match usize::from(position) {
+            0 => MARKERS.contains(&(i / 30, i % 30)),
+            position => words[(position - 1) / 6] >> (5 - (position - 1) % 6) & 1 == 1,
+        };
+        GRID.iter().enumerate().map(is_dark).collect()
     }
 
     #[test]
     fn a_symbol_with_only_a_structured_carrier_message_reads() {
-        // Mode 2: postal code 1, country 276, service 1.
-        let carrier = [
-            18, 0, 0, 0, 0, 16, 0, 5, 5, 0, 40, 19, 9, 33, 3, 50, 56, 19, 45, 60,
-        ];
-        let empty = read(carrier).unwrap();
+        let empty = read(CARRIER).unwrap();
         assert_eq!(empty.text, "1\x1d276\x1d001\x1d");
         assert_eq!(empty.text.as_bytes(), empty.bytes);
         assert_eq!((empty.structured_append, empty.corrected), (None, 0));
