@@ -322,8 +322,12 @@ impl<'a> Comb<'a> {
     /// The best bars at `places`, if they explain enough of what the strips show.
     fn draw(&self, places: [f32; 3]) -> Option<Start> {
         const ROUNDS: usize = 2;
-        /// Most that may be left, in shares of the variation inside the band.
-        const MOST_LEFT: f32 = 1.3;
+        /// Most that may be left of bars of four kinds and of two, in shares of the variation
+        /// inside the band.
+        const MOST_LEFT: [f32; 2] = [0.9, 1.3];
+        /// Least that the parts which some bars miss explain of the differences between the
+        /// bars, as a share.
+        const LEAST_MET: f32 = 0.45;
         let last = usize_f32(self.bars - 1);
         let [first, middle, end] = places;
         let bend = 4. * middle - 2. * (first + end);
@@ -343,8 +347,13 @@ impl<'a> Comb<'a> {
             }
             light = self.light(&states, &under)?;
         }
+        let mut halves = under.iter().step_by(2).zip(&states);
+        if halves.any(|(under, states)| met(under, states) < LEAST_MET) {
+            return None;
+        }
         let Strips { within, count, .. } = *self.strips;
-        (light.noise * count < MOST_LEFT * within).then_some(Start {
+        let most = MOST_LEFT[usize::from(self.kind.two_state())];
+        (light.noise * count < most * within).then_some(Start {
             kind: self.kind,
             places,
             blur: self.blur,
@@ -352,6 +361,19 @@ impl<'a> Comb<'a> {
             noise: light.noise,
         })
     }
+}
+
+/// How much of the differences in darkness under the bars goes with their `states`, as a share.
+fn met(under: &[f32], states: &[f32]) -> f32 {
+    let [dark, some] = [under, states].map(|values| {
+        let middle = mean(values);
+        values
+            .iter()
+            .map(|value| value - middle)
+            .collect::<Vec<_>>()
+    });
+    let both = dot(&dark, &some);
+    both * both / (dot(&dark, &dark) * dot(&some, &some)).max(f32::MIN_POSITIVE)
 }
 
 /// Sums of `dark` under a blur up to each sample.
@@ -410,8 +432,15 @@ pub(super) fn evenness(frame: &Frame<'_>, piece: &Piece) -> f32 {
     let over = [-0.1, 0., 0.1].map(|v| v * width).into_iter();
     let dark = frame.strip(line.into(), over, (-length / 2., STEP), count);
     let around = f32_usize(0.5 * width / STEP).max(4);
-    let near = |i: usize| &dark[i.saturating_sub(around)..(i + around + 1).min(count)];
-    let waves: Vec<f32> = (0..count).map(|i| dark[i] - mean(near(i))).collect();
+    let mut sums = vec![0.; count + 1];
+    for (i, dark) in dark.iter().enumerate() {
+        sums[i + 1] = sums[i] + dark;
+    }
+    let near = |i: usize| {
+        let [from, to] = [i.saturating_sub(around), (i + around + 1).min(count)];
+        (sums[to] - sums[from]) / usize_f32(to - from)
+    };
+    let waves: Vec<f32> = (0..count).map(|i| dark[i] - near(i)).collect();
     if dot(&waves, &waves) < MIN_SIZE * MIN_SIZE * usize_f32(count) {
         return 0.;
     }
@@ -427,6 +456,16 @@ pub(super) fn evenness(frame: &Frame<'_>, piece: &Piece) -> f32 {
     halves.fold(1., f32::min)
 }
 
+/// Spacing of the bars in heights of the band, and at least in pixels.
+const PITCHES: Range<f32> = 0.14..0.45;
+const MIN_PITCH: f32 = 1.9;
+
+/// The spacing of so many bars that fill a band, if a symbol has such bars.
+fn pitch(band: &Band, bars: usize) -> Option<f32> {
+    let pitch = band.length / (usize_f32(bars) + 0.4);
+    (pitch >= MIN_PITCH && PITCHES.contains(&(pitch / band.height))).then_some(pitch)
+}
+
 /// The best ways to lay symbols of `shapes`, kinds and numbers of bars, into a band.
 pub(super) fn find(
     frame: &Frame<'_>,
@@ -434,13 +473,14 @@ pub(super) fn find(
     shapes: &[(Kind, Vec<usize>)],
     two: bool,
 ) -> Vec<Start> {
-    /// Spacing of the bars in heights of the band, and at least in pixels.
-    const PITCHES: Range<f32> = 0.14..0.45;
-    const MIN_PITCH: f32 = 1.9;
     /// How far the outer bars may lie inside the ends of the band, and the bend of the
     /// places between them, in pitches.
     const INSIDE: [f32; 8] = [-0.8, -0.5, -0.2, 0.1, 0.4, 0.7, 1., 1.3];
     const BEND: f32 = 0.3;
+    /// The numbers of bars that are drawn with all of these ends, and the ends that show which
+    /// they are.
+    const COMBS: usize = 4;
+    const SOME: [f32; 3] = [-0.5, 0.1, 0.7];
     /// The best ends for each number of bars that are tried with bends.
     const ENDS: usize = 10;
     /// Starts that are worth a fit, and how far apart their bars are at least, in pitches.
@@ -459,36 +499,51 @@ pub(super) fn find(
     else {
         return found;
     };
-    let pitch = |bars: usize| band.length / (usize_f32(bars) + 0.4);
-    let combs: Vec<(Kind, usize, f32)> = shapes
+    let combs: Vec<(Kind, usize, f32, f32)> = shapes
         .flat_map(|(kind, bars)| bars.iter().map(|&bars| (*kind, bars)))
-        .filter(|&(_, bars)| {
-            pitch(bars) >= MIN_PITCH && PITCHES.contains(&(pitch(bars) / band.height))
-        })
-        .map(|(kind, bars)| (kind, bars, strips.uneven(pitch(bars))))
+        .filter_map(|(kind, bars)| Some((kind, bars, pitch(band, bars)?)))
+        .map(|(kind, bars, pitch)| (kind, bars, pitch, strips.uneven(pitch)))
         .collect();
     let least = combs
         .iter()
-        .map(|comb| comb.2)
+        .map(|comb| comb.3)
         .fold(f32::INFINITY, f32::min);
     if least > MOST_UNEVEN {
         return found;
     }
     let limit = CLOSE[0] * least + CLOSE[1];
-    for &(kind, bars, _) in combs.iter().filter(|comb| comb.2 <= limit) {
-        let pitch = pitch(bars);
-        let comb = Comb::new(&strips, band.height, kind, bars, pitch);
+    let combs = combs.iter().filter(|comb| comb.3 <= limit);
+    let combs =
+        combs.map(|&(kind, bars, pitch, _)| Comb::new(&strips, band.height, kind, bars, pitch));
+    let mut combs: Vec<Comb<'_>> = combs.collect();
+    let level = |comb: &Comb<'_>, inside: &[f32]| -> Vec<Start> {
         let half = band.length / 2.;
-        let ends = INSIDE
+        let draw = |[a, b]: [f32; 2]| {
+            let [first, end] = [a * comb.pitch - half, half - b * comb.pitch];
+            comb.draw([first, f32::midpoint(first, end), end])
+        };
+        let ends = inside
             .iter()
-            .flat_map(|a| INSIDE.map(|b| [a * pitch - half, half - b * pitch]));
-        let level = |[first, last]: [f32; 2]| comb.draw([first, f32::midpoint(first, last), last]);
-        let mut near: Vec<Start> = ends.filter_map(level).collect();
+            .flat_map(|&a| inside.iter().map(move |&b| [a, b]));
+        ends.filter_map(draw).collect()
+    };
+    if combs.len() > COMBS {
+        let mut rated: Vec<(f32, Comb<'_>)> = Vec::with_capacity(combs.len());
+        for comb in combs {
+            let noise = level(&comb, &SOME).into_iter().map(|start| start.noise);
+            rated.push((noise.fold(f32::INFINITY, f32::min), comb));
+        }
+        rated.sort_by(|a, b| a.0.total_cmp(&b.0));
+        rated.truncate(COMBS);
+        combs = rated.into_iter().map(|(_, comb)| comb).collect();
+    }
+    for comb in combs {
+        let mut near = level(&comb, &INSIDE);
         near.sort_by(|a, b| a.noise.total_cmp(&b.noise));
         near.truncate(ENDS);
         for start in &near {
             let [first, middle, end] = start.places;
-            let bent = |bend: f32| comb.draw([first, middle + bend * pitch, end]);
+            let bent = |bend: f32| comb.draw([first, middle + bend * comb.pitch, end]);
             found.extend([-BEND, BEND].into_iter().filter_map(bent));
         }
         found.append(&mut near);
