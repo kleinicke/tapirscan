@@ -65,10 +65,11 @@ fn shapes(mask: u64) -> Vec<(Kind, Vec<usize>)> {
 /// The strongest bands searched in a frame, and in a box around light bars or a shadow.
 pub(crate) const BANDS: [usize; 2] = [bands::PIECES, 4];
 
-/// The most evenly striped bands that are also tried as symbols seen at an angle, and those
-/// tried in even light.
+/// The most evenly striped bands that are also tried as symbols seen at an angle.
 const SLANTED: usize = 4;
-const LEVELLED: usize = 2;
+
+/// Ways to lay bars into a band that are worth a fit.
+const STARTS: usize = 4;
 
 /// How a row was looked for: in the picture as it is, as a symbol seen at an angle, or with the
 /// steps in the light gone.
@@ -93,7 +94,8 @@ pub(crate) fn read(
     let (bands, [dark, light]) = bands::find(&frames, [most, bands::LIGHT_PIECES]);
     let frame = &frames[0];
     let whole = shapes(mask);
-    let read = |band, two, look| fit(frame, band, &whole, two).filter(|row| readable(row, look));
+    let read =
+        |band, two, look| fit(frame, band, &whole, two, STARTS).filter(|row| readable(row, look));
     let plain = |band, two| read(band, two, Look::Plain);
     let rows = bands.iter().filter_map(|&band| row(band, plain));
     let mut found: Vec<Row> = rows.collect();
@@ -109,9 +111,9 @@ pub(crate) fn read(
         // symbol, and KIX has no check that would tell.
         let mask = mask & !KIX;
         if found.is_empty() && mask != 0 {
-            found = level_rows(&frames, &dark, &shapes(mask), |row| {
+            found.extend(level_row(&frames, &dark, &shapes(mask), |row| {
                 readable(row, Look::Levelled)
-            });
+            }));
         }
     }
     (found, light_boxes(frame, &light))
@@ -119,28 +121,34 @@ pub(crate) fn read(
 
 /// The bands, the most evenly striped first.
 fn evenest(frame: &Frame<'_>, bands: Vec<Band>) -> impl Iterator<Item = Band> {
-    let even = |band: Band| (starts::evenness(frame, &band.piece())[1], band);
+    let even = |band: Band| (starts::evenness(frame, &band.piece()).one, band);
     let mut rated: Vec<(f32, Band)> = bands.into_iter().map(even).collect();
     rated.sort_by(|a, b| b.0.total_cmp(&a.0));
     rated.into_iter().map(|(_, band)| band)
 }
 
-/// The bars of one of the `shapes` in a band.
-fn fit(frame: &Frame<'_>, band: Band, shapes: &[(Kind, Vec<usize>)], two: bool) -> Option<Row> {
-    let starts = starts::find(frame, &band, shapes, two);
+/// The bars of one of the `shapes` in a band, after a fit of the `most` best ways to lay them.
+fn fit(
+    frame: &Frame<'_>,
+    band: Band,
+    shapes: &[(Kind, Vec<usize>)],
+    two: bool,
+    most: usize,
+) -> Option<Row> {
+    let starts = starts::find(frame, &band, shapes, two, most);
     fit::row(frame, band, &starts)
 }
 
-/// The rows that `readable` accepts around the most evenly striped of the `pieces` with uneven
+/// The row that `readable` accepts around the most evenly striped of the `pieces` with uneven
 /// light, once it is even.
-fn level_rows(
+fn level_row(
     frames: &[Frame<'_>],
     pieces: &[Piece],
     shapes: &[(Kind, Vec<usize>)],
     readable: impl Fn(&Row) -> bool,
-) -> Vec<Row> {
+) -> Option<Row> {
     let [frame, half, ..] = frames else {
-        return Vec::new();
+        return None;
     };
     let gains = level::Gains::new(half);
     let lines = pieces.iter().map(|piece| (piece, line(piece)));
@@ -148,11 +156,11 @@ fn level_rows(
     let uneven = lines.filter(|(_, (along, [length, height]))| {
         gains.differ(*along, [2. * (length + height), *height])
     });
-    let rated = uneven.map(|(piece, line)| (starts::evenness(frame, piece)[1], line));
+    let rated = uneven.map(|(piece, line)| (starts::evenness(frame, piece).one, line));
     let best = rated.max_by(|a, b| a.0.total_cmp(&b.0));
-    let Some((_, (along, [length, height]))) = best else {
-        return Vec::new();
-    };
+    let (_, (along, [length, height])) = best?;
+    // The edge of a shadow leaves at least half of a symbol to one of its pieces, and from the
+    // middle of a half it is 1.5 times its length to the far end. The rest is paper to search.
     let mut around = around(frame, along, [1.5 * length + 6. * height, 2.5 * height]);
     for side in &mut around[..2] {
         *side -= *side % level::CELL;
@@ -168,15 +176,18 @@ fn level_rows(
         let length = band.length + 2. * band.height;
         gains.differ((centre, band.axis), [length, band.height])
     });
+    let frame = &copies[0];
+    // One fit each keeps the work on bars that cannot be read small.
     let read = |band: Band, two: bool| {
-        let row = fit(&copies[0], band, shapes, two)?;
+        let slanted = || {
+            let band = starts::slanted(frame, &band, shapes, two)?;
+            fit(frame, band, shapes, two, 1)
+        };
+        let row = fit(frame, band, shapes, two, 1).or_else(slanted)?;
         let polygon = row.polygon.map(shifted);
         Some(Row { polygon, ..row }).filter(&readable)
     };
-    let slanted = |band, two| read(starts::slanted(&copies[0], &band, shapes, two)?, two);
-    let either = |band, two| read(band, two).or_else(|| slanted(band, two));
-    let rows = evenest(&copies[0], bands).take(LEVELLED);
-    rows.filter_map(|band| row(band, either)).collect()
+    row(evenest(frame, bands).next()?, read)
 }
 
 /// The centre and the axis of a piece, and its length and width.
@@ -215,7 +226,7 @@ fn light_boxes(frame: &Frame<'_>, pieces: &[Piece]) -> Vec<[usize; 4]> {
     const EVEN: f32 = 0.5;
     let even = pieces
         .iter()
-        .map(|piece| (starts::evenness(frame, piece)[0], piece));
+        .map(|piece| (starts::evenness(frame, piece).both, piece));
     let mut even: Vec<_> = even.filter(|(even, _)| *even > EVEN).collect();
     even.sort_by(|a, b| b.0.total_cmp(&a.0));
     let bounds = |(_, piece): (f32, &Piece)| {

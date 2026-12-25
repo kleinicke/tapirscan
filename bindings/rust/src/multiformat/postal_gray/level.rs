@@ -2,15 +2,16 @@
 //! the bars on both sides of the edge of a shadow or a reflection are alike.
 use super::bands::{Frame, point};
 use crate::multiformat::numeric::{f32_u8, f32_usize, usize_f32};
+use crate::multiformat::paper::{DARKEST, UNEVEN};
 use std::array::from_fn;
 
 /// Pixels a side of the cells for which the paper is measured.
 pub(super) const CELL: usize = 4;
 /// Cells to every side in which some paper shows between and beside the bars.
 const REACH: usize = 5;
-/// The gray level that paper gets, and the darkest that is taken for paper.
+/// The gray level that paper gets. It is lighter than that of a row, since fewer symbols in the
+/// dark read with coarser steps between the gray levels of their bars.
 const PAPER: f32 = 240.;
-const DARKEST: f32 = 8.;
 
 /// How much lighter each cell of a frame would be on paper in even light.
 pub(super) struct Gains {
@@ -27,13 +28,18 @@ impl Gains {
         let rows = half.light.chunks(CELL / 2 * half.width);
         for (cells, rows) in paper.chunks_exact_mut(width).zip(rows) {
             for row in rows.chunks_exact(half.width) {
-                for (cell, light) in cells.iter_mut().zip(row.chunks(CELL / 2)) {
-                    *cell = light.iter().fold(*cell, |a, &b| a.max(b));
+                let (pairs, last) = row.as_chunks::<{ CELL / 2 }>();
+                for (cell, &[a, b]) in cells.iter_mut().zip(pairs) {
+                    *cell = (*cell).max(a.max(b));
+                }
+                if let (&[light], Some(cell)) = (last, cells.last_mut()) {
+                    *cell = (*cell).max(light);
                 }
             }
         }
         // Dark things smaller than the reach vanish, and larger ones stay as they are.
-        let paper = spread(&spread(&paper, width, u8::max), width, u8::min);
+        let paper = spread(&paper, width, 0, u8::max);
+        let paper = spread(&paper, width, u8::MAX, u8::min);
         let gain = |&paper: &u8| PAPER / f32::from(paper).max(DARKEST);
         Self {
             cells: paper.iter().map(gain).collect(),
@@ -48,8 +54,6 @@ impl Gains {
         (centre, axis): ([f32; 2], [f32; 2]),
         [length, height]: [f32; 2],
     ) -> bool {
-        /// The most light, as a share of the least, that is even.
-        const EVEN: f32 = 1.3;
         const PLACES: usize = 12;
         let rows = self.cells.len() / self.width;
         let cell = |p: f32, count: usize| f32_usize(p.max(0.) / usize_f32(CELL)).min(count - 1);
@@ -62,7 +66,7 @@ impl Gains {
                 (least, most) = (least.min(gain), most.max(gain));
             }
         }
-        most > EVEN * least
+        most > UNEVEN * least
     }
 
     /// The part of a frame in a box, as if its paper were lit evenly. The box starts at a cell.
@@ -108,27 +112,45 @@ impl Gains {
     }
 }
 
-/// What `pick` takes of the cells within the reach of each cell.
-fn spread(cells: &[u8], width: usize, pick: impl Fn(u8, u8) -> u8) -> Vec<u8> {
-    let height = cells.len() / width;
-    let mut wide = cells.to_vec();
-    for (out, line) in wide.chunks_exact_mut(width).zip(cells.chunks_exact(width)) {
-        for k in 1..=REACH.min(width - 1) {
-            for (out, &light) in out.iter_mut().zip(&line[k..]) {
-                *out = pick(*out, light);
-            }
-            for (out, &light) in out[k..].iter_mut().zip(line) {
-                *out = pick(*out, light);
-            }
-        }
+/// What `pick` takes of the cells within the reach of each cell, and of `none` beyond the edges.
+fn spread(cells: &[u8], width: usize, none: u8, pick: impl Fn(u8, u8) -> u8) -> Vec<u8> {
+    /// Together twice the reach.
+    const STEPS: [usize; 4] = [1, 2, 4, 3];
+    let row = width + 2 * REACH;
+    let mut wide = vec![none; row * (cells.len() / width + 2 * REACH)];
+    let lines = wide.chunks_exact_mut(row).skip(REACH);
+    for (out, line) in lines.zip(cells.chunks_exact(width)) {
+        out[REACH..][..width].copy_from_slice(line);
     }
-    let mut out = wide.clone();
-    for (y, out) in out.chunks_exact_mut(width).enumerate() {
-        for near in y.saturating_sub(REACH)..(y + REACH + 1).min(height) {
-            for (out, &light) in out.iter_mut().zip(&wide[near * width..]) {
-                *out = pick(*out, light);
-            }
-        }
+    // From each cell on, twice as many to the right and then down with every step.
+    for step in STEPS.into_iter().chain(STEPS.map(|step| step * row)) {
+        let pairs = wide.iter().zip(&wide[step..]);
+        wide = pairs.map(|(&a, &b)| pick(a, b)).collect();
     }
-    out
+    let lines = wide.chunks(row).map(|line| &line[..width]);
+    lines.collect::<Vec<_>>().concat()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cells_spread_as_far_as_the_reach() {
+        let [width, height] = [23, 17];
+        let cell = |i: usize| u8::try_from(i * i % 251).unwrap();
+        let cells: Vec<u8> = (0..width * height).map(cell).collect();
+        let near = |i: usize| {
+            let (x, y) = (i % width, i / width);
+            let columns = x.saturating_sub(REACH)..(x + REACH + 1).min(width);
+            let rows = y.saturating_sub(REACH)..(y + REACH + 1).min(height);
+            rows.flat_map(move |y| columns.clone().map(move |x| cell(y * width + x)))
+        };
+        let expected = |pick: fn(u8, u8) -> u8| -> Vec<u8> {
+            let picked = |i: usize| near(i).reduce(pick).unwrap();
+            (0..cells.len()).map(picked).collect()
+        };
+        assert_eq!(spread(&cells, width, 0, u8::max), expected(u8::max));
+        assert_eq!(spread(&cells, width, u8::MAX, u8::min), expected(u8::min));
+    }
 }

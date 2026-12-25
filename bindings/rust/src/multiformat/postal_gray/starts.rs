@@ -363,10 +363,11 @@ impl<'a> Comb<'a> {
     fn draw(&self, places: [f32; 3]) -> Option<Start> {
         const ROUNDS: usize = 2;
         /// Most that may be left of bars of four kinds and of two, in shares of the variation
-        /// inside the band.
+        /// inside the band. More only leads to fits that fail, but some symbols whose bars of
+        /// two kinds are merged leave more.
         const MOST_LEFT: [f32; 2] = [0.9, 1.3];
         /// Least that the parts which some bars miss explain of the differences between the
-        /// bars, as a share.
+        /// bars, as a share. Much other print has less, and fits to it only cost time.
         const LEAST_MET: f32 = 0.45;
         let last = usize_f32(self.bars - 1);
         let [first, middle, end] = places;
@@ -455,10 +456,16 @@ fn link(groups: Vec<Group>, lags: &[f32; LAGS]) -> Vec<Linked> {
     linked
 }
 
+/// How evenly the light along a piece rises and falls in both of its halves, and in one at least.
+#[derive(Default)]
+pub(super) struct Evenness {
+    pub both: f32,
+    pub one: f32,
+}
+
 /// How evenly the light along a piece rises and falls, as bars make it: how like itself it is
-/// about a bar further on, in the less and in the more even of its halves. 0 for weak or short
-/// waves.
-pub(super) fn evenness(frame: &Frame<'_>, piece: &Piece) -> [f32; 2] {
+/// about a bar further on. 0 for weak or short waves.
+pub(super) fn evenness(frame: &Frame<'_>, piece: &Piece) -> Evenness {
     /// Spacing of the bars as shares of the width of a piece.
     const PITCHES: [f32; 2] = [0.14, 0.6];
     const MIN_LENGTH: f32 = 50.;
@@ -466,7 +473,7 @@ pub(super) fn evenness(frame: &Frame<'_>, piece: &Piece) -> [f32; 2] {
     const MIN_SIZE: f32 = 2.;
     let [length, width] = [piece.length, piece.width].map(f64_f32);
     if length < MIN_LENGTH {
-        return [0.; 2];
+        return Evenness::default();
     }
     let line = [piece.centre, piece.axis].map(|p| p.map(f64_f32));
     let count = f32_usize(length / STEP) + 1;
@@ -483,7 +490,7 @@ pub(super) fn evenness(frame: &Frame<'_>, piece: &Piece) -> [f32; 2] {
     };
     let waves: Vec<f32> = (0..count).map(|i| dark[i] - near(i)).collect();
     if dot(&waves, &waves) < MIN_SIZE * MIN_SIZE * usize_f32(count) {
-        return [0.; 2];
+        return Evenness::default();
     }
     let [least, most] = PITCHES.map(|pitch| f32_usize(pitch * width / STEP));
     let halves = waves.chunks_exact(count / 2).map(|half| {
@@ -494,8 +501,10 @@ pub(super) fn evenness(frame: &Frame<'_>, piece: &Piece) -> [f32; 2] {
         });
         alike.fold(0., f32::max)
     });
-    halves.fold([1., 0.], |[least, most], half| {
-        [least.min(half), most.max(half)]
+    let none = Evenness { both: 1., one: 0. };
+    halves.fold(none, |all, half| Evenness {
+        both: all.both.min(half),
+        one: all.one.max(half),
     })
 }
 
@@ -528,25 +537,25 @@ pub(super) fn slanted(
     (slant != 0.).then_some(Band { slant, ..*band })
 }
 
-/// The best ways to lay symbols of `shapes`, kinds and numbers of bars, into a band.
+/// The `most` best ways to lay symbols of `shapes`, kinds and numbers of bars, into a band.
 pub(super) fn find(
     frame: &Frame<'_>,
     band: &Band,
     shapes: &[(Kind, Vec<usize>)],
     two: bool,
+    most: usize,
 ) -> Vec<Start> {
     /// How far the outer bars may lie inside the ends of the band, and the bend of the
     /// places between them, in pitches.
     const INSIDE: [f32; 8] = [-0.8, -0.5, -0.2, 0.1, 0.4, 0.7, 1., 1.3];
     const BEND: f32 = 0.3;
     /// The numbers of bars that are drawn with all of these ends, and the ends that show which
-    /// they are.
+    /// they are. Drawing all numbers reads no more.
     const COMBS: usize = 4;
     const SOME: [f32; 3] = [-0.5, 0.1, 0.7];
     /// The best ends for each number of bars that are tried with bends.
     const ENDS: usize = 10;
-    /// Starts that are worth a fit, and how far apart their bars are at least, in pitches.
-    const STARTS: usize = 4;
+    /// How far apart the bars of two starts are at least, in pitches.
     const APART: f32 = 0.35;
     /// How uneven the bars may be, and how much more so than those of the best pitch: times
     /// and plus.
@@ -627,7 +636,7 @@ pub(super) fn find(
         };
         if best.iter().all(apart) {
             best.push(start);
-            if best.len() == STARTS {
+            if best.len() == most {
                 break;
             }
         }

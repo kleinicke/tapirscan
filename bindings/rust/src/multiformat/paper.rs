@@ -2,6 +2,11 @@
 
 use crate::multiformat::numeric::usize_f32;
 
+/// The least lightness that counts as paper.
+pub(crate) const DARKEST: f32 = 8.;
+/// How much lighter the paper has to be in one place than in another to be lit unevenly.
+pub(crate) const UNEVEN: f32 = 1.25;
+
 /// How much lighter each place of a row has to become for its paper to be equally light all along.
 /// The light is taken from blocks of `block` pixels of the row, with `places` places each. `None`
 /// for a short row and for one lit evenly.
@@ -12,12 +17,9 @@ pub(crate) fn gains<T>(row: &[T], block: usize, places: usize) -> Option<Vec<f32
 where
     T: Copy + Default + PartialOrd + Into<f32>,
 {
-    /// The lightness that the paper gets, and the least one that counts as paper.
+    /// The lightness that the paper gets.
     const LIGHT: f32 = 200.;
-    const DARKEST: f32 = 8.;
     const STRETCH: [usize; 3] = [1, 2, 4];
-    /// How much lighter the paper is in one place than in another.
-    const UNEVEN: f32 = 1.25;
     let lightest = |block: &[T]| {
         let lighter = |a, &b| if a > b { a } else { b };
         block.iter().fold(T::default(), lighter).into()
