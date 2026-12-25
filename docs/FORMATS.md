@@ -524,9 +524,10 @@ same bars form better-fitting Code 39 characters or a Code 39 read, Code 39 wins
 
 Quiet zones need four modules, or two and a half on a label trimmed close on a
 dark ground, where a dark run wider than any ITF bar lies right beyond both of
-them: a shadow over part of a symbol leaves such a run on one side only. Code 39
-and Codabar, whose quiet zones otherwise need three and a half modules, take
-the same trimmed labels.
+them: a shadow over part of a symbol leaves such a run on one side only. Symbols
+of eight or more digits may be trimmed closer still, if evenly on both sides.
+Code 39 and Codabar, whose quiet zones otherwise need three and a half modules,
+take the labels trimmed to two and a half.
 
 A symbol of a single digit pair needs quiet zones of seven modules. Its wide bars
 must exceed the narrow ones by as much as the wide spaces do the narrow spaces,

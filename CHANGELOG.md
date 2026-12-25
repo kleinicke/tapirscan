@@ -33,6 +33,12 @@
   characters and blurred Matrix 25 numbers of two and three digits are read too. A part of a
   blurred 2 of 5 or Code 11 number is reported less often, and so are wrong characters in
   scratched Code 39, Codabar and MSI Plessey codes.
+- Equal bar codes printed close above each other are counted one by one: of 3,888 labels on drawn
+  sheets of nine formats, Medium reads 3,821 instead of 2,350 and Low 3,859 instead of 2,639. In
+  return, a label that a stripe of glare, ink or tape cuts in two is counted twice more often.
+- Codabar codes with a covered character, parts of a longer Code 128, and Pharmacodes beside dark
+  ground give wrong values less often. Code 93 codes with a narrow margin on one side only, and
+  long ITF and Matrix 2 of 5 codes on closely trimmed labels, are read.
 - Scans for UPC-A, UPC-E or EAN-8 alone need up to about half the work on pictures of an EAN-13,
   and no longer report a part of one as a UPC-E number: only numbers that a UPC-E label can be
   printed with are accepted.
@@ -89,6 +95,10 @@
   Modules of 1.25 to 1.5 pixels are enough. Selecting the first three beside `"all"` adds less
   than half the work it did.
   rMQR selected alone needs about half as much work again as before.
+- rMQR Codes are read when they are turned, seen from the side, blurred, in uneven light or partly
+  damaged: of 600 drawn codes, Medium reads 545 instead of 195. Pictures of many QR Codes take
+  longer when rMQR is selected too. Micro QR codes of size M3 with level M correct four damaged
+  codewords instead of three.
 - PDF417 selected alone needs about 36 % less work in photos without such a code.
 - Medium reads faint, unevenly lit and dull EAN and UPC codes more often, light bars on a
   narrow dark label, and codes in boxes that are far too wide: on 6,175 test photos 4,925
