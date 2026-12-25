@@ -2,6 +2,10 @@
 //! This module does not locate symbols in images or guess a sampling transform.
 use crate::multiformat::{qr, reed_solomon, rmqr_tables as table};
 
+/// Wrong modules that a format word counts at most, and most in both words.
+const LOST: usize = 5;
+const FORMAT_ERRORS: usize = 8;
+
 pub(crate) fn format_position(
     bit: usize,
     width: usize,
@@ -29,26 +33,27 @@ pub(crate) fn left_format_position(bit: usize) -> (usize, usize) {
     }
 }
 
-fn format(matrix: &[bool], w: usize, h: usize) -> Option<usize> {
-    let mut decoded = [None; 2];
-    for (copy, codes) in [table::FORMAT_INFO_LEFT, table::FORMAT_INFO_RIGHT]
-        .iter()
-        .enumerate()
-    {
-        let word = (0..18).fold(0u32, |value, bit| {
-            let (x, y) = format_position(bit, w, h, copy == 1);
-            value | (u32::from(matrix[y * w + x]) << bit)
-        });
-        let distances = codes.iter().map(|&code| (word ^ code).count_ones());
-        decoded[copy] = qr::nearest(distances)
-            .filter(|best| best.1 <= 3)
-            .map(|best| best.0);
-    }
-    match decoded {
-        [Some(a), Some(b)] if a == b => Some(a),
-        [Some(a), None] | [None, Some(a)] => Some(a),
-        _ => None,
-    }
+/// The format of a symbol of size `version`, of which only the correction level is open: that
+/// whose two words are nearer to the printed ones, of which one may be lost.
+fn format(matrix: &[bool], version: usize) -> Option<usize> {
+    let (width, height) = (table::WIDTH[version], table::HEIGHT[version]);
+    let errors = |info: usize| -> usize {
+        let wrong = |(right, words): (bool, [u32; 64])| {
+            let wrong = |&bit: &usize| {
+                let (x, y) = format_position(bit, width, height, right);
+                matrix[y * width + x] != (words[info] >> bit & 1 == 1)
+            };
+            (0..18).filter(wrong).count().min(LOST)
+        };
+        let copies = [
+            (false, table::FORMAT_INFO_LEFT),
+            (true, table::FORMAT_INFO_RIGHT),
+        ];
+        copies.into_iter().map(wrong).sum()
+    };
+    let [medium, high] = [version, version + 32].map(|info| (errors(info), info));
+    let best = medium.min(high);
+    (medium.0 != high.0 && best.0 <= FORMAT_ERRORS).then_some(best.1)
 }
 
 /// Columns of the alignment patterns of symbols `width` modules wide.
@@ -163,10 +168,7 @@ pub fn decode_matrix(matrix: &[bool], width: usize, height: usize) -> Option<qr:
     if matrix.len() != width * height {
         return None;
     }
-    let info = format(matrix, width, height)?;
-    if info % 32 != version {
-        return None;
-    }
+    let info = format(matrix, version)?;
     let stream = codewords(matrix, width, height, table::TOTAL_CODEWORDS[version])?;
     let (data, corrected) = correct(&stream, table::DATA_CODEWORDS[info], table::BLOCKS[info])?;
     let mut payload = qr::parse(&data, version, true)?;
@@ -194,6 +196,29 @@ mod tests {
     fn malformed_dimensions_never_index_or_allocate() {
         for (w, h) in [(0, 0), (usize::MAX, 7), (43, 7), (43, usize::MAX)] {
             assert!(decode_matrix(&[], w, h).is_none());
+        }
+    }
+
+    #[test]
+    fn two_damaged_format_words_tell_the_level_together() {
+        let symbol = crate::multiformat::qr_detect::rectangular::tests::SYMBOL;
+        let (width, height) = (symbol[0].len(), symbol.len());
+        let printed: Vec<bool> = symbol
+            .concat()
+            .bytes()
+            .map(|module| module == b'1')
+            .collect();
+        // Wrong modules of the left and of the right word.
+        for (wrong, reads) in [([4, 4], true), ([18, 3], true), ([7, 7], false)] {
+            let mut matrix = printed.clone();
+            for (right, wrong) in [false, true].into_iter().zip(wrong) {
+                for bit in 0..wrong {
+                    let (x, y) = format_position(bit * 7 % 18, width, height, right);
+                    matrix[y * width + x] ^= true;
+                }
+            }
+            let text = decode_matrix(&matrix, width, height).map(|read| read.text);
+            assert_eq!(text.as_deref() == Some("TAPIR"), reads, "{wrong:?}");
         }
     }
 }
