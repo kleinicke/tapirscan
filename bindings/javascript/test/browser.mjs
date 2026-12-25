@@ -240,40 +240,32 @@ test("construction survives a location getter that throws, as in Deno", async ()
   }
 });
 
-test("single-mode entries reject the mode option", async () => {
-  // The entry's worker fetches only medium.wasm.
-  const wasm = [];
-  const record = (request) => {
-    if (request.url().endsWith(".wasm")) wasm.push(request.url().split("/").pop());
-  };
-  page.on("request", record);
-  const outcome = await page.evaluate(async () => {
-    const medium = await import("/dist/browser-medium.js");
-    const attempt = (options) => {
-      try {
-        new medium.Scanner(options).dispose();
-        return "ok";
-      } catch (error) {
-        return error.message;
+test("the low and high entries only change the default mode", async () => {
+  const modes = await page.evaluate(async () => {
+    const { canvas } = globalThis.fixture;
+    const found = [];
+    for (const name of ["low", "high"]) {
+      const entry = await import(`/dist/browser-${name}.js`);
+      for (const options of [undefined, { mode: "medium" }]) {
+        const scanner = new entry.Scanner(options);
+        found.push((await scanner.inspect(canvas)).mode);
+        found.push((await entry.inspect(canvas, options)).mode);
+        scanner.dispose();
       }
-    };
-    const scanner = new medium.Scanner();
-    await scanner.ready;
-    scanner.dispose();
-    return attempt({ mode: "medium" });
+      for (const options of [null, [], 5])
+        try {
+          new entry.Scanner(options).dispose();
+        } catch (error) {
+          found.push(error.message);
+        }
+    }
+    return found;
   });
-  page.off("request", record);
-  assert.equal(outcome, 'tapirscan/browser/medium has no mode option; use "tapirscan/browser"');
-  assert.deepEqual(wasm, ["medium.wasm"]);
-});
-
-test("the worker's static WASM URLs match the packaged assets", async () => {
-  const worker = await readFile(new URL("dist/browser-worker.js", root), "utf8");
-  const packageJson = JSON.parse(await readFile(new URL("package.json", root), "utf8"));
-  for (const mode of ["low", "medium", "high", "very-high"]) {
-    const file = packageJson.exports[`./wasm/${mode}.wasm`].replace("./wasm/", "");
-    assert.ok(worker.includes(`new URL("../wasm/${file}", import.meta.url)`), mode);
-  }
+  const refused = Array(3).fill("Invalid scanner options");
+  assert.deepEqual(modes, [
+    ...["low", "low", "medium", "medium", ...refused],
+    ...["high", "high", "medium", "medium", ...refused],
+  ]);
 });
 
 test("browser scans snapshot reusable pixels before loading or yielding", async () => {
@@ -473,13 +465,13 @@ test("invalid URLs allocate no worker and failed initialization terminates its w
   });
 });
 
-test("a custom worker runs a single-mode entry's worker module", async () => {
+test("a custom worker runs the package's worker module", async () => {
   const outcome = await page.evaluate(async () => {
     const { canvas } = globalThis.fixture;
-    const { Scanner } = await import("/dist/browser-medium.js");
+    const { Scanner } = await import("/dist/browser.js");
     let invalid;
     try {
-      new Scanner({ worker: "/dist/browser-worker-medium.js" });
+      new Scanner({ worker: "/dist/browser-worker.js" });
     } catch (error) {
       invalid = error.name;
     }
@@ -488,20 +480,12 @@ test("a custom worker runs a single-mode entry's worker module", async () => {
       wasmBaseUrl: "/wasm/",
       worker: () => {
         spawned++;
-        return new Worker("/dist/browser-worker-medium.js", { type: "module" });
+        return new Worker("/dist/browser-worker.js", { type: "module" });
       },
     });
-    // Without wasmBaseUrl, the worker module must bundle the selected mode.
-    const { Scanner: AnyMode } = globalThis.fixture.tapirscan;
-    const high = new AnyMode({
-      mode: "high",
-      worker: () => new Worker("/dist/browser-worker-medium.js", { type: "module" }),
-    });
-    const missing = await high.ready.catch((error) => error.message);
-    high.dispose();
     try {
       const report = await scanner.inspect(canvas);
-      return { invalid, spawned, values: report.values, mode: report.mode, missing };
+      return { invalid, spawned, values: report.values, mode: report.mode };
     } finally {
       scanner.dispose();
     }
@@ -512,19 +496,18 @@ test("a custom worker runs a single-mode entry's worker module", async () => {
     spawned: 1,
     values: [text],
     mode: "medium",
-    missing: "This tapirscan/browser entry does not bundle the high mode",
   });
 });
 
 test("a worker that fails after loading is replaced on the next scan", async () => {
   const outcome = await page.evaluate(async () => {
     const { canvas } = globalThis.fixture;
-    const { Scanner } = await import("/dist/browser-medium.js");
+    const { Scanner } = await import("/dist/browser.js");
     const workers = [];
     const sent = [];
     const scanner = new Scanner({
       worker: () => {
-        const worker = new Worker("/dist/browser-worker-medium.js", { type: "module" });
+        const worker = new Worker("/dist/browser-worker.js", { type: "module" });
         const types = [];
         const post = worker.postMessage.bind(worker);
         worker.postMessage = (message, transfer) => {
@@ -583,7 +566,7 @@ test("a worker that fails after loading is replaced on the next scan", async () 
 test("an idle scanner warms up once loaded; one with a scan waiting does not", async () => {
   const outcome = await page.evaluate(async () => {
     const { canvas } = globalThis.fixture;
-    const { Scanner } = await import("/dist/browser-medium.js");
+    const { Scanner } = await import("/dist/browser.js");
     const OriginalWorker = globalThis.Worker;
     const sent = [];
     globalThis.Worker = class extends OriginalWorker {
@@ -657,11 +640,11 @@ test("the core scanner loads when inlined into a blob: worker", async () => {
 test("a custom worker that imports the worker module asynchronously still loads", async () => {
   const outcome = await page.evaluate(async () => {
     const { canvas } = globalThis.fixture;
-    const { Scanner } = await import("/dist/browser-medium.js");
+    const { Scanner } = await import("/dist/browser.js");
     // A worker file with a top-level await: messages sent before the module
     // listens would be lost, so the scanner waits for it.
     const source = `await new Promise((r) => setTimeout(r, 200));
-      await import("${location.origin}/dist/browser-worker-medium.js");`;
+      await import("${location.origin}/dist/browser-worker.js");`;
     const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
     const scanner = new Scanner({
       wasmBaseUrl: "/wasm/",
@@ -697,7 +680,7 @@ test("a video without a frame yet rejects with a message that says so", async ()
 test("a worker that fails while loading is not replaced", async () => {
   const outcome = await page.evaluate(async () => {
     const { canvas } = globalThis.fixture;
-    const { Scanner } = await import("/dist/browser-medium.js");
+    const { Scanner } = await import("/dist/browser.js");
     let spawned = 0;
     const scanner = new Scanner({
       worker: () => {
@@ -874,7 +857,7 @@ test("Content-Security-Policy needs 'wasm-unsafe-eval'", async () => {
       await strict.goto(`${server.origin}/csp`);
       return await strict.evaluate(
         async ({ image }) => {
-          const { scan } = await import("/dist/browser-medium.js");
+          const { scan } = await import("/dist/browser.js");
           const pixels = { ...image, data: Uint8Array.from(image.data) };
           return scan(pixels).then(
             (result) => result.values.join(),

@@ -79,7 +79,6 @@ fn no_region_is_left_on_a_symbol_that_was_read() {
 }
 
 /// Bars this faint give no box in the first vote.
-#[cfg(feature = "mode-medium")]
 #[test]
 fn faint_symbols_are_read_in_a_frame_without_other_reads() {
     // Start, LGLLGG digits, centre, R digits, end.

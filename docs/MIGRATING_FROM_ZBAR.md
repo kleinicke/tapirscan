@@ -58,7 +58,7 @@ for (const symbol of await scanImageData(imageData)) {
 
 ```js
 // After, browser: npm install tapirscan. Accepts canvas, <img>, <video>, File, ImageData.
-import { Scanner } from "tapirscan/browser/medium";
+import { Scanner } from "tapirscan/browser";
 
 const scanner = new Scanner({ formats: ["EAN13", "QRCode"] });
 const result = await scanner.scan(canvas);
@@ -224,7 +224,7 @@ Select only expected formats and validate content instead.
 | `ASCII` (Code 39 full ASCII)                               | Select `Code39Extended` (opt-in)                                                                                  |
 | `BINARY`                                                   | `payload_bytes`                                                                                                   |
 
-Use Medium for camera frames and photos, Low (`mode="low"`, `tapirscan/browser/low`) when
+Use Medium for camera frames and photos, Low (`mode="low"`) when
 codes are large and sharp and speed matters most, `"high"` for hard stills
 ([effort levels](FORMATS.md#effort-levels)). ZBar's usual symbologies:
 

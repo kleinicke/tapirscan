@@ -19,7 +19,6 @@ SOURCE_FILES = (
     "scripts/build_native.py",
     "scripts/native_identity.py",
     "config/formats.json",
-    "config/modes.json",
     "rust-toolchain.toml",
 )
 MANIFEST = "native-build.json"

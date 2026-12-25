@@ -41,12 +41,6 @@ jobs:
         run: |
           python3 scripts/test_repository_boundary.py
           python3 scripts/test_wasm_rustc.py
-      - name: Preserve failed WASM build for reproducibility diagnosis
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: wasm-diagnostics-${{ matrix.os }}
-          path: build/wasm-target/*/wasm32-unknown-unknown/release/*.wasm
       - run: python3 scripts/build_native.py
       - run: python3 scripts/build_wasm.py
       - run: python3 scripts/build_writer.py --wasm --native
@@ -102,8 +96,7 @@ jobs:
         run: |
           # On Linux with checks that no number overflows.
           CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=${{ runner.os == 'Linux' }} cargo test --offline --locked --release
-          cargo check --offline --locked --release --no-default-features --features mode-medium
-          cargo test --offline --locked --release --no-default-features --lib --test api
+          cargo check --offline --locked --release --no-default-features
           RUSTDOCFLAGS="-D warnings" cargo doc --offline --locked --no-deps
           python3 ../../scripts/test_rust_package.py
           cargo package --offline --locked

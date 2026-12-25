@@ -3,9 +3,8 @@
 Scan barcodes in the browser or Node with a Rust/WASM core. Each scan returns
 every decoded barcode with its `text`, `format` and source-image `polygon` / `rect`.
 
-- **`tapirscan/browser/medium`** (or `/low`, `/high`) for web apps:
-  scan files, `<img>`, `<video>`, canvases or bitmaps in a bundled worker, with
-  no WASM setup. `tapirscan/browser` offers every mode.
+- **`tapirscan/browser`** for web apps: scan files, `<img>`, `<video>`, canvases or
+  bitmaps in a bundled worker, with no WASM setup.
 - **`tapirscan/session`** (preview) handles accepted items, duplicate suppression, explicit extra units and undo.
 - **`tapirscan/camera`** (preview) scans a live camera with one of those scanners.
 - **`tapirscan`** (the core) for Node and decoded pixels, scanning synchronously
@@ -92,7 +91,7 @@ for variant details and EAN/UPC supplements.
 ## Browser apps, React and Svelte
 
 ```js
-import { scan } from "tapirscan/browser/medium";
+import { scan } from "tapirscan/browser";
 
 const result = await scan(file); // a File from <input type="file">
 console.log(result.values); // e.g. ["4006381333931"]
@@ -103,17 +102,15 @@ several images or camera frames. Construction is synchronous:
 the worker and WASM load in the background, and the first scan waits for them.
 
 ```js
-import { Scanner } from "tapirscan/browser/medium";
+import { Scanner } from "tapirscan/browser";
 
 const scanner = new Scanner({ formats: ["EAN13", "QRCode"] });
 const result = await scanner.scan(image); // a file, <img>, canvas, video frame, ...
 scanner.dispose(); // stops the worker
 ```
 
-**Entries:** `tapirscan/browser/low`, `/medium` and `/high` fix
-the mode and put one WASM file into the build. `tapirscan/browser` takes a
-`mode` at run time and downloads only that one, but bundlers emit every file. Sizes:
-[bundle one mode](https://github.com/kleinicke/tapirscan/blob/main/docs/BROWSER_DEPLOYMENT.md#bundle-one-mode).
+Your build gets one worker and [one WASM file](https://github.com/kleinicke/tapirscan/blob/main/docs/BROWSER_DEPLOYMENT.md#what-a-build-contains)
+with every `mode`.
 
 ### Scan one or build a list
 
@@ -168,7 +165,7 @@ items stay protected from duplicates. No data is persisted automatically.
 browser scanner. It is a preview: its API may change in minor releases.
 
 ```js
-import { Scanner } from "tapirscan/browser/medium";
+import { Scanner } from "tapirscan/browser";
 import { CameraScanner } from "tapirscan/camera";
 
 const scanner = new Scanner({ formats: ["EAN13", "QRCode"] });
@@ -248,7 +245,7 @@ one scanner serves every mount of the component; only the camera starts and stop
 
 ```jsx
 import { useEffect, useRef, useState } from "react";
-import { Scanner } from "tapirscan/browser/medium";
+import { Scanner } from "tapirscan/browser";
 import { CameraScanner } from "tapirscan/camera";
 
 // One scanner for the page, created on first use; call getScanner() early to preload it.
@@ -290,7 +287,7 @@ In Svelte 5 and SvelteKit:
 
 ```svelte
 <script>
-  import { Scanner } from "tapirscan/browser/medium";
+  import { Scanner } from "tapirscan/browser";
   import { onDestroy } from "svelte";
 
   const scanner = new Scanner();
@@ -539,7 +536,7 @@ phones were not measured and are slower.
 - **Start-up:** a scanner is ready about 20-50 ms after construction from a
   local server (12-15 ms once cached), far less than the 0.5-1 s a phone camera
   needs to deliver its first frame, so creating the scanner when the camera
-  opens is early enough. The download is 1.1-1.2 MB gzip. Once loaded and
+  opens is early enough. The download is 1.3 MB with gzip. Once loaded and
   idle, a Low or Medium scanner scans a small built-in frame (25-160 ms,
   depending on formats): a fresh scanner's first scans are two to three times
   slower while the engine compiles, and this cuts the first camera frame's time
@@ -592,7 +589,7 @@ phones were not measured and are slower.
 ```ts
 // scanner.service.ts
 import { Injectable } from "@angular/core";
-import { Scanner } from "tapirscan/browser/medium";
+import { Scanner } from "tapirscan/browser";
 
 @Injectable({ providedIn: "root" })
 export class ScannerService {
@@ -705,17 +702,16 @@ production builds, including apps deployed under a base path:
 
 ```js
 import { Scanner } from "tapirscan";
-import mediumWasmUrl from "tapirscan/wasm/medium.wasm?url";
+import wasmUrl from "tapirscan/wasm/medium.wasm?url";
 
 // Load once; reuse these bytes if you create more than one scanner.
-const response = await fetch(mediumWasmUrl);
+const response = await fetch(wasmUrl);
 if (!response.ok) throw new Error(`WASM load failed: ${response.status}`);
 const bytes = await response.arrayBuffer();
 const scanner = await Scanner.create({ loadWasm: async () => bytes });
 ```
 
-The imports are `tapirscan/wasm/low.wasm` for Low and `medium.wasm` for Medium and
-High; match the asset to `mode` (the example uses the default Medium). A mismatched asset is an error. `?url` is Vite syntax. In SvelteKit,
+The file has every mode. `?url` is Vite syntax. In SvelteKit,
 create core scanners in browser code such as `onMount`, not during server rendering.
 
 ### Other browser setups
@@ -748,16 +744,14 @@ custom loaders manage their own caching. Each scanner owns its own WASM instance
 
 | Option           | Where            | Default                | Meaning                                                                                                                                             |
 | ---------------- | ---------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mode`           | Creation¹        | `"medium"`             | `"low"`, `"medium"`, `"high"`.                                                                                                                      |
+| `mode`           | Creation         | `"medium"`             | `"low"`, `"medium"`, `"high"`.                                                                                                                      |
 | `formats`        | Creation / scan  | `"common"`             | An identifier, `"retail"`, `"common1D"`, `"common"`, `"1D"`, `"2D"`, `"gs1"`, `"all"`, or a nonempty array. Per-call formats override the defaults. |
 | `stopAfterFirst` | Scan / inspect   | `false`                | End the search once a selected reader accepts one barcode.                                                                                          |
 | `eanAddOnPolicy` | Creation         | `"ignore"`             | `"ignore"`, `"read"`, `"require"`; see [supplements](#eanupc-supplements).                                                                          |
 | `wasmBaseUrl`    | Creation         | Module-relative assets | Directory URL for the packaged WASM files.                                                                                                          |
 | `loadWasm`       | Creation         | Module-relative loader | `(url: URL) => Promise<ArrayBuffer>`.                                                                                                               |
-| `worker`         | Browser creation | The entry's worker     | `() => Worker` running an entry's worker module, such as `tapirscan/browser/medium/worker`.                                                         |
+| `worker`         | Browser creation | The package's worker   | `() => Worker` running `tapirscan/browser/worker`.                                                                                                  |
 | `transfer`       | Browser scan     | `false`                | `true` hands a decoded-pixel buffer to the worker instead of copying it; the buffer is detached.                                                    |
-
-¹ Core and `tapirscan/browser` only; single-mode entries reject it.
 
 `"retail"` selects EAN13, UPCA, EAN8 and UPCE. `"common1D"` adds Code128,
 Code39 and ITF; `"common"` adds QRCode and DataMatrix. `"1D"` and `"2D"`
@@ -912,16 +906,16 @@ the crop, not identifiers for tracking between frames.
 Invalid options throw `TypeError`. Engine and validation failures throw the
 exported `ScannerError` with `.message` and a `.code`:
 
-| Code                                         | Meaning                                                                                          |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `"invalid_input"`                            | The engine rejected the image or options.                                                        |
-| `"disposed"`                                 | The scanner was disposed.                                                                        |
-| `"engine"`                                   | Internal scanner failure.                                                                        |
-| `"capacity"`                                 | Too many live scanners in this WASM instance.                                                    |
-| `"unsupported"`                              | No WebAssembly SIMD (or, in browsers, module workers, `OffscreenCanvas` or `createImageBitmap`). |
-| `"abi_shape"`, `"abi_version"`, `"abi_mode"` | The loaded WASM file does not match this package or mode.                                        |
-| `"invalid_output"`                           | The engine returned unreadable output.                                                           |
-| `"core_<n>"`                                 | An unexpected engine status `n`.                                                                 |
+| Code                           | Meaning                                                                                          |
+| ------------------------------ | ------------------------------------------------------------------------------------------------ |
+| `"invalid_input"`              | The engine rejected the image or options.                                                        |
+| `"disposed"`                   | The scanner was disposed.                                                                        |
+| `"engine"`                     | Internal scanner failure.                                                                        |
+| `"capacity"`                   | Too many live scanners in this WASM instance.                                                    |
+| `"unsupported"`                | No WebAssembly SIMD (or, in browsers, module workers, `OffscreenCanvas` or `createImageBitmap`). |
+| `"abi_shape"`, `"abi_version"` | The loaded WASM file does not match this package.                                                |
+| `"invalid_output"`             | The engine returned unreadable output.                                                           |
+| `"core_<n>"`                   | An unexpected engine status `n`.                                                                 |
 
 Loader and fetch errors reject `Scanner.create` and the one-shot helpers. Dispose
 reusable scanners in `finally`.

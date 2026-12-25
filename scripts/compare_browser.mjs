@@ -7,20 +7,13 @@ import { pathToFileURL } from "node:url";
 export async function browserComparison(config) {
   if (!config.playwrightModule) throw new Error("Browser comparisons require --playwright-module");
   const { chromium } = await import(pathToFileURL(config.playwrightModule));
-  const files = new Map();
-  const modes = {};
-  for (const label of ["baseline", "candidate"]) {
-    const manifest = JSON.parse(readFileSync(config[`${label}Wasm`], "utf8"));
-    const stable = Object.entries(manifest.files).filter(([, entry]) => entry.preset === undefined);
-    modes[label] = Object.fromEntries(stable.map(([file, entry]) => [entry.mode, file]));
-    for (const [file] of stable)
-      files.set(`/${label}/wasm/${file}`, path.join(config[`${label}Assets`], file));
-  }
   const server = createServer((request, response) => {
     const url = new URL(request.url, "http://localhost");
-    let file = files.get(url.pathname);
-    const match = /^\/(baseline|candidate)\/dist\/([\w/-]+\.js)$/.exec(url.pathname);
-    if (match) file = path.join(config[match[1]], "bindings/javascript/dist", match[2]);
+    let file;
+    const script = /^\/(baseline|candidate)\/dist\/([\w/-]+\.js)$/.exec(url.pathname);
+    if (script) file = path.join(config[script[1]], "bindings/javascript/dist", script[2]);
+    const wasm = /^\/(baseline|candidate)\/wasm\/([\w-]+\.wasm)$/.exec(url.pathname);
+    if (wasm) file = path.join(config[`${wasm[1]}Assets`], wasm[2]);
     if (url.pathname === "/") {
       response.setHeader("Content-Type", "text/html");
       response.end("<!doctype html><title>Scanner comparison</title>");
@@ -63,18 +56,17 @@ export async function browserComparison(config) {
         for (const label of ["baseline", "candidate"]) {
           const key = `${label}/${mode}/${addon}`;
           await page.evaluate(
-            async ({ key, label, mode, addon, file }) => {
+            async ({ key, label, mode, addon }) => {
               const host = await import(`/${label}/dist/index.js`);
               const scanner = await host.Scanner.create({
                 mode,
                 formats: [...host.linearFormats, ...host.matrixFormats],
                 eanAddOnPolicy: addon,
-                loadWasm: async () =>
-                  new Uint8Array(await (await fetch(`/${label}/wasm/${file}`)).arrayBuffer()),
+                wasmBaseUrl: `/${label}/wasm/`,
               });
               globalThis.comparisonScanners.set(key, scanner);
             },
-            { key, label, mode, addon, file: modes[label][mode] },
+            { key, label, mode, addon },
           );
           result.push({
             async scanTimed(image, options) {

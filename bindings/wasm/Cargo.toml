@@ -13,10 +13,6 @@ serde = "=1.0.228"
 serde_json = { version = "=1.0.150", features = ["float_roundtrip"] }
 tapirscan = { path = "../rust", default-features = false }
 
-[features]
-# medium.wasm; low.wasm is built without it.
-mode-medium = ["tapirscan/mode-medium"]
-
 [profile.release]
 panic = "abort"
 strip = "symbols"

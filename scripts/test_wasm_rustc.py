@@ -14,7 +14,7 @@ class WasmCompiler(unittest.TestCase):
     def test_paths_and_cargo_hashes_do_not_change_identity(self) -> None:
         """Two checkouts retain distinct I/O arguments but identical crate metadata."""
         env = {"CARGO_PKG_NAME": "scanner", "CARGO_PKG_VERSION": "1.2.1"}
-        common = ["--crate-name", "scanner", "--cfg", 'feature="mode-low"']
+        common = ["--crate-name", "scanner", "--cfg", 'feature="image"']
         left = compiler_args([*common, "/first/lib.rs", "-C", "metadata=abc"], env)
         right = compiler_args([*common, "/second/lib.rs", "-Cmetadata=def"], env)
         self.assertEqual(left[-1], right[-1])

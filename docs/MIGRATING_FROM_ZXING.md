@@ -19,7 +19,7 @@ const result = await new BrowserMultiFormatReader().decodeFromImageUrl(url);
 console.log(result.getText(), result.getBarcodeFormat());
 
 // After
-import { Scanner } from "tapirscan/browser/medium";
+import { Scanner } from "tapirscan/browser";
 const scanner = new Scanner({ formats: ["EAN13", "QRCode"] });
 const { barcodes } = await scanner.scan(await (await fetch(url)).blob());
 for (const b of barcodes) console.log(b.text, b.format);
@@ -235,7 +235,7 @@ const controls = await reader.decodeFromVideoDevice(undefined, video, (result, e
 controls.stop();
 
 // After
-import { Scanner } from "tapirscan/browser/medium";
+import { Scanner } from "tapirscan/browser";
 import { CameraScanner } from "tapirscan/camera";
 const scanner = new Scanner({ formats: ["EAN13", "QRCode"] });
 const camera = new CameraScanner(video, scanner, {
@@ -290,7 +290,7 @@ const first = await new Promise((resolve, reject) => {
 | `DecodeHintType`                           | Tapirscan                                                                                                                                                                                       |
 | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `POSSIBLE_FORMATS`                         | `formats`                                                                                                                                                                                       |
-| `TRY_HARDER`                               | The mode: `tapirscan/browser/medium` or `/high`                                                                                                                                                 |
+| `TRY_HARDER`                               | The scanner option `mode`: `"medium"` or `"high"`                                                                                                                                               |
 | `ALSO_INVERTED`                            | None; inverted QR Code, Data Matrix and Aztec symbols are read, and from `medium` up retail codes, Code 128, Code 93, Code 39, ITF, Codabar and MSI Plessey in images with nothing else to read |
 | `ASSUME_GS1`, `ASSUME_CODE_39_CHECK_DIGIT` | None; `barcode.gs1` reports GS1, check characters stay in `text`                                                                                                                                |
 | `CHARACTER_SET`, `PURE_BARCODE`            | None; `payloadBytes` gives 2D bytes for your own decoding                                                                                                                                       |

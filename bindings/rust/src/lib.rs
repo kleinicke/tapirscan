@@ -224,7 +224,7 @@ impl Scanner {
         let [width, height] = [input.reduction.width, input.reduction.height];
         let pixels = input.reduction.finish();
         let source = Gray::new(&pixels, width, height);
-        let mut result = self.run_source(&start, source, size, options, diagnostics)?;
+        let mut result = self.run_source(&start, source, size, options, diagnostics);
         // Like `inspect`, report the reduction and the scan, but not the caller's
         // time spent producing rows.
         result.elapsed += input.reducing;
@@ -244,7 +244,7 @@ impl Scanner {
         let size = [image.width, image.height];
         let result = self.run_source(&start, source, size, options, diagnostics);
         self.gray = buffer;
-        result
+        Ok(result)
     }
 
     /// Scan `source`, the [`reduce::gray`] pixels of an image of `size`, reporting results in
@@ -256,11 +256,11 @@ impl Scanner {
         size: [usize; 2],
         options: ScanOptions,
         diagnostics: bool,
-    ) -> Result<InspectionResult, Error> {
+    ) -> InspectionResult {
         let formats = options.formats.unwrap_or(self.options.formats);
         let high = self.options.mode == Mode::High;
         let settings = scanner::ScanOptions {
-            effort: self.effort()?,
+            effort: self.effort(),
             stop_after_first: options.stop_after_first,
             include_regions: diagnostics,
             retain_diagnostics: diagnostics,
@@ -280,18 +280,13 @@ impl Scanner {
             result.restore_geometry(size, scanned);
         }
         result.elapsed = start.elapsed();
-        Ok(result)
+        result
     }
 
-    fn effort(&self) -> Result<scanner::Effort, Error> {
+    fn effort(&self) -> scanner::Effort {
         match self.options.mode {
-            Mode::Low => Ok(scanner::Effort::Low),
-            Mode::Medium | Mode::High if cfg!(feature = "mode-medium") => {
-                Ok(scanner::Effort::Medium)
-            }
-            Mode::Medium | Mode::High => Err(Error::InvalidOptions(
-                "selected scanner mode is not enabled in this build",
-            )),
+            Mode::Low => scanner::Effort::Low,
+            Mode::Medium | Mode::High => scanner::Effort::Medium,
         }
     }
 

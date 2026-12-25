@@ -173,7 +173,7 @@ for (const [name, launch] of [
       const page = await open();
       try {
         await page.evaluate(async () => {
-          const { Scanner } = await import("/dist/browser-medium.js");
+          const { Scanner } = await import("/dist/browser.js");
           const scan = Scanner.prototype.scan;
           Scanner.prototype.scan = async function (...args) {
             const result = await scan.apply(this, args);

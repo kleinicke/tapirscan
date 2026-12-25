@@ -175,16 +175,8 @@ padding is optional and extra bytes are ignored. `Error` implements `std::error:
 
 ## Build features and WebAssembly
 
-The default features include every effort mode and the `image` integration. Every
-build can scan in Low; the feature `mode-medium` adds Medium and High. Features only
-add code, so those enabled by other dependencies never remove a mode. For a smaller
-binary, disable the defaults and list what you need:
-
-```toml
-tapirscan = { version = "1.8", default-features = false, features = ["mode-medium"] }
-```
-
-Scanning with a mode that is not compiled in returns `Error::InvalidOptions`.
+The one feature, `image`, adds the integration with the `image` crate and is on by
+default.
 
 On `wasm32-unknown-unknown`, `elapsed` is zero because no platform clock is
 available.

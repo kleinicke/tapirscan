@@ -1,22 +1,22 @@
-// tapirscan/browser/low: tapirscan/browser with only the low WASM bundled.
-import { BrowserScanner, oneShot, type SingleModeOptions } from "./browser-scanner.js";
+// tapirscan/browser/low: tapirscan/browser with Low as the default mode.
+import * as browser from "./browser.js";
+import { withDefault } from "./browser-mode.js";
 
-export * from "./browser-types.js";
-export type {
-  SingleModeOptions as ScannerOptions,
-  SingleModeOneShotOptions as OneShotOptions,
-} from "./browser-scanner.js";
+export * from "./browser.js";
 
-/** tapirscan/browser's Scanner in low mode; bundlers emit only its WASM file. */
-export class Scanner extends BrowserScanner {
-  constructor(options: SingleModeOptions = {}) {
-    super(
-      options,
-      () => new Worker(new URL("./browser-worker-low.js", import.meta.url), { type: "module" }),
-      "low",
-    );
+const withMode = withDefault("low");
+
+/** Like `tapirscan/browser`, with `mode: "low"` as the default. */
+export class Scanner extends browser.Scanner {
+  constructor(options: browser.ScannerOptions = {}) {
+    super(withMode(options));
   }
 }
 
-/** Scan or inspect one image with a temporary scanner. Reuse a Scanner for several images. */
-export const { scan, inspect } = oneShot(Scanner);
+export function scan(source: browser.ImageSource, options: browser.OneShotOptions = {}) {
+  return browser.scan(source, withMode(options));
+}
+
+export function inspect(source: browser.ImageSource, options: browser.OneShotOptions = {}) {
+  return browser.inspect(source, withMode(options));
+}

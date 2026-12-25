@@ -1,6 +1,5 @@
 //! Whatever an image shows, a scan of it for all formats gives a result with finite outlines, and
 //! the same one again.
-#![cfg(feature = "mode-medium")]
 use tapirscan::{
     EanAddOnPolicy, Format, Formats, Image, Mode, ScanOptions, Scanner, ScannerOptions,
 };

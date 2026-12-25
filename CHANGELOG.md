@@ -140,14 +140,19 @@ Processor instructions for a picture, compared with 1.8.1 on 74 photos:
 
 - **High and Very High are one mode.** Both names are accepted everywhere and mean High; results
   report `high`. High reads everything that Medium reads, then scans a sharpened copy of the image
-  and, if nothing is read by then, one with lifted shadows and a turned one. JavaScript no longer
-  ships `high.wasm` and `very-high.wasm`; High loads `medium.wasm`.
+  and, if nothing is read by then, one with lifted shadows and a turned one.
+- **JavaScript: one WASM file, `medium.wasm`, has every mode.** Use `tapirscan/browser` with its
+  `mode` option: a build then contains 3.2 MB of WASM instead of 18 MB. The entries for single modes
+  still work, but only change the default mode, and load 3.2 MB instead of 2.0-2.7 MB. `low.wasm`,
+  `high.wasm` and `very-high.wasm` under `tapirscan/wasm/` lead to the same file. If you serve the
+  files yourself, copy `medium.wasm` of this version: older files are refused with `abi_version`. The
+  error code `abi_mode` and the WASM export `tapirscan_mode` are gone.
 - **Removed: the experimental Turbo presets** (`experimentalTurbo: 2 | 4 | 8 | 16` in JavaScript,
   `wasm/experimental-turbo*.wasm`, the `abi_turbo` error code and the WASM export
   `tapirscan_experimental_turbo`). Use `mode: "low"`.
 - **The preview `ScanSession` is only in JavaScript** (`tapirscan/session`) from now on. In the other
   languages, keep a set or a count of each read's format and text.
-- Rust: every build of the crate can scan in Low; the `mode-low` feature is still accepted.
+- Rust: every build of the crate has all modes; the `mode-*` features are still accepted.
 - The sequence id of a Macro PDF417 code is its file id as digits, three for each codeword, as
   ISO/IEC 15438 (H.2.2) asks. Before, the codewords were read as text, so that different files could
   have the same id: both 27 and 28 gave `A`, and now give `027` and `028`.

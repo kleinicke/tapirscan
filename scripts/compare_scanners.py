@@ -480,18 +480,11 @@ def artifacts(config: dict[str, Any], label: str) -> dict[str, object]:
         files = [root / f"{prefix}tapirscan{suffix}"]
     else:
         manifest = Path(config[label + "Wasm"])
-        entries = [
-            {"mode": entry["mode"], "file": name}
-            for name, entry in json.loads(manifest.read_text())["files"].items()
-        ]
         root = Path(config[label + "Assets"])
         files = [
             manifest,
             *sorted((Path(config[label]) / "bindings/javascript/dist").rglob("*.js")),
-            *[
-                root / next(entry["file"] for entry in entries if entry["mode"] == mode)
-                for mode in config["modes"]
-            ],
+            *[root / name for name in json.loads(manifest.read_text())["files"]],
         ]
     return {str(path): digest(path) for path in files}
 

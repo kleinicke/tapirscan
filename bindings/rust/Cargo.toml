@@ -19,12 +19,11 @@ encoding_rs = "0.8.35"
 image = { version = "0.25.10", default-features = false, optional = true }
 
 [features]
-default = ["image", "mode-low", "mode-medium"]
+default = ["image"]
 image = ["dep:image"]
 
-# Every build scans in Low. For a smaller one without the other modes, disable the default
-# features.
+# Every build has all modes. Dependents may still name the features that once chose them.
 mode-low = []
 mode-medium = []
-mode-high = ["mode-medium"]
-mode-very-high = ["mode-medium"]
+mode-high = []
+mode-very-high = []

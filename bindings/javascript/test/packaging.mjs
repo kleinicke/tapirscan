@@ -15,7 +15,7 @@ test("package verification rejects WASM files built from different source", asyn
   try {
     // The source tree that the manifest digest covers.
     const folders = ["bindings/rust", "bindings/wasm"];
-    for (const folder of folders)
+    for (const folder of [...folders, "bindings/javascript/dist"])
       await cp(new URL(`${folder}/`, repository), join(temporary, folder), {
         recursive: true,
         filter: (source) => !/(^|[\\/])target([\\/]|$)/.test(source),
@@ -26,42 +26,10 @@ test("package verification rejects WASM files built from different source", asyn
       ),
       "bindings/javascript/scripts/verify-package.mjs",
       "bindings/javascript/package.json",
-      "bindings/javascript/src/index.ts",
       "bindings/javascript/wasm/build.json",
       "bindings/javascript/THIRD_PARTY_NOTICES.md",
       // The writer ABI version that verify-package.mjs expects of write.wasm.
       "config/writer.json",
-      ...[
-        "index.js",
-        "index.d.ts",
-        "browser.js",
-        "browser.d.ts",
-        "browser-worker.js",
-        "browser-scanner.js",
-        "browser-types.js",
-        "browser-worker-core.js",
-        "camera.js",
-        "camera.d.ts",
-        "camera-controls.js",
-        "camera-controls.d.ts",
-        "session.js",
-        "session.d.ts",
-        ...["low", "medium", "high"].flatMap((mode) => [
-          `browser-${mode}.js`,
-          `browser-${mode}.d.ts`,
-          `browser-worker-${mode}.js`,
-          `browser-worker-${mode}.d.ts`,
-        ]),
-        "browser-worker.d.ts",
-        "freeze.js",
-        "rust-session.js",
-        "support.js",
-        "support.d.ts",
-        "write.js",
-        "write.d.ts",
-        "write-registry.js",
-        "write-registry.d.ts",
-      ].map((name) => `bindings/javascript/dist/${name}`),
       ...Object.keys(manifest.files).map((file) => `bindings/javascript/wasm/${file}`),
       "bindings/javascript/wasm/write.wasm",
       "bindings/javascript/wasm/write.json",
@@ -85,13 +53,13 @@ test("package verification rejects WASM files built from different source", asyn
     const source = join(temporary, "bindings/rust/src/lib.rs");
     const original = await readFile(source);
     await writeFile(source, Buffer.concat([original, Buffer.from("\n// changed\n")]));
-    assert.throws(verify, /WASM files are stale/);
+    assert.throws(verify, /WASM file is stale/);
     await writeFile(source, original);
 
     // A new source file also changes the digest.
     const added = join(temporary, "bindings/rust/src/added.rs");
     await writeFile(added, "// new module\n");
-    assert.throws(verify, /WASM files are stale/);
+    assert.throws(verify, /WASM file is stale/);
     await rm(added);
     assert.match(verify(), /Package inputs verified/);
 

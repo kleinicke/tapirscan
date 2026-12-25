@@ -119,27 +119,23 @@ export async function browserConsumer(file: File, video: HTMLVideoElement, image
   }
 }
 
-// tapirscan/browser/<mode> and tapirscan/camera: one bundled mode, any scanner.
+// tapirscan/browser/low and tapirscan/camera: another default mode, any scanner.
 import {
-  Scanner as MediumScanner,
-  scan as scanMedium,
-  type OneShotOptions as MediumOneShotOptions,
-  type ScannerOptions as MediumOptions,
-} from "../dist/browser-medium.js";
+  Scanner as LowScanner,
+  scan as scanLow,
+  type OneShotOptions as LowOneShotOptions,
+  type ScannerOptions as LowOptions,
+} from "../dist/browser-low.js";
 import { CameraScanner } from "../dist/camera.js";
 
 export async function cameraConsumer(video: HTMLVideoElement, image: Image) {
-  const scanner = new MediumScanner({ formats: ["EAN13", "QRCode"] });
-  // @ts-expect-error A single-mode entry has no mode option.
-  new MediumScanner({ mode: "medium" });
-  await scanMedium(image, { transfer: true });
-  // Each entry's option types list only the options it accepts.
-  const options: MediumOptions = { formats: "1D" };
-  // @ts-expect-error A single-mode entry has no mode option.
-  const withMode: MediumOptions = { mode: "high" };
-  const oneShot: MediumOneShotOptions = { ...options, transfer: true };
-  await scanMedium(image, oneShot);
-  new MediumScanner(options);
+  const scanner = new LowScanner({ formats: ["EAN13", "QRCode"] });
+  new LowScanner({ mode: "medium" });
+  await scanLow(image, { transfer: true });
+  const options: LowOptions = { formats: "1D" };
+  const oneShot: LowOneShotOptions = { ...options, transfer: true };
+  await scanLow(image, oneShot);
+  new LowScanner(options);
   const values: string[][] = [];
   const camera = new CameraScanner(video, scanner, {
     onScan: (result) => values.push([...result.values]),
@@ -168,19 +164,19 @@ export async function cameraConsumer(video: HTMLVideoElement, image: Image) {
   const track: MediaStreamTrack | undefined = camera.track;
   camera.stop();
   scanner.dispose();
-  return [started, torch, focus, zoomed, zoom, track, camera.running, values, detected, withMode];
+  return [started, torch, focus, zoomed, zoom, track, camera.running, values, detected];
 }
 
 // tapirscan/support and a worker started by the application.
 import { browserSupported, wasmSupported } from "../dist/support.js";
 
 export function workerConsumer(): boolean {
-  const scanner = new MediumScanner({
+  const scanner = new LowScanner({
     wasmBaseUrl: new URL("tapirscan/", document.baseURI),
     worker: () => new Worker(new URL("./scanner.worker.js", import.meta.url), { type: "module" }),
   });
   // @ts-expect-error The worker option takes a function, not a URL.
-  new MediumScanner({ worker: "./scanner.worker.js" });
+  new LowScanner({ worker: "./scanner.worker.js" });
   scanner.dispose();
   return browserSupported() && wasmSupported();
 }

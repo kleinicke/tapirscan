@@ -21,7 +21,7 @@ for crate in rust c wasm; do          # dependencies, once
 done
 node tools/quality/install.mjs        # quality tools and formatting hook
 python3 scripts/build_native.py       # native library with every mode
-python3 scripts/build_wasm.py         # WASM files into bindings/javascript/wasm/
+python3 scripts/build_wasm.py         # WASM file into bindings/javascript/wasm/
 python3 scripts/build_writer.py --wasm --native  # barcode writer, same places
 npm ci --prefix bindings/javascript && npm run build --prefix bindings/javascript
 node tools/quality/all.mjs            # all static checks
@@ -30,17 +30,14 @@ node tools/quality/all.mjs            # all static checks
 ## Build the library
 
 `build_native.py` and `build_wasm.py` build adapters over the Rust crate in `bindings/rust`. The
-native library contains every mode and ordinary Rust packages include them by
-default. `build_wasm.py` writes the two files listed in `config/modes.json` to
-`bindings/javascript/wasm/`: `low.wasm`, and `medium.wasm`, which also runs High. The
-`wasm/build.json` manifest
-records a digest of the WASM source inputs (compiled sources, build tools and
-`config/modes.json`) and the file hashes. A rebuild from unchanged source reproduces the same hashes, and `npm pack` refuses
-WASM files whose digest differs from the source tree.
+native library and the WASM file, `bindings/javascript/wasm/medium.wasm`, contain
+every mode; the mode is chosen per scanner. The `wasm/build.json` manifest records a
+digest of the WASM source inputs and the file's hash. A rebuild from unchanged source
+reproduces the same hash, and `npm pack` refuses a WASM file whose digest differs from
+the source tree.
 
 `bindings/rust` is an ordinary Cargo crate: `cargo test` there runs the tests of the
-API, of the scanner and of every reader. The mode is chosen per scan;
-`--no-default-features` builds Low alone, as in `low.wasm`.
+API, of the scanner and of every reader.
 
 `build_writer.py` builds the [barcode writer](../writer/README.md), a separate
 library: `--wasm` writes `write.wasm` beside the reader's WASM files and
@@ -56,14 +53,12 @@ tests it. Native builds use Cargo's standard compiler invocation.
 ### Development builds
 
 ```sh
-python3 scripts/build_wasm.py --development [medium]
+python3 scripts/build_wasm.py --development
 npm run build --prefix bindings/javascript
 ```
 
-Development assets go to `build/wasm-development/assets/` with plain mode names and
-leave the package assets and `build.json` untouched. A mode argument builds only
-that mode; in a package build it records only files built from the current source,
-so `npm pack` fails until every file is rebuilt.
+The development file goes to `build/wasm-development/assets/` and leaves the package's
+file and `build.json` untouched.
 
 ## Install local packages
 

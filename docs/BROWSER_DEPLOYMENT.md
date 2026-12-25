@@ -3,21 +3,13 @@
 What a site needs to serve `tapirscan/browser` and `tapirscan/camera` (preview).
 For the API, see the [JavaScript README](../bindings/javascript/README.md#browser-apps-react-and-svelte).
 
-## Bundle one mode
+<a id="bundle-one-mode"></a>
 
-Bundlers emit every WASM file an entry references into the build, although a page
-downloads only the selected mode. For deployment and service-worker precache
-size, import a single-mode entry:
+## What a build contains
 
-| Entry                      | WASM emitted  | Size (gzip)     |
-| -------------------------- | ------------- | --------------- |
-| `tapirscan/browser/low`    | `low.wasm`    | 2.8 MB (1.1 MB) |
-| `tapirscan/browser/medium` | `medium.wasm` | 3.0 MB (1.2 MB) |
-| `tapirscan/browser/high`   | `medium.wasm` | 3.0 MB (1.2 MB) |
-| `tapirscan/browser`        | both          | 5.8 MB (2.3 MB) |
-
-`tapirscan/browser/very-high`, the entry of a former fourth mode, is the same as
-`/high`.
+`tapirscan/browser` adds its JavaScript, one worker and one WASM file with every
+mode: `medium.wasm`, 3.2 MB or 1.3 MB with gzip. The entries `tapirscan/browser/low`,
+`/medium` and `/high` load the same file and only change the default `mode`.
 
 Vite bundles the worker and WASM itself; its development server needs
 `optimizeDeps: { exclude: ["tapirscan"] }`
@@ -26,7 +18,7 @@ Vite bundles the worker and WASM itself; its development server needs
 
 ## Load it fast
 
-- **Compress `.wasm`.** gzip gives the sizes in the table above; brotli is about
+- **Compress `.wasm`.** gzip gives the size above; brotli is about
   a quarter smaller. Browsers decompress both themselves; the app changes
   nothing. Netlify, Vercel and Cloudflare compress automatically. Plain
   nginx needs `application/wasm` in `gzip_types`, and brotli needs the
@@ -44,18 +36,18 @@ Vite bundles the worker and WASM itself; its development server needs
 Scanning runs in a module worker. Browsers start workers only from the page's
 own origin, so the bundled JavaScript that contains the worker must be served
 from the application's origin, not from a CDN or object-storage domain. The
-WASM files may live elsewhere: point `wasmBaseUrl` at them and allow the page's
-origin with CORS. The bundler still emits the entry's own copy.
+WASM file may live elsewhere: point `wasmBaseUrl` at its directory and allow the page's
+origin with CORS. The bundler still emits its own copy.
 
 Without a bundler, for example as static files of a server-rendered app,
-copy the package's `dist/` directory and the WASM files you use into a `wasm/`
+copy the package's `dist/` directory and `medium.wasm` into a `wasm/`
 directory beside it, keeping that layout, and import the entry module (in
 Django, an app's `static/tapirscan/` directory, served from the site's own
 origin):
 
 ```html
 <script type="module">
-  import { Scanner } from "/static/tapirscan/dist/browser-medium.js";
+  import { Scanner } from "/static/tapirscan/dist/browser.js";
 </script>
 ```
 
@@ -85,16 +77,16 @@ development.
 
 `ng serve` works without configuration. Production builds of the application
 builder (Angular 22) do not emit workers from `node_modules`, so start the worker
-from your own code, which Angular bundles, and copy your mode's WASM under
+from your own code, which Angular bundles, and copy the WASM file under
 `build.options.assets` in `angular.json`:
 
 ```ts
 // scanner.worker.ts
-import "tapirscan/browser/medium/worker";
+import "tapirscan/browser/worker";
 ```
 
 ```ts
-import { Scanner } from "tapirscan/browser/medium";
+import { Scanner } from "tapirscan/browser";
 
 const scanner = new Scanner({
   wasmBaseUrl: new URL("tapirscan/", document.baseURI),
@@ -110,11 +102,9 @@ dialog component.
 { "glob": "medium.wasm", "input": "node_modules/tapirscan/wasm", "output": "tapirscan" }
 ```
 
-Each entry has a worker module: `tapirscan/browser/low/worker`, `/medium/worker`,
-`/high/worker`, and `tapirscan/browser/worker` for every mode.
-With `wasmBaseUrl`, the worker loads the scanner's WASM file from that directory, so copy `low.wasm` for Low and `medium.wasm` for Medium or High; without it, the
-worker module must bundle them. Without `worker`, a production build reports
-that its worker failed to start.
+With `wasmBaseUrl`, the worker loads `medium.wasm` from that directory; without it, it
+expects the bundler to have emitted the file. Without `worker`, a production build
+reports that its worker failed to start.
 
 ## Check support first
 
@@ -125,7 +115,7 @@ anything and keep another scanner where Tapirscan cannot run:
 import { browserSupported } from "tapirscan/support";
 
 if (browserSupported()) {
-  const { Scanner } = await import("tapirscan/browser/medium");
+  const { Scanner } = await import("tapirscan/browser");
   // ...
 }
 ```

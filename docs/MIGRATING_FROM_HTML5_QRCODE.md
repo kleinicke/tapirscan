@@ -22,8 +22,8 @@ npm install tapirscan
 ```
 
 Sites with a Content Security Policy need `'wasm-unsafe-eval'`; see
-[browser deployment](BROWSER_DEPLOYMENT.md), which also lists the
-[size of each entry](BROWSER_DEPLOYMENT.md#bundle-one-mode).
+[browser deployment](BROWSER_DEPLOYMENT.md), which also names the
+[download size](BROWSER_DEPLOYMENT.md#what-a-build-contains).
 
 ## Scanning a file
 
@@ -42,7 +42,7 @@ try {
 
 ```js
 // After
-import { Scanner } from "tapirscan/browser/medium";
+import { Scanner } from "tapirscan/browser";
 
 const scanner = new Scanner({ formats: ["QRCode"] });
 const { barcodes } = await scanner.scan(file); // also <img>, canvas, Blob, ImageData
@@ -71,7 +71,7 @@ await reader.stop();
 
 ```js
 // After
-import { Scanner } from "tapirscan/browser/medium";
+import { Scanner } from "tapirscan/browser";
 import { CameraScanner } from "tapirscan/camera";
 
 const video = document.querySelector("video");
@@ -199,7 +199,7 @@ image file, the last result, and a remembered camera.
 <input type="file" accept="image/*" />
 <p id="result"></p>
 <script type="module">
-  import { Scanner } from "tapirscan/browser/medium";
+  import { Scanner } from "tapirscan/browser";
   import { CameraScanner } from "tapirscan/camera";
 
   const scanner = new Scanner({ formats: ["QRCode", "EAN13", "Code128"] });
@@ -248,8 +248,8 @@ image file, the last result, and a remembered camera.
 </script>
 ```
 
-With a bundler, `tapirscan/browser/medium` resolves from `node_modules`; without
-one, import `dist/browser-medium.js` and `dist/camera.js` from where you serve the
+With a bundler, `tapirscan/browser` resolves from `node_modules`; without
+one, import `dist/browser.js` and `dist/camera.js` from where you serve the
 package ([browser deployment](BROWSER_DEPLOYMENT.md#serve-the-worker-from-the-pages-origin)).
 
 Requirements: HTTPS or `localhost`; browser versions are listed under

@@ -15,10 +15,7 @@ const MAX_BYTES: usize = 1024 * 1024 * 1024;
 const MAX_PIXELS: u64 = 256 * 1024 * 1024;
 const MAX_SIDE: u32 = 65_535;
 const MAX_SCANNERS: usize = 1_024;
-const ABI_VERSION: u32 = 4;
-
-/// Low's engine is a module of its own; the other module runs Medium and High.
-const LOW: bool = !cfg!(feature = "mode-medium");
+const ABI_VERSION: u32 = 5;
 
 #[derive(Clone, Copy)]
 struct ImageSpec {
@@ -81,12 +78,6 @@ pub extern "C" fn tapirscan_abi_version() -> u32 {
     ABI_VERSION
 }
 
-/// Compiled engine: low=0, medium=1. Medium's engine also runs High.
-#[unsafe(no_mangle)]
-pub extern "C" fn tapirscan_mode() -> u32 {
-    u32::from(!LOW)
-}
-
 /// Join the low and high halves of a 64-bit format mask; JavaScript passes plain numbers.
 fn format_mask(low: u32, high: u32) -> u64 {
     u64::from(high) << 32 | u64::from(low)
@@ -100,10 +91,10 @@ pub extern "C" fn tapirscan_create(
     formats_high: u32,
     addon_policy: u32,
 ) -> u32 {
-    let mode = match (mode, LOW) {
-        (0, true) => Mode::Low,
-        (1, false) => Mode::Medium,
-        (2, false) => Mode::High,
+    let mode = match mode {
+        0 => Mode::Low,
+        1 => Mode::Medium,
+        2 => Mode::High,
         _ => return 0,
     };
     let Ok(formats) = Formats::try_from(format_mask(formats_low, formats_high)) else {
@@ -453,7 +444,7 @@ mod row_input_tests {
 
     #[test]
     fn repeated_chunks_reuse_zeroed_storage_and_release_excess() {
-        let handle = tapirscan_create(tapirscan_mode(), 1, 0, 0);
+        let handle = tapirscan_create(1, 1, 0, 0);
         assert_ne!(handle, 0);
         assert_eq!(tapirscan_prepare_rows(handle, 6000, 6000, 1, 1), OK);
         let pointer = REGISTRY.with_borrow_mut(|registry| {
@@ -482,7 +473,7 @@ mod row_input_tests {
 
     #[test]
     fn invalid_row_prepare_keeps_existing_input_and_output() {
-        let handle = tapirscan_create(tapirscan_mode(), 1, 0, 0);
+        let handle = tapirscan_create(1, 1, 0, 0);
         assert_ne!(handle, 0);
         assert_eq!(tapirscan_prepare(handle, 3, 3, 1, 3), OK);
         REGISTRY.with_borrow_mut(|registry| {

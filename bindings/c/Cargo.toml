@@ -12,7 +12,7 @@ doctest = false
 [dependencies]
 serde_json = "=1.0.150"
 # Renamed: the C library itself is named tapirscan.
-tapirscan-api = { package = "tapirscan", path = "../rust", default-features = false, features = ["mode-medium"] }
+tapirscan-api = { package = "tapirscan", path = "../rust", default-features = false }
 [profile.release]
 # Unwinding is caught at the C boundary; the pinned WASM builds remain unchanged.
 panic = "unwind"

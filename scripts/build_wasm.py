@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build mode-specific WASM adapters around the public Rust Scanner API."""
+"""Build the scanner's WASM file from the adapter around the public Rust API."""
 
 import argparse
 import hashlib
@@ -9,11 +9,11 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import TypedDict
 
-from build import MODES, ROOT, rust_toolchain, wasm_flags
+from build import ROOT, rust_toolchain, wasm_flags
 
 MANIFEST = ROOT / "bindings/javascript/wasm/build.json"
+ASSET = "medium.wasm"
 
 
 def source_paths(folder: Path) -> list[Path]:
@@ -28,7 +28,7 @@ def source_paths(folder: Path) -> list[Path]:
 
 
 def source_files() -> dict[str, str]:
-    """Hash the Rust, build-script and configuration inputs of the WASM files."""
+    """Hash the Rust, build-script and configuration inputs of the WASM file."""
     paths: set[str] = set()
     for folder in ("bindings/rust", "bindings/wasm"):
         paths.update(
@@ -40,7 +40,6 @@ def source_files() -> dict[str, str]:
             "scripts/build_wasm.py",
             "scripts/wasm_rustc.py",
             "config/formats.json",
-            "config/modes.json",
         ]
     )
     return {
@@ -76,38 +75,8 @@ def build_environment(root: Path = ROOT) -> dict[str, str]:
     return env
 
 
-def arguments() -> argparse.Namespace:
-    """Separate ordinary package builds from private development builds."""
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("modes", nargs="*", metavar="MODE")
-    parser.add_argument(
-        "--development",
-        action="store_true",
-        help="Build the selected modes under build/wasm-development without a manifest",
-    )
-    args = parser.parse_args()
-    if set(args.modes) - set(MODES):
-        parser.error("modes must be low or medium")
-    return args
-
-
-class Variant(TypedDict):
-    """One built WASM asset as recorded in the build manifest."""
-
-    mode: str
-    file: str
-    sha256: str
-    bytes: int
-
-
-def build_variant(
-    mode: str,
-    destination: Path,
-    env: dict[str, str],
-    expected_hash: str | None = None,
-) -> Variant:
-    """Compile one mode in its own target directory."""
-    env["CARGO_TARGET_DIR"] = str(ROOT / "build/wasm-target" / mode)
+def build(env: dict[str, str], expected_hash: str | None = None) -> Path:
+    """Compile the adapter and return the file that Cargo wrote."""
     subprocess.run(
         [
             "cargo",
@@ -119,7 +88,6 @@ def build_variant(
             "wasm32-unknown-unknown",
             "--manifest-path",
             str(ROOT / "bindings/wasm/Cargo.toml"),
-            *([] if mode == "low" else ["--features", f"mode-{mode}"]),
         ],
         env=env,
         check=True,
@@ -130,17 +98,10 @@ def build_variant(
     )
     actual = hashlib.sha256(binary.read_bytes()).hexdigest()
     if expected_hash is not None and expected_hash != actual:
-        msg = f"WASM reproducibility mismatch: {mode}"
+        msg = "WASM reproducibility mismatch"
         raise SystemExit(msg)
-    shutil.copy2(binary, destination)
-    result: Variant = {
-        "mode": mode,
-        "file": destination.name,
-        "sha256": actual,
-        "bytes": binary.stat().st_size,
-    }
-    print(f"Built public Rust API WASM {destination.name}: {actual}", flush=True)
-    return result
+    print(f"Built public Rust API WASM {ASSET}: {actual}", flush=True)
+    return binary
 
 
 def source_digest(inputs: dict[str, str]) -> str:
@@ -151,51 +112,48 @@ def source_digest(inputs: dict[str, str]) -> str:
 
 
 def main() -> None:
-    """Build the package's WASM files and describe them in ``build.json``."""
-    args = arguments()
-    inputs = source_files()
-    digest = source_digest(inputs)
+    """Build the package's WASM file and describe it in ``build.json``."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--development",
+        action="store_true",
+        help="Build under build/wasm-development, without a manifest",
+    )
+    development = parser.parse_args().development
     env = build_environment()
-    if args.development:
+    if development:
         assets = ROOT / "build/wasm-development/assets"
         assets.mkdir(parents=True, exist_ok=True)
-        for mode in args.modes or MODES:
-            build_variant(mode, assets / f"{mode}.wasm", env.copy())
-    else:
-        assets = MANIFEST.parent
-        assets.mkdir(parents=True, exist_ok=True)
-        previous = json.loads(MANIFEST.read_text()) if MANIFEST.exists() else {}
-        # Records for other source revisions would mislabel older binaries.
-        known = (
-            previous.get("files", {}) if previous.get("sourceDigest") == digest else {}
-        )
-        files = dict(known)
-        for mode in args.modes or MODES:
-            name = f"{mode}.wasm"
-            result = build_variant(
-                mode,
-                assets / name,
-                env.copy(),
-                known.get(name, {}).get("sha256"),
-            )
-            files[name] = {
-                "mode": mode,
-                "sha256": result["sha256"],
-                "bytes": result["bytes"],
-            }
-        MANIFEST.write_text(
-            json.dumps(
-                {
-                    "schema": 2,
-                    "rustToolchain": rust_toolchain(),
-                    "sourceDigest": digest,
-                    "sourceFiles": inputs,
-                    "files": dict(sorted(files.items())),
+        shutil.copy2(build(env), assets / ASSET)
+        return
+    inputs = source_files()
+    digest = source_digest(inputs)
+    assets = MANIFEST.parent
+    assets.mkdir(parents=True, exist_ok=True)
+    previous = json.loads(MANIFEST.read_text()) if MANIFEST.exists() else {}
+    # A hash recorded for this same source has to come out again.
+    known = previous.get("files", {}) if previous.get("sourceDigest") == digest else {}
+    binary = build(env, known.get(ASSET, {}).get("sha256"))
+    shutil.copy2(binary, assets / ASSET)
+    content = binary.read_bytes()
+    MANIFEST.write_text(
+        json.dumps(
+            {
+                "schema": 2,
+                "rustToolchain": rust_toolchain(),
+                "sourceDigest": digest,
+                "sourceFiles": inputs,
+                "files": {
+                    ASSET: {
+                        "sha256": hashlib.sha256(content).hexdigest(),
+                        "bytes": len(content),
+                    }
                 },
-                indent=2,
-            )
-            + "\n"
+            },
+            indent=2,
         )
+        + "\n"
+    )
     shutil.copy2(
         ROOT / "bindings/rust/THIRD_PARTY_NOTICES.md",
         ROOT / "bindings/javascript/THIRD_PARTY_NOTICES.md",

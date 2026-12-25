@@ -1,5 +1,5 @@
 // Serve the package directory and open /examples/scan-session.html on localhost.
-import { Scanner } from "../dist/browser-medium.js";
+import { Scanner } from "../dist/browser.js";
 import { CameraScanner } from "../dist/camera.js";
 import { ScanSession } from "../dist/session.js";
 

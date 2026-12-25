@@ -135,11 +135,9 @@ if (selected("rust")) {
     );
   clippy("bindings/rust/Cargo.toml");
   clippy("bindings/c/Cargo.toml");
-  // The WASM adapter is built once without and once with Medium.
-  for (const features of [[], ["--features", "mode-medium"]])
-    clippy("bindings/wasm/Cargo.toml", ["--target", "wasm32-unknown-unknown", ...features], {
-      RUSTFLAGS: undefined,
-      CARGO_ENCODED_RUSTFLAGS: "-C\x1ftarget-feature=+simd128",
-    });
+  clippy("bindings/wasm/Cargo.toml", ["--target", "wasm32-unknown-unknown"], {
+    RUSTFLAGS: undefined,
+    CARGO_ENCODED_RUSTFLAGS: "-C\x1ftarget-feature=+simd128",
+  });
 }
 process.exitCode = failed ? 1 : 0;

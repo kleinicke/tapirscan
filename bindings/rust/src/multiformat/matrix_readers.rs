@@ -149,7 +149,7 @@ pub fn read(
         Reader::DataMatrix => {
             dm_detect::detect(width, height, regions, binary_images, effort > 1, mode)
         }
-        // Aztec's enlarged retry follows the compiled mode, not group effort.
+        // Aztec's enlarged retry follows the scanner's mode, not group effort.
         Reader::Aztec => aztec_detect::detect(
             width,
             height,

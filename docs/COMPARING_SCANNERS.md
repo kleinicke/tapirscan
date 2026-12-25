@@ -30,8 +30,8 @@ The manifest is a nonempty JSON array. Each row names an encoded image with
 command's selections for that row. `eanAddOnPolicy` accepts `Ignore`, `Read`, or
 `Require`. Encoded images are converted to RGBA without applying EXIF rotation.
 
-Native builds are found in each checkout's `build/native`. WASM selection comes
-from `bindings/javascript/wasm/build.json`, with assets in the same directory;
+Native builds are found in each checkout's `build/native`, WASM files with their
+`build.json` in `bindings/javascript/wasm`;
 the `--baseline-*` and `--candidate-*` native, wasm and assets options select
 captured artifacts instead. The harness uses its current Python facade for both
 native libraries, which must support that ABI. WASM uses each checkout's built
@@ -55,7 +55,7 @@ concurrent builds or other heavy work while measuring.
 The browser backend needs `--playwright-module /absolute/path/to/playwright/index.mjs`
 and runs the same comparisons in headless Chromium (the default channel) or an
 installed Google Chrome. A loopback server exposes only the two built JavaScript
-packages and selected WASM files. Pixel transport, compilation, image decoding and
+packages and their WASM files. Pixel transport, compilation, image decoding and
 result serialization are outside the browser's scan timer. The report records the
 browser version and user agent. Native, Node and browser groups are separate
 evidence; desktop Chromium is not a mobile benchmark.

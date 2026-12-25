@@ -33,7 +33,7 @@ yourself:
 
 ```js
 // After
-import { scan } from "tapirscan/browser/medium";
+import { scan } from "tapirscan/browser";
 
 const blob = await (await fetch(url)).blob(); // or a File from <input type="file">
 const result = await scan(blob, { formats: ["EAN13", "Code128"] });
@@ -119,7 +119,7 @@ Quagga.stop();
 
 ```js
 // After
-import { Scanner } from "tapirscan/browser/medium";
+import { Scanner } from "tapirscan/browser";
 import { CameraScanner } from "tapirscan/camera";
 
 const video = document.querySelector("video");
@@ -283,8 +283,8 @@ scan the canvas, and add the offset in the same way.
 
 ## Bundle size and CSP
 
-Import a single-mode entry such as `tapirscan/browser/medium`; sizes are under
-[bundle one mode](BROWSER_DEPLOYMENT.md#bundle-one-mode). Sites with a Content
+The scanner adds one 3.2 MB WASM file, 1.3 MB compressed
+([what a build contains](BROWSER_DEPLOYMENT.md#what-a-build-contains)). Sites with a Content
 Security Policy need `'wasm-unsafe-eval'`; see
 [browser deployment](BROWSER_DEPLOYMENT.md).
 

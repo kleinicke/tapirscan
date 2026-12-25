@@ -7,7 +7,7 @@ description = "Round trips: encode with tapirscan-write, decode with the Tapirsc
 
 [dependencies]
 tapirscan-write = { path = "..", features = ["augment"] }
-tapirscan = { path = "../../bindings/rust", default-features = false, features = ["mode-medium", "mode-high"] }
+tapirscan = { path = "../../bindings/rust", default-features = false }
 
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }

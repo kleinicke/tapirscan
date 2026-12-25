@@ -21,32 +21,32 @@
       "import": "./dist/browser-low.js"
     },
     "./browser/low/worker": {
-      "types": "./dist/browser-worker-low.d.ts",
-      "import": "./dist/browser-worker-low.js"
+      "types": "./dist/browser-worker.d.ts",
+      "import": "./dist/browser-worker.js"
     },
     "./browser/medium": {
       "types": "./dist/browser-medium.d.ts",
       "import": "./dist/browser-medium.js"
     },
     "./browser/medium/worker": {
-      "types": "./dist/browser-worker-medium.d.ts",
-      "import": "./dist/browser-worker-medium.js"
+      "types": "./dist/browser-worker.d.ts",
+      "import": "./dist/browser-worker.js"
     },
     "./browser/high": {
       "types": "./dist/browser-high.d.ts",
       "import": "./dist/browser-high.js"
     },
     "./browser/high/worker": {
-      "types": "./dist/browser-worker-high.d.ts",
-      "import": "./dist/browser-worker-high.js"
+      "types": "./dist/browser-worker.d.ts",
+      "import": "./dist/browser-worker.js"
     },
     "./browser/very-high": {
       "types": "./dist/browser-high.d.ts",
       "import": "./dist/browser-high.js"
     },
     "./browser/very-high/worker": {
-      "types": "./dist/browser-worker-high.d.ts",
-      "import": "./dist/browser-worker-high.js"
+      "types": "./dist/browser-worker.d.ts",
+      "import": "./dist/browser-worker.js"
     },
     "./camera": {
       "types": "./dist/camera.d.ts",
@@ -64,7 +64,7 @@
       "types": "./dist/session.d.ts",
       "import": "./dist/session.js"
     },
-    "./wasm/low.wasm": "./wasm/low.wasm",
+    "./wasm/low.wasm": "./wasm/medium.wasm",
     "./wasm/medium.wasm": "./wasm/medium.wasm",
     "./wasm/high.wasm": "./wasm/medium.wasm",
     "./wasm/very-high.wasm": "./wasm/medium.wasm",
@@ -74,7 +74,6 @@
     "dist",
     "examples",
     "THIRD_PARTY_NOTICES.md",
-    "wasm/low.wasm",
     "wasm/medium.wasm",
     "wasm/write.wasm",
     "wasm/build.json"

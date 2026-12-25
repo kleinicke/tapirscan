@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile, mkdtemp, writeFile, rm } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   Scanner,
@@ -13,8 +13,6 @@ import {
   commonLinearFormats,
   gs1Formats,
 } from "../dist/index.js";
-const wasmFile = (mode) =>
-  basename(fileURLToPath(import.meta.resolve(`tapirscan/wasm/${mode}.wasm`)));
 const loadWasm = async (url) => {
   const b = await readFile(url);
   return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
@@ -261,7 +259,7 @@ test("WASM base directory composes with the advanced loader", async () => {
     },
   });
   scanner.dispose();
-  assert.deepEqual(loaded, [wasmFile("medium")]);
+  assert.deepEqual(loaded, ["medium.wasm"]);
 });
 
 test("UPC-A selection owns only one primary engine", async () => {
@@ -312,7 +310,7 @@ test("QR-only creation loads one complete engine", async () => {
     },
   });
   try {
-    assert.deepEqual(loaded, [wasmFile("medium")]);
+    assert.deepEqual(loaded, ["medium.wasm"]);
     assert.deepEqual(scanner.inspect(fixture().image).values, []);
     assert.deepEqual(scanner.inspect(fixture().image, { formats: "EAN13" }).values, [
       fixture().text,
@@ -460,7 +458,7 @@ test("supplement policy is opt-in, validated at creation and fixed for scans", a
     });
     try {
       assert.equal(scanner.eanAddOnPolicy, policy);
-      assert.deepEqual(loaded, [wasmFile("low")]);
+      assert.deepEqual(loaded, ["medium.wasm"]);
       assert.deepEqual(scanner.inspect(image).values, policy === "require" ? [] : [text]);
       assert.deepEqual(
         scanner.scan(image, { stopAfterFirst: true }).values,

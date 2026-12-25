@@ -9,16 +9,18 @@ The scanner's native ABI is unchanged.
   need the new last component, while its previous constructors remain.
 - High and Very High are one mode. Both names are still accepted, and results
   report High.
-- JavaScript: the package has two scanner WASM files, `low.wasm` and `medium.wasm`,
-  which also runs High. The imports `tapirscan/wasm/high.wasm` and `very-high.wasm`
-  lead to `medium.wasm`; if you copy WASM files to your own server, copy
-  `medium.wasm` for High.
+- JavaScript: the package has one scanner WASM file, `medium.wasm`, for every mode.
+  The import names of single modes, such as `tapirscan/browser/low` and
+  `tapirscan/wasm/low.wasm`, still work and load that file: 3.2 MB (1.3 MB with gzip)
+  instead of 2.0-2.7 MB (0.8-1.0 MB). If you copy files to your own server, copy
+  `medium.wasm`; in `dist/`, `browser.js` and `browser-worker.js` replace
+  `browser-very-high.js` and the workers of single modes.
 - JavaScript: the experimental Turbo presets are gone. Use `mode: "low"`.
 - The preview `ScanSession` is only in JavaScript, where nothing changes. In the other
   languages, keep the format and text of each accepted barcode in a set, or in a map
   to its quantity.
-- Rust: every build can scan in Low, and `mode-medium` adds Medium and High. The
-  other `mode-*` features are still accepted.
+- Rust: every build has all modes. The `mode-*` features are still accepted, without
+  effect.
 - Python: the API is new; see the next section.
 
 The [release notes](../CHANGELOG.md#unreleased) have the details.

@@ -154,7 +154,7 @@ export interface ScannerOptions {
   /** Optional EAN/UPC supplement policy, fixed at creation. */
   eanAddOnPolicy?: EanAddOnPolicy;
   formats?: FormatSelection;
-  /** Directory containing the packaged WASMs; relative to the page or worker in browsers. */
+  /** Directory containing the packaged WASM file; relative to the page or worker in browsers. */
   wasmBaseUrl?: string | URL;
   /** Advanced loader, receiving URLs resolved against wasmBaseUrl. */
   loadWasm?: (url: URL) => Promise<ArrayBuffer>;
@@ -178,13 +178,10 @@ interface WireResult {
   debug?: RawDiagnostics;
 }
 
-// medium.wasm also runs High; "very-high", the former fourth mode, means High.
-const modes: Record<Mode, { id: number; file: string }> = {
-  low: { id: 0, file: "low.wasm" },
-  medium: { id: 1, file: "medium.wasm" },
-  high: { id: 2, file: "medium.wasm" },
-  "very-high": { id: 2, file: "medium.wasm" },
-};
+// "very-high", the former fourth mode, means High.
+const modes: Record<Mode, number> = { low: 0, medium: 1, high: 2, "very-high": 2 };
+/** The scanner's WASM file, which has every mode. */
+const wasmFile = "medium.wasm";
 const addOnPolicies: Record<EanAddOnPolicy, number> = { ignore: 0, read: 1, require: 2 };
 
 function pixels(image: PixelImage): PreparedImage {
@@ -200,7 +197,7 @@ function pixels(image: PixelImage): PreparedImage {
 
 // The package's wasm/ directory. Bundlers (Turbopack, webpack, Vite) resolve
 // `new URL("literal", import.meta.url)` as a file and fail on a directory; browser
-// bundles load WASM through tapirscan/browser's static per-file URLs instead.
+// bundles load WASM through tapirscan/browser's static URL instead.
 // A module inlined into a blob: or data: worker cannot tell where the package is.
 function packagedWasm(): URL | undefined {
   const url = new URL(import.meta.url);
@@ -216,7 +213,7 @@ function relativeBase(): string {
   return location.protocol === "blob:" ? `${location.origin}/` : location.href;
 }
 
-// Bound retained WASM bytes across modes and custom URLs.
+// Bound retained WASM bytes across custom URLs.
 const wasmLoads = new Map<string, Promise<ArrayBuffer>>();
 function loadDefault(url: URL): Promise<ArrayBuffer> {
   const key = url.href;
@@ -242,7 +239,7 @@ async function readWasm(url: URL): Promise<ArrayBuffer> {
     return new Uint8Array(await fs.readFile(url)).buffer;
   }
   const response = await fetch(url);
-  if (!response.ok) throw new Error(`WASM load failed: ${String(response.status)}`);
+  if (!response.ok) throw new Error(`WASM load failed: ${String(response.status)} ${url.href}`);
   return response.arrayBuffer();
 }
 function wireResult(value: unknown): WireResult {
@@ -371,11 +368,10 @@ export class Scanner {
           : "wasmBaseUrl cannot be resolved here; use an absolute URL",
       );
     if (!base.pathname.endsWith("/")) base.pathname += "/";
-    const selected = modes[mode];
-    const bytes = await (options.loadWasm ?? loadDefault)(new URL(selected.file, base));
+    const bytes = await (options.loadWasm ?? loadDefault)(new URL(wasmFile, base));
     const host = await RustScannerSession.create(
       bytes,
-      selected.id,
+      modes[mode],
       maskFor(formats),
       addOnPolicies[addOnPolicy],
     );

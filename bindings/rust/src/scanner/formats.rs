@@ -2073,7 +2073,6 @@ mod finer_localization_tests {
     /// The first boxes hold only some of the low EAN-8 symbols beside each other, a finer one
     /// all of them.
     #[test]
-    #[cfg_attr(not(feature = "mode-medium"), ignore = "scans in Medium, the default")]
     fn a_row_of_labels_beside_a_small_read_one_reads() {
         let bits = "1010001011010111101111010110111010101001110111001010001001011100101";
         let places = [1000, 1148, 1296, 1444].map(|left| [left, 900]);
@@ -2146,7 +2145,6 @@ mod noisy_frame_tests {
     }
 
     #[test]
-    #[cfg_attr(not(feature = "mode-medium"), ignore = "scans in Medium")]
     fn a_large_symbol_reads_through_noise() {
         let mut pixels = vec![160; SIZE[0] * SIZE[1]];
         draw_tapirscan(&mut pixels, SIZE[0], [100, 20], 22, [90, 160]);

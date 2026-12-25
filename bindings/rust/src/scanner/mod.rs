@@ -26,10 +26,9 @@ pub enum Effort {
 }
 
 impl Effort {
-    /// Whether this is Medium. A constant in builds without it, which drops its passes.
     #[inline]
     pub(crate) const fn is_medium(self) -> bool {
-        cfg!(feature = "mode-medium") && matches!(self, Self::Medium)
+        matches!(self, Self::Medium)
     }
 
     pub(crate) const fn name(self) -> &'static str {

@@ -2,25 +2,24 @@
 
 Most users should use the [JavaScript package](https://github.com/kleinicke/tapirscan/blob/main/bindings/javascript/README.md), which
 wraps this adapter. This page is a reference for calling the WebAssembly module
-directly. `low.wasm` scans in Low and `medium.wasm` in Medium and High; neither has host imports. The
+directly. `medium.wasm` scans in every mode and has no host imports. The
 host copies pixels into the module's input buffer, then runs a synchronous scan.
-The adapter ABI (version 4) is separate from native ABI 8 of the C library, and
+The adapter ABI (version 5) is separate from native ABI 8 of the C library, and
 its status numbers differ from the C `tapirscan_status` values.
 
 ## Exports
 
-| Export                                                                | Purpose                                                                                                   |
-| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `tapirscan_abi_version()`                                             | Adapter ABI version (4)                                                                                   |
-| `tapirscan_mode()`                                                    | 0 for `low.wasm`, 1 for `medium.wasm`                                                                     |
-| `tapirscan_create(mode, formats_low, formats_high, addon)`            | Returns a scanner handle, or 0 for invalid options or a `mode` the module lacks (0 Low; 1 Medium, 2 High) |
-| `tapirscan_destroy(handle)`                                           | Releases the scanner                                                                                      |
-| `tapirscan_prepare(handle, width, height, channels, stride)`          | Describes the image and allocates its input buffer                                                        |
-| `tapirscan_input_ptr(handle)`, `tapirscan_input_len(handle)`          | Location and size of the input buffer                                                                     |
-| `tapirscan_prepare_rows(handle, width, height, channels, chunk_rows)` | Starts an image above 32 megapixels, delivered in chunks of packed rows                                   |
-| `tapirscan_push_rows(handle, count)`                                  | Adds the first `count` rows of the input buffer to such an image                                          |
-| `tapirscan_scan(handle, flags, formats_low, formats_high)`            | Scans the prepared image                                                                                  |
-| `tapirscan_output_ptr(handle)`, `tapirscan_output_len(handle)`        | Location and size of the UTF-8 JSON result                                                                |
+| Export                                                                | Purpose                                                                                 |
+| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `tapirscan_abi_version()`                                             | Adapter ABI version (5)                                                                 |
+| `tapirscan_create(mode, formats_low, formats_high, addon)`            | Returns a scanner handle, or 0 for invalid options; `mode` is 0 Low, 1 Medium or 2 High |
+| `tapirscan_destroy(handle)`                                           | Releases the scanner                                                                    |
+| `tapirscan_prepare(handle, width, height, channels, stride)`          | Describes the image and allocates its input buffer                                      |
+| `tapirscan_input_ptr(handle)`, `tapirscan_input_len(handle)`          | Location and size of the input buffer                                                   |
+| `tapirscan_prepare_rows(handle, width, height, channels, chunk_rows)` | Starts an image above 32 megapixels, delivered in chunks of packed rows                 |
+| `tapirscan_push_rows(handle, count)`                                  | Adds the first `count` rows of the input buffer to such an image                        |
+| `tapirscan_scan(handle, flags, formats_low, formats_high)`            | Scans the prepared image                                                                |
+| `tapirscan_output_ptr(handle)`, `tapirscan_output_len(handle)`        | Location and size of the UTF-8 JSON result                                              |
 
 The format mask is 64-bit and passed as two unsigned 32-bit halves: `formats_low`
 holds bits 0–31 and `formats_high` bits 32–63. `addon` is 0 Ignore, 1 Read or 2 Require. In

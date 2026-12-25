@@ -70,7 +70,7 @@ async function preparePage(page) {
       },
       video: document.querySelector("video"),
       camera: await import("/dist/camera.js"),
-      medium: await import("/dist/browser-medium.js"),
+      browser: await import("/dist/browser.js"),
       /** Resolve with the first scan result that `accept`s, or reject after `ms`. */
       until(register, accept, ms = 15000) {
         return new Promise((resolve, reject) => {
@@ -139,8 +139,8 @@ for (const [name, launch] of browsers) {
     test("scans a live stream and stops cleanly", async (context) => {
       if (skip) return context.skip(skip);
       const outcome = await page.evaluate(async () => {
-        const { camera, medium, video, log, until, live } = globalThis.t;
-        const scanner = new medium.Scanner({ formats: ["EAN13"] });
+        const { camera, browser, video, log, until, live } = globalThis.t;
+        const scanner = new browser.Scanner({ formats: ["EAN13"] });
         let onScan;
         const errors = [];
         const controller = new camera.CameraScanner(video, scanner, {
@@ -192,8 +192,8 @@ for (const [name, launch] of browsers) {
     test("releases a camera granted after stop", async (context) => {
       if (skip) return context.skip(skip);
       const outcome = await page.evaluate(async () => {
-        const { camera, medium, video, log, setDelay, live } = globalThis.t;
-        const scanner = new medium.Scanner();
+        const { camera, browser, video, log, setDelay, live } = globalThis.t;
+        const scanner = new browser.Scanner();
         const controller = new camera.CameraScanner(video, scanner);
         const before = log.streams.length;
         setDelay(300);
@@ -216,8 +216,8 @@ for (const [name, launch] of browsers) {
     test("switching cameras releases the old stream first", async (context) => {
       if (skip) return context.skip(skip);
       const outcome = await page.evaluate(async () => {
-        const { camera, medium, video, log, live } = globalThis.t;
-        const scanner = new medium.Scanner();
+        const { camera, browser, video, log, live } = globalThis.t;
+        const scanner = new browser.Scanner();
         const controller = new camera.CameraScanner(video, scanner);
         await controller.start();
         const first = log.streams.at(-1);
@@ -242,9 +242,9 @@ for (const [name, launch] of browsers) {
     test("a disposed scanner or ended camera stops scanning with onError", async (context) => {
       if (skip) return context.skip(skip);
       const outcome = await page.evaluate(async () => {
-        const { camera, medium, video, log, live } = globalThis.t;
+        const { camera, browser, video, log, live } = globalThis.t;
         const run = async (fail) => {
-          const scanner = new medium.Scanner();
+          const scanner = new browser.Scanner();
           const failed = new Promise((resolve) => {
             const controller = new camera.CameraScanner(video, scanner, {
               onError: (error) => resolve({ message: error.message, controller }),
@@ -314,8 +314,8 @@ for (const [name, launch] of browsers) {
     test("pauses while the page is hidden and resumes when shown", async (context) => {
       if (skip) return context.skip(skip);
       const outcome = await page.evaluate(async () => {
-        const { camera, medium, video, log, until, live, setVisibility } = globalThis.t;
-        const scanner = new medium.Scanner();
+        const { camera, browser, video, log, until, live, setVisibility } = globalThis.t;
+        const scanner = new browser.Scanner();
         let onScan;
         const controller = new camera.CameraScanner(video, scanner, {
           onScan: (result) => onScan?.(result),
@@ -345,8 +345,8 @@ for (const [name, launch] of browsers) {
     test("start rejects when the camera is refused, without leaving it running", async (context) => {
       if (skip) return context.skip(skip);
       const outcome = await page.evaluate(async () => {
-        const { camera, medium, video } = globalThis.t;
-        const scanner = new medium.Scanner();
+        const { camera, browser, video } = globalThis.t;
+        const scanner = new browser.Scanner();
         const saved = navigator.mediaDevices;
         Object.defineProperty(navigator, "mediaDevices", {
           configurable: true,
@@ -368,8 +368,8 @@ for (const [name, launch] of browsers) {
     test("start while hidden waits until the page is shown", async (context) => {
       if (skip) return context.skip(skip);
       const outcome = await page.evaluate(async () => {
-        const { camera, medium, video, log, live, setVisibility, waitFor } = globalThis.t;
-        const scanner = new medium.Scanner();
+        const { camera, browser, video, log, live, setVisibility, waitFor } = globalThis.t;
+        const scanner = new browser.Scanner();
         const controller = new camera.CameraScanner(video, scanner);
         const before = log.streams.length;
         Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
@@ -388,8 +388,8 @@ for (const [name, launch] of browsers) {
     test("pauseWhenHidden: false keeps the camera open", async (context) => {
       if (skip) return context.skip(skip);
       const outcome = await page.evaluate(async () => {
-        const { camera, medium, video, log, live, setVisibility } = globalThis.t;
-        const scanner = new medium.Scanner();
+        const { camera, browser, video, log, live, setVisibility } = globalThis.t;
+        const scanner = new browser.Scanner();
         const controller = new camera.CameraScanner(video, scanner, { pauseWhenHidden: false });
         await controller.start();
         setVisibility("hidden");
@@ -405,8 +405,8 @@ for (const [name, launch] of browsers) {
     test("a cancelled start whose camera request fails resolves false", async (context) => {
       if (skip) return context.skip(skip);
       const outcome = await page.evaluate(async () => {
-        const { camera, medium, video } = globalThis.t;
-        const scanner = new medium.Scanner();
+        const { camera, browser, video } = globalThis.t;
+        const scanner = new browser.Scanner();
         const saved = navigator.mediaDevices;
         Object.defineProperty(navigator, "mediaDevices", {
           configurable: true,
@@ -434,8 +434,8 @@ for (const [name, launch] of browsers) {
     test("an error in onScan is reported and scanning continues", async (context) => {
       if (skip) return context.skip(skip);
       const outcome = await page.evaluate(async () => {
-        const { camera, medium, video } = globalThis.t;
-        const scanner = new medium.Scanner();
+        const { camera, browser, video } = globalThis.t;
+        const scanner = new browser.Scanner();
         const reported = [];
         const onReported = (event) => {
           reported.push(event.error.message);
@@ -467,8 +467,8 @@ for (const [name, launch] of browsers) {
     test("onDetect reports a barcode once, after confirmations consecutive reads", async (context) => {
       if (skip) return context.skip(skip);
       const outcome = await page.evaluate(async () => {
-        const { camera, medium, video, sleep, waitFor } = globalThis.t;
-        const scanner = new medium.Scanner({ formats: ["EAN13"] });
+        const { camera, browser, video, sleep, waitFor } = globalThis.t;
+        const scanner = new browser.Scanner({ formats: ["EAN13"] });
         let reads = 0;
         let readsAtDetect = -1;
         const detected = [];
@@ -504,8 +504,8 @@ for (const [name, launch] of browsers) {
     test("scanInterval spaces scans apart", async (context) => {
       if (skip) return context.skip(skip);
       const gaps = await page.evaluate(async () => {
-        const { camera, medium, video, waitFor } = globalThis.t;
-        const scanner = new medium.Scanner({ formats: ["EAN13"] });
+        const { camera, browser, video, waitFor } = globalThis.t;
+        const scanner = new browser.Scanner({ formats: ["EAN13"] });
         const starts = [];
         const timed = {
           scan(source, options) {
@@ -537,8 +537,8 @@ for (const [name, launch] of browsers) {
     async function detectAround(hideScans, hideMs, detections) {
       return page.evaluate(
         async ([hideScans, hideMs, detections]) => {
-          const { camera, medium, video, waitFor } = globalThis.t;
-          const scanner = new medium.Scanner({ formats: ["EAN13"] });
+          const { camera, browser, video, waitFor } = globalThis.t;
+          const scanner = new browser.Scanner({ formats: ["EAN13"] });
           let clock = 0;
           let scans = 0;
           let hiding = false;
@@ -616,8 +616,8 @@ for (const [name, launch] of browsers) {
     test("onDetect ignores a barcode missing for 500 ms in fewer than three scans", async (context) => {
       if (skip) return context.skip(skip);
       const outcome = await page.evaluate(async () => {
-        const { camera, medium, video, waitFor } = globalThis.t;
-        const scanner = new medium.Scanner({ formats: ["EAN13"] });
+        const { camera, browser, video, waitFor } = globalThis.t;
+        const scanner = new browser.Scanner({ formats: ["EAN13"] });
         let clock = 0;
         let hide = 0;
         let readsAfter = 0;
@@ -670,8 +670,8 @@ for (const [name, launch] of browsers) {
     test("region scans part of the frame and keeps frame coordinates", async (context) => {
       if (skip) return context.skip(skip);
       const outcome = await page.evaluate(async () => {
-        const { camera, medium, video, until } = globalThis.t;
-        const scanner = new medium.Scanner({ formats: ["EAN13"] });
+        const { camera, browser, video, until } = globalThis.t;
+        const scanner = new browser.Scanner({ formats: ["EAN13"] });
         let size;
         /** The first `count` results, or the first with a barcode. */
         async function scanWith(region, count) {
@@ -724,8 +724,8 @@ for (const [name, launch] of browsers) {
     test("a tiny region scans at least 3×3 pixels, cropped once per frame", async (context) => {
       if (skip) return context.skip(skip);
       const outcome = await page.evaluate(async () => {
-        const { camera, medium, video, sleep, waitFor } = globalThis.t;
-        const scanner = new medium.Scanner();
+        const { camera, browser, video, sleep, waitFor } = globalThis.t;
+        const scanner = new browser.Scanner();
         const sizes = [];
         const recording = {
           scan(source, options) {
@@ -789,8 +789,8 @@ for (const [name, launch] of browsers) {
     test("constraints sizes replace the default; the camera choice belongs to start", async (context) => {
       if (skip) return context.skip(skip);
       const outcome = await page.evaluate(async () => {
-        const { camera, medium, video, log } = globalThis.t;
-        const scanner = new medium.Scanner();
+        const { camera, browser, video, log } = globalThis.t;
+        const scanner = new browser.Scanner();
         let rejected;
         try {
           new camera.CameraScanner(video, scanner, { constraints: { facingMode: "user" } });
@@ -815,8 +815,8 @@ for (const [name, launch] of browsers) {
     test("a start cancelled by another start resolves false", async (context) => {
       if (skip) return context.skip(skip);
       const outcome = await page.evaluate(async () => {
-        const { camera, medium, video, log, setDelay, live } = globalThis.t;
-        const scanner = new medium.Scanner();
+        const { camera, browser, video, log, setDelay, live } = globalThis.t;
+        const scanner = new browser.Scanner();
         const controller = new camera.CameraScanner(video, scanner);
         const before = log.streams.length;
         setDelay(200);
@@ -835,8 +835,8 @@ for (const [name, launch] of browsers) {
     test("a reopen waits for a camera request that is still pending", async (context) => {
       if (skip) return context.skip(skip);
       const outcome = await page.evaluate(async () => {
-        const { camera, medium, video, log, live, setVisibility, sleep, waitFor } = globalThis.t;
-        const scanner = new medium.Scanner();
+        const { camera, browser, video, log, live, setVisibility, sleep, waitFor } = globalThis.t;
+        const scanner = new browser.Scanner();
         const saved = navigator.mediaDevices;
         let pending = 0;
         let overlapped = 0;
@@ -929,8 +929,8 @@ for (const [name, launch] of browsers) {
     test("an error in onError is reported, not left unhandled", async (context) => {
       if (skip) return context.skip(skip);
       const outcome = await page.evaluate(async () => {
-        const { camera, medium, video, sleep, waitFor } = globalThis.t;
-        const scanner = new medium.Scanner();
+        const { camera, browser, video, sleep, waitFor } = globalThis.t;
+        const scanner = new browser.Scanner();
         const reported = [];
         const unhandled = [];
         const onReported = (event) => {
@@ -963,8 +963,8 @@ for (const [name, launch] of browsers) {
     test("a paused video pauses scanning; a replaced video source stops it", async (context) => {
       if (skip) return context.skip(skip);
       const outcome = await page.evaluate(async () => {
-        const { camera, medium, video, sleep, waitFor } = globalThis.t;
-        const scanner = new medium.Scanner();
+        const { camera, browser, video, sleep, waitFor } = globalThis.t;
+        const scanner = new browser.Scanner();
         let begun = 0;
         let running = 0;
         const counted = {
@@ -1010,8 +1010,8 @@ for (const [name, launch] of browsers) {
     test("without onError, a failure is reported to the global handler", async (context) => {
       if (skip) return context.skip(skip);
       const outcome = await page.evaluate(async () => {
-        const { camera, medium, video, sleep, waitFor } = globalThis.t;
-        const scanner = new medium.Scanner();
+        const { camera, browser, video, sleep, waitFor } = globalThis.t;
+        const scanner = new browser.Scanner();
         const reported = [];
         const onReported = (event) => {
           reported.push(event.error.message);
@@ -1033,8 +1033,8 @@ for (const [name, launch] of browsers) {
     test("a failed reopen after the page is shown calls onError", async (context) => {
       if (skip) return context.skip(skip);
       const outcome = await page.evaluate(async () => {
-        const { camera, medium, video, setVisibility } = globalThis.t;
-        const scanner = new medium.Scanner();
+        const { camera, browser, video, setVisibility } = globalThis.t;
+        const scanner = new browser.Scanner();
         const errors = [];
         let failed;
         const reported = new Promise((resolve) => (failed = resolve));
@@ -1325,8 +1325,8 @@ for (const [name, launch] of browsers) {
     test("setTorch applies the torch when the camera has one; cameras() lists video inputs", async (context) => {
       if (skip) return context.skip(skip);
       const outcome = await page.evaluate(async () => {
-        const { camera, medium, video } = globalThis.t;
-        const scanner = new medium.Scanner();
+        const { camera, browser, video } = globalThis.t;
+        const scanner = new browser.Scanner();
         const controller = new camera.CameraScanner(video, scanner);
         await controller.start();
         const track = controller.track;
@@ -1354,11 +1354,11 @@ for (const [name, launch] of browsers) {
     test("start rejects without requestVideoFrameCallback", async (context) => {
       if (skip) return context.skip(skip);
       const message = await page.evaluate(async () => {
-        const { camera, medium, video } = globalThis.t;
+        const { camera, browser, video } = globalThis.t;
         const prototype = HTMLVideoElement.prototype;
         const saved = Object.getOwnPropertyDescriptor(prototype, "requestVideoFrameCallback");
         delete prototype.requestVideoFrameCallback;
-        const scanner = new medium.Scanner();
+        const scanner = new browser.Scanner();
         const controller = new camera.CameraScanner(video, scanner);
         const error = await controller.start().catch((cause) => cause.message);
         Object.defineProperty(prototype, "requestVideoFrameCallback", saved);
@@ -1392,11 +1392,11 @@ for (const [name, launch] of browsers) {
       test("opens Chrome's fake camera with the default constraints", async (context) => {
         if (skip) return context.skip(skip);
         const outcome = await page.evaluate(async () => {
-          const { camera, medium, video } = globalThis.t;
+          const { camera, browser, video } = globalThis.t;
           const saved = navigator.mediaDevices;
           // Removing the page's override exposes the browser's own camera access.
           delete navigator.mediaDevices;
-          const scanner = new medium.Scanner();
+          const scanner = new browser.Scanner();
           let frames = 0;
           let resolveFrames;
           const scanned = new Promise((resolve) => (resolveFrames = resolve));

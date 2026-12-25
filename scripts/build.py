@@ -1,6 +1,5 @@
-"""The repository root, compiled modes and toolchain that the build scripts share."""
+"""The repository root and toolchain that the build scripts share."""
 
-import json
 import re
 import subprocess
 from pathlib import Path
@@ -8,10 +7,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 # Where the Python package looks for its libraries, also in a source checkout.
 PYTHON_NATIVE = ROOT / "bindings/python/src/tapirscan/_native"
-# The compiled engines; High runs Medium's (bindings/rust/src/copies.rs).
-MODES = tuple(
-    json.loads((ROOT / "config/modes.json").read_text(encoding="utf-8"))["modes"]
-)
 
 
 def rust_toolchain() -> str:

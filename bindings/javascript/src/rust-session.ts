@@ -30,7 +30,6 @@ const chunkBytes = 4 * 1024 * 1024;
 interface RustExports extends WebAssembly.Exports {
   memory: WebAssembly.Memory;
   tapirscan_abi_version: () => number;
-  tapirscan_mode: () => number;
   tapirscan_create: (
     mode: number,
     formatsLow: number,
@@ -67,7 +66,6 @@ interface RustExports extends WebAssembly.Exports {
 
 const exportNames = [
   "tapirscan_abi_version",
-  "tapirscan_mode",
   "tapirscan_create",
   "tapirscan_destroy",
   "tapirscan_prepare",
@@ -117,11 +115,11 @@ function open(instance: WebAssembly.Instance, settings: Settings): [RustExports,
   for (const name of exportNames)
     if (typeof exports[name] !== "function")
       throw new ScannerError("abi_shape", `Missing WASM export: ${name}`);
-  if (exports.tapirscan_abi_version() !== 4)
-    throw new ScannerError("abi_version", "Unsupported scanner ABI");
-  // medium.wasm (1) also runs High (2).
-  if (exports.tapirscan_mode() !== Math.min(mode, 1))
-    throw new ScannerError("abi_mode", "Scanner WASM mode does not match the requested mode");
+  if (exports.tapirscan_abi_version() !== 5)
+    throw new ScannerError(
+      "abi_version",
+      "The WASM file is from another Tapirscan version: use the medium.wasm of this package",
+    );
   const handle = exports.tapirscan_create(mode, ...splitMask(formats), addOnPolicy);
   if (!handle) throw new ScannerError("capacity", "Could not create scanner session");
   return [exports, handle];
