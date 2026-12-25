@@ -32,8 +32,8 @@ const FEW_PIXELS: f32 = 800.;
 /// What the bars of a symbol can be.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Kind {
-    /// Tall and short bars, two or three tall ones of five.
-    Two { postnet: bool, planet: bool },
+    /// Tall and short bars, so many tall ones of five.
+    Two { tall: u32 },
     /// Characters of two ascenders and two descenders, between a start and a stop bar or not.
     Royal { framed: bool },
     /// Every bar for itself.
@@ -129,15 +129,8 @@ impl Kind {
             })
         };
         match self {
-            Self::Two { postnet, planet } => {
-                let tall = |n: u32| (0..32_u16).filter(move |c| c.count_ones() == n);
-                let mut choices: Vec<u16> = Vec::new();
-                if postnet {
-                    choices.extend(tall(2));
-                }
-                if planet {
-                    choices.extend(tall(3));
-                }
+            Self::Two { tall } => {
+                let choices = (0..32).filter(|c: &u16| c.count_ones() == tall).collect();
                 let mut groups = vec![single(0, 1), single(bars - 1, 1)];
                 groups.extend(parts(1, 5, choices));
                 groups
@@ -671,6 +664,8 @@ impl<'a> Symbol<'a> {
 /// The bars that `starts` become when they are fitted to the pixels of `band`, of the fits
 /// that are sure the one that leaves the least.
 pub(super) fn row(frame: &Frame<'_>, band: Band, starts: &[Start]) -> Option<Row> {
+    /// The best fits to few pixels that go on with more.
+    const BEST: usize = 4;
     if starts.is_empty() {
         return None;
     }
@@ -678,7 +673,9 @@ pub(super) fn row(frame: &Frame<'_>, band: Band, starts: &[Start]) -> Option<Row
     let likely = starts
         .iter()
         .filter_map(|start| Symbol::likely(&few, start));
-    let symbols: Vec<Symbol> = likely.collect();
+    let mut symbols: Vec<Symbol> = likely.collect();
+    symbols.sort_by(|a, b| a.noise.total_cmp(&b.noise));
+    symbols.truncate(BEST);
     let patch = (!symbols.is_empty()).then(|| Patch::new(frame, band, PIXELS))?;
     let fits = symbols.into_iter().filter_map(|symbol| symbol.sure(&patch));
     fits.min_by(|a, b| a.noise.total_cmp(&b.noise))?.row()
@@ -701,11 +698,7 @@ mod tests {
         // The start bar has an upper part alone, the stop bar both.
         assert_eq!(choices(framed, 6, 0), [vec![1], pairs.clone(), vec![0, 1]]);
         assert_eq!(choices(framed, 6, 1), [vec![0, 1], pairs, vec![1]]);
-        let planet = Kind::Two {
-            postnet: false,
-            planet: true,
-        };
-        let tall = &choices(planet, 7, 0)[1];
+        let tall = &choices(Kind::Two { tall: 3 }, 7, 0)[1];
         assert_eq!(tall.len(), 10);
         assert!(tall.iter().all(|choice| choice.count_ones() == 3));
         assert_eq!(choices(Kind::Free, 7, 0).concat().len(), 8 + 8 + 2);
@@ -719,7 +712,14 @@ mod tests {
         let (gray, width, height) = render_on_paper(&bars, 1.5, 4., 2);
         let frames = Frame::copies(gray.into(), [width, height]);
         let band = bands::find(&frames, [1, 0]).0[0];
-        let starts = starts::find(&frames[0], &band, &[(Kind::Free, vec![67])], false, 4);
+        let starts = starts::find(
+            &frames[0],
+            &band,
+            &[(Kind::Free, vec![67])],
+            false,
+            false,
+            4,
+        );
         let [few, more] = [FEW_PIXELS, PIXELS].map(|n| Patch::new(&frames[0], band, n));
         assert!(more.pixels.len() > 2 * few.pixels.len());
         let fits = starts

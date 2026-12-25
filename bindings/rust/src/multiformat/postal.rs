@@ -329,16 +329,7 @@ mod tests {
     fn each_format_reads_only_when_selected() {
         let symbols = [
             (KIX, KIX_DUMP, "2500GG30250"),
-            // zint --dump --barcode=AUSPOST -d 39987520
-            (
-                AUSTRALIA_POST,
-                [
-                    "8A AA 22 02 88 A0 88 8A 22 0",
-                    "AA AA AA AA AA AA AA AA AA 8",
-                    "08 82 22 A8 2A A0 A2 02 28 0",
-                ],
-                "1139987520",
-            ),
+            (AUSTRALIA_POST, AUSPOST_DUMP, "1139987520"),
         ];
         for (bit, dump, text) in symbols {
             let (gray, width, height) = render(&zint_bars(dump), 3., 12., 0);
@@ -354,6 +345,30 @@ mod tests {
         "AA AA AA AA AA AA AA AA AA AA AA",
         "28 A0 0A 0A 88 88 82 0A 28 A0 0A",
     ];
+
+    // zint --dump --barcode=AUSPOST -d 39987520
+    const AUSPOST_DUMP: [&str; 3] = [
+        "8A AA 22 02 88 A0 88 8A 22 0",
+        "AA AA AA AA AA AA AA AA AA 8",
+        "08 82 22 A8 2A A0 A2 02 28 0",
+    ];
+
+    #[test]
+    fn blurred_symbols_read_whatever_else_is_selected() {
+        // Pixels to a module, degrees and blur.
+        let symbols = [
+            (AUSTRALIA_POST, AUSPOST_DUMP, "1139987520", (1., 5., 0)),
+            (AUSTRALIA_POST, AUSPOST_DUMP, "1139987520", (1.1, 8., 3)),
+            (POSTNET, POSTNET_DUMP, "123455", (1.2, 0., 3)),
+            (POSTNET, POSTNET_DUMP, "123455", (1.3, 2., 3)),
+        ];
+        for (bit, dump, text, (module, degrees, blur)) in symbols {
+            let (gray, w, h) = render_on_paper(&zint_bars(dump), module, degrees, blur);
+            for selected in [bit, MASK] {
+                assert_eq!(scan(&gray, w, h, 1, selected), [text], "{module}");
+            }
+        }
+    }
 
     #[test]
     fn narrow_symbols_below_print_read() {

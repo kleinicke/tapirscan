@@ -14,61 +14,40 @@ use crate::multiformat::numeric::{f32_usize, f64_f32, usize_f32};
 use bands::{Band, Frame};
 use fit::Kind;
 use std::borrow::Cow;
+use std::ops::RangeInclusive;
 
-/// The kinds of symbols of the formats in `mask` and their numbers of bars.
-fn shapes(mask: u64) -> Vec<(Kind, Vec<usize>)> {
-    let mut shapes = Vec::new();
-    let [postnet, planet] = [POSTNET, PLANET].map(|f| mask & f != 0);
-    if postnet || planet {
-        let mut bars = Vec::new();
-        if postnet {
-            bars.extend([32, 52, 62]);
-        }
-        if planet {
-            bars.extend([62, 72]);
-        }
-        bars.dedup();
-        shapes.push((Kind::Two { postnet, planet }, bars));
-    }
-    if mask & RM4SCC != 0 {
+/// A kind of symbols and the numbers of bars that they can have.
+type Shape = (Kind, Vec<usize>);
+
+/// The shapes of the formats in `mask`: free bars get one for each number of bars.
+fn shapes(mask: u64) -> Vec<Shape> {
+    let characters = |edges: usize, count: RangeInclusive<usize>| -> Vec<usize> {
+        count.map(|c| 4 * c + edges).collect()
+    };
+    let shapes = [
+        (POSTNET, Kind::Two { tall: 2 }, vec![32, 52, 62]),
+        (PLANET, Kind::Two { tall: 3 }, vec![62, 72]),
         // The shortest postcodes and a check character.
-        shapes.push((
-            Kind::Royal { framed: true },
-            (6..=21).map(|c| 4 * c + 2).collect(),
-        ));
-    }
-    if mask & KIX != 0 {
-        shapes.push((
-            Kind::Royal { framed: false },
-            (7..=18).map(|c| 4 * c).collect(),
-        ));
-    }
-    let mut free = Vec::new();
-    for (format, bars) in [
-        (AUSTRALIA_POST, &[37, 52, 67][..]),
-        (JAPAN_POST, &[67]),
-        (INTELLIGENT_MAIL, &[65]),
-        (MAILMARK, &[66, 78]),
-    ] {
-        if mask & format != 0 {
-            free.extend(bars);
-        }
-    }
-    free.sort_unstable();
-    free.dedup();
-    if !free.is_empty() {
-        shapes.push((Kind::Free, free));
-    }
-    shapes
+        (RM4SCC, Kind::Royal { framed: true }, characters(2, 6..=21)),
+        (KIX, Kind::Royal { framed: false }, characters(0, 7..=18)),
+        (AUSTRALIA_POST, Kind::Free, vec![37]),
+        (AUSTRALIA_POST, Kind::Free, vec![52]),
+        (INTELLIGENT_MAIL, Kind::Free, vec![65]),
+        (MAILMARK, Kind::Free, vec![66]),
+        (AUSTRALIA_POST | JAPAN_POST, Kind::Free, vec![67]),
+        (MAILMARK, Kind::Free, vec![78]),
+    ];
+    let shapes = shapes.into_iter().filter(|shape| mask & shape.0 != 0);
+    shapes.map(|(_, kind, bars)| (kind, bars)).collect()
 }
 
 /// The strongest bands searched in a frame, and in a box around light bars or a shadow.
 pub(crate) const BANDS: [usize; 2] = [bands::PIECES, 4];
 
 /// The most evenly striped bands that are also tried as symbols seen at an angle.
-const SLANTED: usize = 4;
+const SLANTED: usize = 6;
 
-/// Ways to lay bars into a band that are worth a fit.
+/// Ways to lay the bars of a shape into a band that are worth a fit.
 const STARTS: usize = 4;
 
 /// How a row was looked for: in the picture as it is, as a symbol seen at an angle, or with the
@@ -93,20 +72,20 @@ pub(crate) fn read(
     let frames = Frame::copies(light, size);
     let (bands, [dark, light]) = bands::find(&frames, [most, bands::LIGHT_PIECES]);
     let frame = &frames[0];
-    let whole = shapes(mask);
-    let read =
-        |band, two, look| fit(frame, band, &whole, two, STARTS).filter(|row| readable(row, look));
-    let plain = |band, two| read(band, two, Look::Plain);
-    let rows = bands.iter().filter_map(|&band| row(band, plain));
-    let mut found: Vec<Row> = rows.collect();
+    let wanted = shapes(mask);
+    let read = |band, slanted, look| {
+        row(frame, band, &wanted, slanted, STARTS, |row| {
+            readable(row, look)
+        })
+    };
+    let rows = bands.iter();
+    let mut found: Vec<Row> = rows
+        .filter_map(|&band| read(band, false, Look::Plain))
+        .collect();
     if found.is_empty() {
         // A second look, as symbols seen at an angle.
-        let slanted = |band, two| {
-            let band = starts::slanted(frame, &band, &whole, two)?;
-            read(band, two, Look::Slanted)
-        };
         let rows = evenest(frame, bands).take(SLANTED);
-        found = rows.filter_map(|band| row(band, slanted)).collect();
+        found.extend(rows.filter_map(|band| read(band, true, Look::Slanted)));
         // Bars that a shadow crosses, in even light. That hides what covers the end of a
         // symbol, and KIX has no check that would tell.
         let mask = mask & !KIX;
@@ -127,16 +106,24 @@ fn evenest(frame: &Frame<'_>, bands: Vec<Band>) -> impl Iterator<Item = Band> {
     rated.into_iter().map(|(_, band)| band)
 }
 
-/// The bars of one of the `shapes` in a band, after a fit of the `most` best ways to lay them.
-fn fit(
+/// The bars of one of the `shapes` in a band that `readable` accepts, after a fit of the `most`
+/// best ways to lay each of them, `slanted` as they lie if they are seen at an angle.
+fn row(
     frame: &Frame<'_>,
     band: Band,
-    shapes: &[(Kind, Vec<usize>)],
-    two: bool,
+    shapes: &[Shape],
+    slanted: bool,
     most: usize,
+    readable: impl Fn(&Row) -> bool,
 ) -> Option<Row> {
-    let starts = starts::find(frame, &band, shapes, two, most);
-    fit::row(frame, band, &starts)
+    // Short bars of two kinds reach one side only, which may lie above.
+    let whole = band.whole();
+    [(band, false), (whole, true), (whole.turned(), true)]
+        .into_iter()
+        .find_map(|(band, two)| {
+            let starts = starts::find(frame, &band, shapes, two, slanted, most);
+            fit::row(frame, band, &starts).filter(&readable)
+        })
 }
 
 /// The row that `readable` accepts around the most evenly striped of the `pieces` with uneven
@@ -144,7 +131,7 @@ fn fit(
 fn level_row(
     frames: &[Frame<'_>],
     pieces: &[Piece],
-    shapes: &[(Kind, Vec<usize>)],
+    shapes: &[Shape],
     readable: impl Fn(&Row) -> bool,
 ) -> Option<Row> {
     let [frame, half, ..] = frames else {
@@ -177,17 +164,19 @@ fn level_row(
         gains.differ((centre, band.axis), [length, band.height])
     });
     let frame = &copies[0];
-    // One fit each keeps the work on bars that cannot be read small.
-    let read = |band: Band, two: bool| {
-        let slanted = || {
-            let band = starts::slanted(frame, &band, shapes, two)?;
-            fit(frame, band, shapes, two, 1)
-        };
-        let row = fit(frame, band, shapes, two, 1).or_else(slanted)?;
-        let polygon = row.polygon.map(shifted);
-        Some(Row { polygon, ..row }).filter(&readable)
+    let band = evenest(frame, bands).next()?;
+    let placed = |row: &Row| Row {
+        polygon: row.polygon.map(shifted),
+        ..row.clone()
     };
-    row(evenest(frame, bands).next()?, read)
+    // One way each: more of them also read more symbols wrongly whose end is covered.
+    let read = |slanted| {
+        row(frame, band, shapes, slanted, 1, |row| {
+            readable(&placed(row))
+        })
+    };
+    let found = [false, true].into_iter().find_map(read)?;
+    Some(placed(&found))
 }
 
 /// The centre and the axis of a piece, and its length and width.
@@ -207,15 +196,6 @@ fn around(
     let from = |k: usize| f32_usize((centre[k] - reach[k]).max(0.));
     let to = |k: usize, side: usize| f32_usize(centre[k] + reach[k]).min(side);
     [from(0), from(1), to(0, frame.width), to(1, frame.height)]
-}
-
-/// What `read` finds in a band, for two kinds of bars or for four.
-fn row(band: Band, read: impl Fn(Band, bool) -> Option<Row>) -> Option<Row> {
-    // Short bars of two kinds reach one side only, which may lie above.
-    let whole = band.whole();
-    [(band, false), (whole, true), (whole.turned(), true)]
-        .into_iter()
-        .find_map(|(band, two)| read(band, two))
 }
 
 /// Boxes around the most evenly striped of the light `pieces`, with room for the ends of the

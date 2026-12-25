@@ -1,6 +1,7 @@
 //! Where the bars of a symbol may lie in a band: every number of bars laid between the ends
 //! of the band with a little play, and drawn along strips of it with the bars that fit best.
 //! A drawing costs no more than a few lookups for each bar, so all of them can be tried.
+use super::Shape;
 use super::bands::{Band, Frame};
 use super::fit::{Group, Kind};
 use crate::multiformat::blur::{System, bell, dot, interpolate, phi};
@@ -16,7 +17,7 @@ const ACROSS: usize = 4;
 /// Bars apart from which two no longer overlap.
 const LAGS: usize = 4;
 /// Most choices of one half of a group: two or three tall bars of five.
-const CHOICES: usize = 20;
+const CHOICES: usize = 10;
 /// Shares of the height of a band that show the upper part of the bars, what all of them
 /// cross and the lower part; two kinds of bars differ in the upper part alone.
 const STRIPS: [[f32; 2]; 3] = [[0.08, 0.3], [0.42, 0.58], [0.7, 0.92]];
@@ -152,9 +153,75 @@ impl Strips {
         (squares - dot(&fit, &met)) / usize_f32(dark.len()) / (self.full * self.full)
     }
 
-    /// The slant of the band with which its bars make the strongest wave of one of the
-    /// `pitches`.
-    fn slant(&self, band: &Band, pitches: &[f32]) -> f32 {
+    /// The `most` best ways to lay one of the `combs`, numbers of bars and their spacing, into
+    /// the band.
+    fn lay(&self, band: &Band, kind: Kind, combs: &[(usize, f32)], most: usize) -> Vec<Start> {
+        /// How far the outer bars may lie inside the ends of the band, and the bend of the
+        /// places between them, in pitches.
+        const INSIDE: [f32; 8] = [-0.8, -0.5, -0.2, 0.1, 0.4, 0.7, 1., 1.3];
+        const BEND: f32 = 0.3;
+        /// The ends that show which number of bars it is.
+        const SOME: [f32; 3] = [-0.5, 0.1, 0.7];
+        /// The best ends that are tried with bends.
+        const ENDS: usize = 10;
+        /// How far apart the bars of two ways are at least, in pitches.
+        const APART: f32 = 0.35;
+        /// Most that may be left of bars of four kinds and of two, in shares of the variation
+        /// inside the band. More only leads to fits that fail, but some symbols whose bars of
+        /// two kinds are merged leave more.
+        const MOST_LEFT: [f32; 2] = [0.9, 1.3];
+        /// How uneven the bars may be.
+        const MOST_UNEVEN: f32 = 0.1;
+        let half = band.length / 2.;
+        let draw = |comb: &Comb<'_>, inside: &[f32]| -> Vec<Start> {
+            let ends = inside
+                .iter()
+                .flat_map(|a| inside.iter().map(move |b| [a, b]));
+            let draw = |[a, b]: [&f32; 2]| {
+                let [first, end] = [a * comb.pitch - half, half - b * comb.pitch];
+                comb.draw([first, f32::midpoint(first, end), end])
+            };
+            let mut ways: Vec<Start> = ends.filter_map(draw).collect();
+            ways.sort_by(|a, b| a.noise.total_cmp(&b.noise));
+            ways
+        };
+        let even = combs
+            .iter()
+            .filter(|comb| self.uneven(comb.1) <= MOST_UNEVEN);
+        let combs = even.map(|&(bars, pitch)| Comb::new(self, band.height, kind, bars, pitch));
+        let rated = combs.filter_map(|comb| Some((draw(&comb, &SOME).first()?.noise, comb)));
+        let Some((_, comb)) = rated.min_by(|a, b| a.0.total_cmp(&b.0)) else {
+            return Vec::new();
+        };
+        let mut ways = draw(&comb, &INSIDE);
+        ways.truncate(ENDS);
+        // Not before, as the few ends that rate the combs leave more of blurred bars.
+        let limit = MOST_LEFT[usize::from(kind.two_state())] * self.within / self.count;
+        ways.retain(|way| way.noise < limit);
+        let bends = |way: &Start| {
+            let [first, middle, end] = way.places;
+            [-BEND, BEND].map(|bend| comb.draw([first, middle + bend * comb.pitch, end]))
+        };
+        let more: Vec<Start> = ways.iter().flat_map(bends).flatten().collect();
+        ways.extend(more);
+        ways.sort_by(|a, b| a.noise.total_cmp(&b.noise));
+        let mut best: Vec<Start> = Vec::new();
+        for mut way in ways {
+            way.places = way.places.map(|u| band.place(u));
+            let apart = |other: &Start| {
+                let mut places = way.places.iter().zip(other.places);
+                places.any(|(a, b)| (a - b).abs() > APART * comb.pitch)
+            };
+            if best.len() < most && best.iter().all(apart) {
+                best.push(way);
+            }
+        }
+        best
+    }
+
+    /// The band as a symbol with one of the `combs` fills it that is seen at an angle: with the
+    /// slant that makes the strongest wave of their bars.
+    fn slanted(&self, band: &Band, combs: &[(usize, f32)]) -> Option<Band> {
         /// Slants to each side, and how far they are apart.
         const SLANTS: usize = 16;
         const APART: f32 = 0.015;
@@ -172,7 +239,7 @@ impl Strips {
                 angles(pitch).map(f32::sin).collect(),
             ]
         };
-        let waves: Vec<[Vec<f32>; 2]> = pitches.iter().map(wave).collect();
+        let waves: Vec<[Vec<f32>; 2]> = combs.iter().map(|comb| wave(&comb.1)).collect();
         let strength = |slant: f32| {
             let band = Band { slant, ..*band };
             let even = |i: usize| {
@@ -189,9 +256,8 @@ impl Strips {
         };
         let slants = (0..=2 * SLANTS).map(|k| (usize_f32(k) - usize_f32(SLANTS)) * APART);
         let strengths = slants.map(|slant| (slant, strength(slant)));
-        strengths
-            .max_by(|a, b| a.1.total_cmp(&b.1))
-            .map_or(0., |best| best.0)
+        let (slant, _) = strengths.max_by(|a, b| a.1.total_cmp(&b.1))?;
+        (slant != 0.).then_some(Band { slant, ..*band })
     }
 }
 
@@ -362,10 +428,6 @@ impl<'a> Comb<'a> {
     /// The best bars at `places`, if they explain enough of what the strips show.
     fn draw(&self, places: [f32; 3]) -> Option<Start> {
         const ROUNDS: usize = 2;
-        /// Most that may be left of bars of four kinds and of two, in shares of the variation
-        /// inside the band. More only leads to fits that fail, but some symbols whose bars of
-        /// two kinds are merged leave more.
-        const MOST_LEFT: [f32; 2] = [0.9, 1.3];
         /// Least that the parts which some bars miss explain of the differences between the
         /// bars, as a share. Much other print has less, and fits to it only cost time.
         const LEAST_MET: f32 = 0.45;
@@ -389,12 +451,8 @@ impl<'a> Comb<'a> {
             light = self.light(&states, &under)?;
         }
         let mut halves = under.iter().step_by(2).zip(&states);
-        if halves.any(|(under, states)| met(under, states) < LEAST_MET) {
-            return None;
-        }
-        let Strips { within, count, .. } = *self.strips;
-        let most = MOST_LEFT[usize::from(self.kind.two_state())];
-        (light.noise * count < most * within).then_some(Start {
+        let differ = halves.all(|(under, states)| met(under, states) >= LEAST_MET);
+        differ.then_some(Start {
             kind: self.kind,
             places,
             blur: self.blur,
@@ -518,128 +576,42 @@ fn pitch(band: &Band, bars: usize) -> Option<f32> {
     (pitch >= MIN_PITCH && PITCHES.contains(&(pitch / band.height))).then_some(pitch)
 }
 
-/// The band as a symbol seen at an angle fills it, if that makes its bars more even.
-pub(super) fn slanted(
-    frame: &Frame<'_>,
-    band: &Band,
-    shapes: &[(Kind, Vec<usize>)],
-    two: bool,
-) -> Option<Band> {
-    let shapes = shapes.iter().filter(|shape| shape.0.two_state() == two);
-    let mut bars: Vec<usize> = shapes.flat_map(|(_, bars)| bars.iter().copied()).collect();
-    bars.sort_unstable();
-    bars.dedup();
-    let pitches: Vec<f32> = bars.iter().filter_map(|&bars| pitch(band, bars)).collect();
-    if pitches.is_empty() {
-        return None;
-    }
-    let slant = Strips::new(frame, band, two)?.slant(band, &pitches);
-    (slant != 0.).then_some(Band { slant, ..*band })
-}
-
-/// The `most` best ways to lay symbols of `shapes`, kinds and numbers of bars, into a band.
+/// The `most` best ways to lay the bars of each of the `shapes` into a band, `slanted` as they
+/// lie if they are seen at an angle.
 pub(super) fn find(
     frame: &Frame<'_>,
     band: &Band,
-    shapes: &[(Kind, Vec<usize>)],
+    shapes: &[Shape],
     two: bool,
+    slanted: bool,
     most: usize,
 ) -> Vec<Start> {
-    /// How far the outer bars may lie inside the ends of the band, and the bend of the
-    /// places between them, in pitches.
-    const INSIDE: [f32; 8] = [-0.8, -0.5, -0.2, 0.1, 0.4, 0.7, 1., 1.3];
-    const BEND: f32 = 0.3;
-    /// The numbers of bars that are drawn with all of these ends, and the ends that show which
-    /// they are. Drawing all numbers reads no more.
-    const COMBS: usize = 4;
-    const SOME: [f32; 3] = [-0.5, 0.1, 0.7];
-    /// The best ends for each number of bars that are tried with bends.
-    const ENDS: usize = 10;
-    /// How far apart the bars of two starts are at least, in pitches.
-    const APART: f32 = 0.35;
-    /// How uneven the bars may be, and how much more so than those of the best pitch: times
-    /// and plus.
-    const MOST_UNEVEN: f32 = 0.1;
-    const CLOSE: [f32; 2] = [2.2, 0.01];
+    /// How much more a way may leave than the best one.
+    const WORSE: f32 = 2.;
     let shapes = shapes.iter().filter(|shape| shape.0.two_state() == two);
-    let mut found: Vec<Start> = Vec::new();
-    let Some(strips) = shapes
-        .clone()
-        .next()
-        .and_then(|_| Strips::new(frame, band, two))
-    else {
-        return found;
+    let any = shapes.clone().next();
+    let Some(strips) = any.and_then(|_| Strips::new(frame, band, two)) else {
+        return Vec::new();
     };
-    let combs: Vec<(Kind, usize, f32, f32)> = shapes
-        .flat_map(|(kind, bars)| bars.iter().map(|&bars| (*kind, bars)))
-        .filter_map(|(kind, bars)| Some((kind, bars, pitch(band, bars)?)))
-        .map(|(kind, bars, pitch)| (kind, bars, pitch, strips.uneven(pitch)))
-        .collect();
-    let least = combs
-        .iter()
-        .map(|comb| comb.3)
-        .fold(f32::INFINITY, f32::min);
-    if least > MOST_UNEVEN {
-        return found;
-    }
-    let limit = CLOSE[0] * least + CLOSE[1];
-    let combs = combs.iter().filter(|comb| comb.3 <= limit);
-    let combs =
-        combs.map(|&(kind, bars, pitch, _)| Comb::new(&strips, band.height, kind, bars, pitch));
-    let mut combs: Vec<Comb<'_>> = combs.collect();
-    let level = |comb: &Comb<'_>, inside: &[f32]| -> Vec<Start> {
-        let half = band.length / 2.;
-        let draw = |[a, b]: [f32; 2]| {
-            let [first, end] = [a * comb.pitch - half, half - b * comb.pitch];
-            comb.draw([first, f32::midpoint(first, end), end])
-        };
-        let ends = inside
+    let mut starts: Vec<Start> = Vec::new();
+    for (kind, bars) in shapes {
+        let combs = bars
             .iter()
-            .flat_map(|&a| inside.iter().map(move |&b| [a, b]));
-        ends.filter_map(draw).collect()
-    };
-    if combs.len() > COMBS {
-        let mut rated: Vec<(f32, Comb<'_>)> = Vec::with_capacity(combs.len());
-        for comb in combs {
-            let noise = level(&comb, &SOME).into_iter().map(|start| start.noise);
-            rated.push((noise.fold(f32::INFINITY, f32::min), comb));
+            .filter_map(|&bars| Some((bars, pitch(band, bars)?)));
+        let combs: Vec<(usize, f32)> = combs.collect();
+        if combs.is_empty() {
+            continue;
         }
-        rated.sort_by(|a, b| a.0.total_cmp(&b.0));
-        rated.truncate(COMBS);
-        combs = rated.into_iter().map(|(_, comb)| comb).collect();
-    }
-    for comb in combs {
-        let mut near = level(&comb, &INSIDE);
-        near.sort_by(|a, b| a.noise.total_cmp(&b.noise));
-        near.truncate(ENDS);
-        for start in &near {
-            let [first, middle, end] = start.places;
-            let bent = |bend: f32| comb.draw([first, middle + bend * comb.pitch, end]);
-            found.extend([-BEND, BEND].into_iter().filter_map(bent));
-        }
-        found.append(&mut near);
-    }
-    if band.slant != 0. {
-        for start in &mut found {
-            start.places = start.places.map(|u| band.place(u));
+        if !slanted {
+            starts.extend(strips.lay(band, *kind, &combs, most));
+        } else if let Some(band) = strips.slanted(band, &combs)
+            && let Some(strips) = Strips::new(frame, &band, two)
+        {
+            starts.extend(strips.lay(&band, *kind, &combs, most));
         }
     }
-    found.sort_by(|a, b| a.noise.total_cmp(&b.noise));
-    let mut best: Vec<Start> = Vec::new();
-    for start in found {
-        let bars = start.states[0].len();
-        let least = APART * band.length / usize_f32(bars);
-        let apart = |other: &Start| {
-            let places = start.places.iter().zip(other.places);
-            (other.kind, other.states[0].len()) != (start.kind, bars)
-                || places.into_iter().any(|(a, b)| (a - b).abs() > least)
-        };
-        if best.iter().all(apart) {
-            best.push(start);
-            if best.len() == most {
-                break;
-            }
-        }
-    }
-    best
+    let noises = starts.iter().map(|start| start.noise);
+    let least = noises.fold(f32::INFINITY, f32::min);
+    starts.retain(|start| start.noise <= WORSE * least);
+    starts
 }
