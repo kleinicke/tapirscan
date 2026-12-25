@@ -741,8 +741,8 @@ fn symbol_height(group: &[Row]) -> Option<(f32, f32)> {
     Some((ends.0.min(ends.1), ends.0.max(ends.1)))
 }
 
-/// Reads the rows of an upright crop, from both ends.
-fn read_rows(gray: &[u8], width: usize, height: usize) -> Vec<Detection> {
+/// Reads the rows of an upright crop, from right to left if `mirrored`.
+fn read_rows(gray: &[u8], width: usize, height: usize, mirrored: bool) -> Vec<Detection> {
     let mut results: Vec<Detection> = Vec::new();
     for threshold in 0..2 {
         let mut groups: Vec<Vec<Row>> = Vec::new();
@@ -756,42 +756,37 @@ fn read_rows(gray: &[u8], width: usize, height: usize) -> Vec<Detection> {
             if row.iter().all(|&value| value == row[0]) {
                 continue;
             }
-            if previous == row {
-                // The loop over both directions leaves the bits reversed.
-                bits.reverse();
-            } else {
+            if previous != row {
                 threshold_into(row, threshold, &mut bits);
-                previous = row;
-            }
-            for reversed in [false, true] {
-                if reversed {
+                if mirrored {
                     bits.reverse();
                 }
-                for mut r in read_row_reuse(
-                    &bits,
-                    row,
-                    reversed,
-                    usize_f32(y),
-                    &mut run_offsets,
-                    &mut refined_runs,
-                ) {
-                    if reversed {
-                        let x0 = usize_f32(width) - r.x1;
-                        r.x1 = usize_f32(width) - r.x0;
-                        r.x0 = x0;
-                    }
-                    let span = r.x1 - r.x0;
-                    if let Some(g) = groups.iter_mut().find(|g| {
-                        let p = &g[g.len() - 1];
-                        p.values.len() == r.values.len()
-                            && (p.x0 - r.x0).abs() < span * 0.15
-                            && (p.x1 - r.x1).abs() < span * 0.15
-                            && r.y - p.y < span * 0.2
-                    }) {
-                        g.push(r);
-                    } else {
-                        groups.push(vec![r]);
-                    }
+                previous = row;
+            }
+            for mut r in read_row_reuse(
+                &bits,
+                row,
+                mirrored,
+                usize_f32(y),
+                &mut run_offsets,
+                &mut refined_runs,
+            ) {
+                if mirrored {
+                    let x0 = usize_f32(width) - r.x1;
+                    r.x1 = usize_f32(width) - r.x0;
+                    r.x0 = x0;
+                }
+                let span = r.x1 - r.x0;
+                if let Some(g) = groups.iter_mut().find(|g| {
+                    let p = &g[g.len() - 1];
+                    p.values.len() == r.values.len()
+                        && (p.x0 - r.x0).abs() < span * 0.15
+                        && (p.x1 - r.x1).abs() < span * 0.15
+                        && r.y - p.y < span * 0.2
+                }) {
+                    g.push(r);
+                } else {
+                    groups.push(vec![r]);
                 }
             }
         }
@@ -887,7 +882,7 @@ fn read_proposal(
         pdf_localize::rectify(gray, w, h, level, scale)
     });
     for (pixels, width, height, mut t) in level.into_iter().chain([crop]) {
-        let mut found = read_rows(&pixels, width, height);
+        let mut found = read_rows(&pixels, width, height, reversed);
         if found.is_empty()
             && let Some(rereads) = &mut rereads
         {
@@ -1230,7 +1225,7 @@ mod tests {
     }
 
     #[test]
-    fn the_start_guard_tells_the_direction_in_which_codewords_are_matched() {
+    fn the_start_guard_tells_the_direction_in_which_a_symbol_is_read() {
         let [(mut sharp, w, h), (mut blurred, ..)] = [0.6, 2.].map(|blur| {
             let symbol = grid::tests::render(true, 3., blur);
             shown(&symbol, symbol.1 + 60, 60)
@@ -1239,13 +1234,16 @@ mod tests {
         for reversed in [false, true] {
             let place = pdf_localize::proposals(&sharp, w, h).0.swap_remove(0);
             assert_eq!(place.reversed, reversed);
-            let read = |reversed| {
-                let mut rereads = Rereads { left: 1, most: 1 };
-                let rereads = Some(&mut rereads);
-                read_proposal(&blurred, (w, h), place.quad, 1., reversed, rereads).unwrap()
-            };
-            assert_eq!(read(reversed)[0].text, grid::tests::TEXT);
-            assert!(read(!reversed).is_empty());
+            // Read by its bars and by template matching.
+            for pixels in [&sharp, &blurred] {
+                let read = |reversed| {
+                    let mut rereads = Rereads { left: 1, most: 1 };
+                    let rereads = Some(&mut rereads);
+                    read_proposal(pixels, (w, h), place.quad, 1., reversed, rereads).unwrap()
+                };
+                assert_eq!(read(reversed)[0].text, grid::tests::TEXT);
+                assert!(read(!reversed).is_empty());
+            }
             sharp.reverse();
             blurred.reverse();
         }
