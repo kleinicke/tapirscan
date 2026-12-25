@@ -395,6 +395,22 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_label_is_trimmed_evenly_and_a_cover_ends_at_any_space() {
+        for format in [Format::Matrix25, Format::Datalogic25] {
+            let mask = format as u64;
+            let symbol = runs("47110815", mask, 2., 0.2);
+            let inner = &symbol[1..symbol.len() - 1];
+            // Light runs beside the symbol, before dark ground.
+            let count = |left: f32, right: f32| {
+                let label = [&[30., 20., left], inner, &[right, 20., 30.]].concat();
+                decode(&label, false, mask).len()
+            };
+            assert_eq!(count(3., 4.), 1, "{format}");
+            assert_eq!(count(2., 4.8), 0, "{format}");
+        }
+    }
+
+    #[test]
     fn rejects_noise() {
         let mut state = 0x25_u32;
         for _ in 0..20_000 {

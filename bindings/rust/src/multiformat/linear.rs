@@ -474,7 +474,8 @@ pub fn checksum(d: &[u8]) -> bool {
 /// Whether the symbol in runs `start..end` has `min` light modules on both sides, or half a
 /// one where the runs end, or is an [`enclosed_symbol`].
 fn quiet(r: &[f32], start: usize, end: usize, module: f32, min: f32) -> bool {
-    quiet_sides(r, start, end, [module; 2], min) || enclosed_symbol(r, start, end, [module; 2], 0.)
+    quiet_sides(r, start, end, [module; 2], min)
+        || enclosed_symbol(r, start, end, [module; 2], [0.; 2])
 }
 /// The same without a trimmed label or a frame. The quiet zones are measured in their own
 /// module widths.
@@ -513,24 +514,37 @@ pub(crate) fn side_quiet(side: Outwards, module: f32, min: f32) -> bool {
     side[0] >= module * min || trimmed(side, module) || framed(side, module)
 }
 /// Whether the symbol in runs `start..end` is enclosed alike on both sides, with margins of
-/// at least `least`. The edge of a shadow over part of a symbol looks so on one side; the
-/// outer bars of a symbol cut short look like the lines of an uneven frame.
-fn enclosed_symbol(r: &[f32], start: usize, end: usize, module: [f32; 2], least: f32) -> bool {
+/// at least `least` on dark ground or in a frame. The edge of a shadow over part of a symbol
+/// looks so on one side; the outer bars of a symbol cut short look like the lines of an uneven
+/// frame.
+fn enclosed_symbol(r: &[f32], start: usize, end: usize, module: [f32; 2], least: [f32; 2]) -> bool {
     let (left, right) = (before(r, start), after(r, end));
     let alike = |i: usize| left[i].max(right[i]) <= left[i].min(right[i]) * FRAME_RATIO;
-    left[0].min(right[0]) >= least
-        && (trimmed(left, module[0]) && trimmed(right, module[1])
-            || framed(left, module[0]) && framed(right, module[1]) && alike(0) && alike(1))
+    let margin = left[0].min(right[0]);
+    margin >= least[0] && trimmed(left, module[0]) && trimmed(right, module[1])
+        || margin >= least[1]
+            && framed(left, module[0])
+            && framed(right, module[1])
+            && alike(0)
+            && alike(1)
 }
 /// Light modules, about as many as the widest spaces of two-width symbols, that before dark
 /// ground are a margin in any case.
 const TRIMMED_QUIET: f32 = 2.5;
-/// The least margin of an enclosed symbol whose start and stop patterns occur inside other
-/// symbols: wider than its spaces, up to [`TRIMMED_QUIET`]. A symbol covered at both ends by
-/// something dark also ends at a light run before dark ground, but at one of its spaces.
-fn beyond_spaces(r: &[f32], start: usize, end: usize, module: f32) -> f32 {
+/// The least margins, on dark ground and in a frame, of an enclosed symbol whose start and stop
+/// patterns occur inside other symbols: wider than its spaces, up to [`TRIMMED_QUIET`]. A symbol
+/// covered at both ends by something dark also ends at a light run before dark ground, but at
+/// one of its spaces. A label is trimmed about evenly, which tells enough of a long symbol,
+/// unless its spaces are all narrow, thus even, too.
+fn beyond_spaces(r: &[f32], start: usize, end: usize, module: f32) -> [f32; 2] {
     let spaces = r[start + 1..end].iter().step_by(2).copied();
-    (spaces.fold(0., f32::max) * 1.15).min(module * TRIMMED_QUIET)
+    let widest = spaces.fold(0., f32::max);
+    let wider = (widest * 1.15).min(module * TRIMMED_QUIET);
+    // Eight digits of ITF.
+    let long = widest > module * 1.4 && end - start >= 47;
+    let [left, right] = [before(r, start)[0], after(r, end)[0]];
+    let even = left.max(right) <= left.min(right) * FRAME_RATIO && long;
+    [if even { 0. } else { wider }, wider]
 }
 /// Whether both quiet zones of the symbol in runs `start..end` lie inside the runs,
 /// not cut by the image or crop edge, and are at least `modules` modules wide.
@@ -1354,7 +1368,7 @@ fn code39_with_gain(
                     .get(end)
                     .is_some_and(|&v| quiet(v, end + 1 == runs.len()));
             if out.is_empty()
-                || !(left && right || enclosed_symbol(runs, start_index, end, [module; 2], 0.))
+                || !(left && right || enclosed_symbol(runs, start_index, end, [module; 2], [0.; 2]))
             {
                 return None;
             }
@@ -1830,8 +1844,10 @@ fn msi(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
         let after = after(r, at + 3);
         let stop_quiet = r[s - 1] >= module * MSI_QUIET_MODULES
             && after[0] >= modules[1] * MSI_QUIET_MODULES
-            || side_quiet(after, modules[1], MSI_QUIET_MODULES)
-                && enclosed_symbol(r, s, at + 3, modules, beyond_spaces(r, s, at + 3, module));
+            || side_quiet(after, modules[1], MSI_QUIET_MODULES) && {
+                let [_, least] = beyond_spaces(r, s, at + 3, module);
+                enclosed_symbol(r, s, at + 3, modules, [least; 2])
+            };
         let quiet_enough = || match digits.len() {
             0 => false,
             1 => full_quiet_zones(r, s, at + 3, module, SHORT_QUIET_MODULES),
@@ -2789,8 +2805,11 @@ mod itf_tests {
             let reads = label([20., beyond, 5.], [5., beyond, 20.]);
             assert_eq!(reads.len(), 1);
             assert_eq!(reads[0].text, "12345678");
-            // A symbol covered on both sides ends at one of its spaces.
-            assert!(label([20., beyond, 2.], [2., beyond, 20.]).is_empty());
+            // A symbol covered on both sides ends at any of its spaces, a label trimmed closer
+            // has even margins.
+            assert!(label([20., beyond, 2.], [5., beyond, 20.]).is_empty());
+            let reads = label([20., beyond, 2.], [2., beyond, 20.]);
+            assert_eq!(reads.len(), usize::from(beyond > 5.));
         }
         // A shadow over the start leaves a dark run on one side only, and a narrow bar
         // beyond a short gap may belong to the symbol.
