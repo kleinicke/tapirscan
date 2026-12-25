@@ -959,6 +959,20 @@ fn c128_stop(r: &[f32], spread: bool) -> bool {
     let bias = (r[0] + r[2] + r[4] - r[1] - r[3] - r[5] - module) / 6.;
     (r[6] - bias - 2. * module).abs() <= module * 0.8
 }
+/// Whether a Code 128 symbol goes on at `runs`, outwards from its margin on, where a character
+/// looks like a start or stop: at one of its spaces, up to four modules wide, with more elements
+/// beyond.
+fn c128_goes_on<'a>(runs: impl Iterator<Item = &'a f32>, module: f32) -> bool {
+    let mut runs = runs.map(|run| run / module);
+    let beyond = runs.by_ref().next().is_some_and(|margin| margin < 4.5);
+    let mut elements = 0;
+    beyond
+        && runs.take(6).all(|run| {
+            elements += 1;
+            (0.5..=4.6).contains(&run)
+        })
+        && elements >= 4
+}
 fn code128(r: &[f32], s: usize, retain_failed: bool, limited: &mut bool) -> Option<Read> {
     let module = r[s..s + 6].iter().sum::<f32>() / 11.;
     // All start patterns begin with two modules, one and one.
@@ -966,6 +980,7 @@ fn code128(r: &[f32], s: usize, retain_failed: bool, limited: &mut bool) -> Opti
         || r[s] < module
         || r[s + 1].max(r[s + 2]) > module * 2.
         || (s != 1 && !side_quiet(before(r, s), module, 2.5))
+        || c128_goes_on(r[..s].iter().rev(), module)
     {
         return None;
     }
@@ -1016,6 +1031,7 @@ fn code128(r: &[f32], s: usize, retain_failed: bool, limited: &mut bool) -> Opti
         if v == 106 {
             if !c128_stop(&r[at..], edge_start || weak > 0)
                 || !quiet(r, s, at + 7, module, 2.5)
+                || c128_goes_on(r[at + 7..].iter(), r[at..at + 6].iter().sum::<f32>() / 11.)
                 || values.len() < 3
                 // Edge-matched characters rely on the check; keep them a minority.
                 || weak * 4 > values.len()

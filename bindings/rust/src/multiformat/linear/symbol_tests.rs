@@ -262,6 +262,21 @@ fn code128_edge_matching_tolerates_ink_spread() {
 }
 
 #[test]
+fn a_part_of_a_longer_code128_is_no_symbol() {
+    let symbol = code128_runs(&[104, 17, 18, 19, 20, 21], 2., 0.);
+    let reads = |left: &[f32], right: &[f32]| {
+        let runs = [left, &symbol[1..symbol.len() - 1], right].concat();
+        decode(&runs, false, CODE128).len()
+    };
+    let [clear, space] = [&[24.][..], &[6., 2., 4., 4., 8.]];
+    assert_eq!(reads(clear, space), 0);
+    assert_eq!(reads(&[8., 4., 4., 2., 6.], clear), 0);
+    // Other print beside the symbol, and a line in front of clear paper.
+    assert_eq!(reads(clear, &[6., 2., 14., 4., 8.]), 1);
+    assert_eq!(reads(clear, &[6., 2., 24.]), 1);
+}
+
+#[test]
 fn reads_symbols_trimmed_or_framed_close() {
     let digits = [104, 17, 18, 19, 20, 21];
     for (format, symbol) in [
