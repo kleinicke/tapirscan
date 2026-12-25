@@ -4,7 +4,7 @@ use crate::multiformat::{fast_profile, gray_ean};
 const WIDTH: usize = 1920;
 const HEIGHT: usize = 1080;
 
-fn frame(pixel: impl Fn(usize, usize) -> u8) -> Vec<u8> {
+fn frame(mut pixel: impl FnMut(usize, usize) -> u8) -> Vec<u8> {
     (0..WIDTH * HEIGHT)
         .map(|i| pixel(i % WIDTH, i / WIDTH))
         .collect()
@@ -233,4 +233,25 @@ fn texture_read_filter_falls_back_to_merged_detections() {
     drop_texture_reads(&mut reads, image(&data));
     assert_eq!(reads.len(), 1);
     assert_eq!(reads[0].polygon, symbol);
+}
+
+/// The rows and columns of a large frame lie up to 16 pixels apart, here at 8, 24, 40...
+#[test]
+fn equal_labels_above_each_other_are_all_read() {
+    /// Code 39 `-02532876`.
+    const BARS: &[u8] = b"1001011011010100101011011010100110110101011001010110110100110101011011001010101011001010110110100101101010100101101101011001101010100101101101";
+    let count = |parts: [std::ops::Range<usize>; 2]| {
+        let mut noise = 1_u32;
+        let data = frame(|x, y| {
+            let bar = x.checked_sub(300).and_then(|x| BARS.get(x / 3)) == Some(&b'1');
+            let dark = bar && parts.iter().any(|rows| rows.contains(&y));
+            noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let level = if dark { 20 } else { 230 };
+            level + (noise.to_be_bytes()[0] >> 4)
+        });
+        texts(&data, CODE39).len()
+    };
+    assert_eq!(count([200..350, 370..520]), 2);
+    // No line crosses this blank strip.
+    assert_eq!(count([202..346, 358..502]), 2);
 }

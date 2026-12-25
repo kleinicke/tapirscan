@@ -51,6 +51,20 @@ impl Group {
     }
 }
 
+/// The variance of the brightness across the bars of `group` on the line `cross`.
+fn variance(image: &[u8], width: usize, group: &Group, cross: f32) -> f32 {
+    const SAMPLES: u8 = 64;
+    let [sum, squares] = (0..SAMPLES).fold([0., 0.], |[sum, squares], i| {
+        let share = (f32::from(i) + 0.5) / f32::from(SAMPLES);
+        let along = group.lo + (group.hi - group.lo) * share;
+        let [x, y] = on_frame(group.vertical, [along.floor(), cross]).map(|v| f32_usize(v.round()));
+        let level = f32::from(image[y * width + x]);
+        [sum + level, squares + level * level]
+    });
+    let mean = sum / f32::from(SAMPLES);
+    squares / f32::from(SAMPLES) - mean * mean
+}
+
 /// `DataBar` symbols of several rows, put together from the lines of one direction.
 #[derive(Default)]
 struct Stacked {
@@ -206,8 +220,17 @@ pub(crate) fn read(
                     &mut regions.limited,
                 );
                 for (read, left, right) in reads {
-                    let span = [usize_f32(left), usize_f32(right)];
-                    add(&mut groups, read, span, vertical, cross, step, lines);
+                    let new = Group {
+                        vertical,
+                        read,
+                        lo: usize_f32(left),
+                        hi: usize_f32(right),
+                        top: cross,
+                        bottom: cross,
+                        support: 1,
+                        last_line: lines,
+                    };
+                    add(&mut groups, new, image, width, step);
                 }
             }
             cross += step;
@@ -219,50 +242,43 @@ pub(crate) fn read(
     reads
 }
 
-/// Join `read` on the line `cross` to the group of the same symbol, or start one.
-fn add(
-    groups: &mut Vec<Group>,
-    read: linear::Read,
-    [lo, hi]: [f32; 2],
-    vertical: bool,
-    cross: f32,
-    step: f32,
-    line: usize,
-) {
-    let slack = (hi - lo) * 0.25;
+/// Join the read of one line, `new`, to the group of the same symbol, or start one. A blank strip
+/// between the lines parts equal labels.
+fn add(groups: &mut Vec<Group>, new: Group, image: &[u8], width: usize, step: f32) {
+    /// Least share of the variance on the lines that read, on one between that shows the bars.
+    const FAINT: f32 = 0.1;
+    let slack = (new.hi - new.lo) * 0.25;
     let same = groups.iter_mut().find(|g| {
-        g.read.format == read.format
-            && g.read.decoded == read.decoded
-            && g.read.text == read.text
-            && g.read.reader_initialization == read.reader_initialization
-            && g.read.linked == read.linked
-            && g.vertical == vertical
-            && (g.lo - lo).abs() < slack
-            && (g.hi - hi).abs() < slack
-            && cross - g.bottom <= step * 3.
+        g.read.format == new.read.format
+            && g.read.decoded == new.read.decoded
+            && g.read.text == new.read.text
+            && g.read.reader_initialization == new.read.reader_initialization
+            && g.read.linked == new.read.linked
+            && g.vertical == new.vertical
+            && (g.lo - new.lo).abs() < slack
+            && (g.hi - new.hi).abs() < slack
+            && new.top - g.bottom <= step * 3.
+            && {
+                let least = variance(image, width, &new, new.top) * FAINT;
+                let between = 1..f32_usize(new.top - g.bottom).max(1);
+                between
+                    .map(|i| g.bottom + usize_f32(i))
+                    .all(|cross| variance(image, width, &new, cross) >= least)
+            }
     });
-    if let Some(g) = same {
-        // The first read keeps its start and stop letters.
-        if g.last_line != line {
-            g.support += 1;
-            g.last_line = line;
-            g.bottom = cross;
-            g.lo = g.lo.min(lo);
-            g.hi = g.hi.max(hi);
-            g.read.error = g.read.error.min(read.error);
-        }
+    let Some(g) = same else {
+        groups.push(new);
         return;
+    };
+    // The first read keeps its start and stop letters.
+    if g.last_line != new.last_line {
+        g.support += 1;
+        g.last_line = new.last_line;
+        g.bottom = new.bottom;
+        g.lo = g.lo.min(new.lo);
+        g.hi = g.hi.max(new.hi);
+        g.read.error = g.read.error.min(new.read.error);
     }
-    groups.push(Group {
-        vertical,
-        read,
-        lo,
-        hi,
-        top: cross,
-        bottom: cross,
-        support: 1,
-        last_line: line,
-    });
 }
 
 /// The symbols that enough lines agree on, strongest first.
@@ -313,4 +329,30 @@ fn detections(
         }
     }
     results
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::multiformat::formats::CODE39;
+
+    /// The lines lie seven rows apart, halfway between two rows.
+    #[test]
+    fn labels_part_wherever_the_lines_cross_them() {
+        /// `-02532876`.
+        const BARS: &[u8] = b"1001011011010100101011011010100110110101011001010110110100110101011011001010101011001010110110100101101010100101101101011001101010100101101101";
+        const SIZE: [usize; 2] = [480, 450];
+        for top in 20..27 {
+            let labels = [top..top + 60, top + 66..top + 126];
+            let pixel = |i: usize| {
+                let [x, y] = [i % SIZE[0], i / SIZE[0]];
+                let bar = x.checked_sub(20).and_then(|x| BARS.get(x / 3)) == Some(&b'1');
+                let is_dark = bar && labels.iter().any(|rows| rows.contains(&y));
+                if is_dark { 20 } else { 230 }
+            };
+            let image: Vec<u8> = (0..SIZE[0] * SIZE[1]).map(pixel).collect();
+            let reads = read(&image, SIZE, CODE39, &mut Regions::default());
+            assert_eq!(reads.len(), 2, "from row {top}");
+        }
+    }
 }
