@@ -245,7 +245,7 @@ public final class JniTest {
         check(!Tapirscan.parseContent("0109506000134352").isPresent(), "plain digits");
         byte[] digits = "21348075012255".getBytes(StandardCharsets.UTF_8);
         Rect border = new Barcode(digits, Format.ITF.bit(), new double[] {-3.5, -2, 6.5, -2, 6.5, 4, -3.5, 4}, 1,
-                null, null, -1, -1, 0, 0, null, -1, null, 0, -1).rect();
+                null, null, -1, -1, 0, 0, null, -1, null, 0, -1, null).rect();
         check(border.equals(new Rect(0, 0, 7, 4)), "rect at the border " + border);
         Barcode leitcode = new Barcode(digits, Format.ITF.bit(), new double[8], 1, null, null, -1, -1,
                 0, 0, null, -1, null, 0, -1, null);
