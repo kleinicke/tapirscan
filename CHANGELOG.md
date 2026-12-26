@@ -15,25 +15,25 @@ which were kept apart while the scanner was developed:
 
 | Format                             | Codes | 1.8.1 |   Now |
 | ---------------------------------- | ----: | ----: | ----: |
-| EAN and UPC                        | 1,323 | 1,053 | 1,286 |
-| Code 128                           |   670 |   460 |   630 |
-| Code 39, Code 93, Codabar, Code 11 |   959 |   697 |   907 |
+| EAN and UPC                        | 1,323 | 1,053 | 1,283 |
+| Code 128                           |   670 |   460 |   631 |
+| Code 39, Code 93, Codabar, Code 11 |   959 |   697 |   905 |
 | ITF and 2 of 5                     |   464 |   265 |   444 |
 | MSI Plessey, Telepen, Pharmacode   |   346 |   158 |   306 |
-| DataBar                            |   412 |   167 |   336 |
-| QR Code, Micro QR, rMQR            |   500 |   309 |   445 |
-| Data Matrix                        |   436 |   244 |   386 |
+| DataBar                            |   412 |   167 |   338 |
+| QR Code, Micro QR, rMQR            |   500 |   309 |   442 |
+| Data Matrix                        |   436 |   244 |   389 |
 | Aztec                              |   147 |    24 |   133 |
-| PDF417 and MicroPDF417             |   339 |   184 |   303 |
-| MaxiCode, DotCode, Han Xin         |   284 |   168 |   222 |
-| Postal codes                       |   671 |   375 |   591 |
-| **All**                            | 6,551 | 4,104 | 5,989 |
+| PDF417 and MicroPDF417             |   339 |   184 |   302 |
+| MaxiCode, DotCode, Han Xin         |   284 |   168 |   228 |
+| Postal codes                       |   671 |   375 |   621 |
+| **All**                            | 6,551 | 4,104 | 6,022 |
 
 - **Every mode** reads more codes that are small, blurred, tilted or low in contrast. Symbols are
   compared with a drawn, blurred copy of themselves instead of being cut into black and white first.
   Low, which reads fewer of them than Medium, also takes the strongest unread places this way.
 - **EAN and UPC** codes are read on bent or creased packages, under glare, behind plastic, in little
-  light and with one damaged digit: Medium reads 4,984 instead of 4,244 codes on 6,175 test
+  light and with one damaged digit: Medium reads 4,985 instead of 4,244 codes on 6,175 test
   photos.
 - **Light on dark**: every mode reads bar codes printed light on dark; Low did not read them at all.
   A light QR Code is also read beside a dark one.
@@ -88,16 +88,16 @@ Processor instructions for a picture, compared with 1.8.1 on 74 photos:
 
 | Formats           | Medium |   Low |
 | ----------------- | -----: | ----: |
-| All               |  −49 % | −33 % |
-| Retail            |  −59 % | −17 % |
-| Data Matrix alone |  −56 % | −37 % |
-| QR Code alone     |   −5 % |  +9 % |
-| Code 128 alone    |  +15 % |  −6 % |
+| All               |  −53 % | −37 % |
+| Retail            |  −62 % | −22 % |
+| Data Matrix alone |  −56 % | −36 % |
+| QR Code alone     |   −6 % | +10 % |
+| Code 128 alone    |   −7 % | −12 % |
 
-- With all formats, Medium takes about half the time or less for frames without a code, such as a
-  camera pointed at a wall, and a tenth or less if the frame has strong noise. With the retail
-  formats alone, a blank frame takes about as long as before, and a structured one, such as a wall,
-  40 % less.
+- With all formats, a frame without a code, such as a camera pointed at a wall, takes Medium a fifth to
+  two fifths of the work, and less than a tenth if there is noise in it. With the retail formats
+  alone, a blank frame takes as much as before and a wall about 40 % less. With Code 128 alone, a
+  wall takes half as much again, because blurred and faint labels are looked for longer.
 - Finely striped ground, such as cardboard, fabric or brushed metal, takes less work with all formats, and
   MicroPDF417 labels on it are read more often.
 - The time varies less between nearly equal images, such as frames turned by a fraction of a degree.
