@@ -484,6 +484,7 @@ class Code:
     """Format to write."""
     data: Payload
     """Text (encoded as UTF-8) or bytes to encode."""
+    _: KW_ONLY
     at: tuple[float, float] | None = None
     """Centre of the label in pixels; `scene` needs it, `random_scene` places a
     code without."""

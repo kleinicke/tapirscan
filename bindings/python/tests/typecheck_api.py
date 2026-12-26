@@ -142,6 +142,7 @@ def scene_consumer(truth: CodeTruth) -> None:
     drawn = random_scene(300, 200, [RandomCode("QRCode", "x")], seed=2**64 - 1)
     assert_type(drawn, RandomScene)
     assert_type(drawn.render().codes, tuple[CodeTruth, ...])
+    Code("QRCode", "x", (320, 240))  # type: ignore[call-arg]  # ty: ignore[too-many-positional-arguments]
     Code("QRCode", "x", random=1)  # type: ignore[call-arg]  # ty: ignore[unknown-argument]
     Code("QRCode", "x", occlude=1)  # type: ignore[call-arg]  # ty: ignore[unknown-argument]
     assert_type(truth.outline, tuple[tuple[float, float], ...])
