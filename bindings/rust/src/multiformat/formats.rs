@@ -39,7 +39,7 @@ pub const CODE32: u64 = 262_144;
 /// German pharmacy number: a Code 39 symbol reported as its 8- or 7-digit number.
 #[allow(dead_code, reason = "Hosts translate this format before scanning.")]
 pub const PZN: u64 = 524_288;
-/// MSI Plessey with a mod-10 check digit.
+/// MSI Plessey, digits as printed; a check digit is not verified.
 pub const MSI_PLESSEY: u64 = 1_048_576;
 /// Industrial 2 of 5 (Standard 2 of 5), bars-only, digits as printed.
 pub const INDUSTRIAL25: u64 = 2_097_152;

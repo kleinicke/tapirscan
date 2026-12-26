@@ -39,7 +39,7 @@ public enum Format: UInt64, CaseIterable, Sendable, CustomStringConvertible {
     case code32 = 262144
     /// German pharmacy number: a Code 39 symbol reported as its 8- or 7-digit number.
     case pzn = 524288
-    /// MSI Plessey with a mod-10 check digit.
+    /// MSI Plessey, digits as printed; a check digit is not verified.
     case msiPlessey = 1048576
     /// Industrial 2 of 5 (Standard 2 of 5), bars-only, digits as printed.
     case industrial25 = 2097152
@@ -188,7 +188,7 @@ public struct Formats: OptionSet, Sendable {
     public static let code32 = Formats(.code32)
     /// German pharmacy number: a Code 39 symbol reported as its 8- or 7-digit number.
     public static let pzn = Formats(.pzn)
-    /// MSI Plessey with a mod-10 check digit.
+    /// MSI Plessey, digits as printed; a check digit is not verified.
     public static let msiPlessey = Formats(.msiPlessey)
     /// Industrial 2 of 5 (Standard 2 of 5), bars-only, digits as printed.
     public static let industrial25 = Formats(.industrial25)

@@ -221,8 +221,8 @@ Effort is a mode, fixed when the scanner is created: in the browser import
 ## No result
 
 `@zxing/library` throws `NotFoundException` when nothing decodes. zxing-cpp and zxing-wasm return an
-empty list. Tapirscan returns empty `barcodes` and `values` and `best` is `undefined` / `None`. It
-throws only for invalid input or engine failure (`TypeError` / `ValueError`, `ScannerError`); delete
+empty list. Tapirscan returns empty `barcodes` and `values`, `best` is `undefined`, and in Python the
+result is false. It throws only for invalid input or engine failure (`TypeError` / `ValueError`, `ScannerError`); delete
 `NotFoundException` checks rather than translating them.
 
 ## Live camera (JavaScript)
@@ -309,7 +309,6 @@ zxing-cpp has no camera loop; with OpenCV, reuse one scanner for all frames, as 
 
 ## Generating barcodes
 
-Tapirscan only reads. `zxingcpp.write_barcode` / `create_barcode`, zxing-wasm's
-`writeBarcode` and `@zxing/library`'s writers have no equivalent; keep them for
-generation, or use a generator such as [segno](https://pypi.org/project/segno/)
-(Python) or [bwip-js](https://github.com/metafloor/bwip-js) (JavaScript).
+In place of `zxingcpp.write_barcode` / `create_barcode`, zxing-wasm's `writeBarcode` and
+`@zxing/library`'s writers, use `tapirscan.write` in Python and `tapirscan/write` in JavaScript:
+see [generating barcodes](GENERATING_BARCODES.md).

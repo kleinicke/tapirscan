@@ -110,10 +110,10 @@ tapirscan --formats 1D image.png
 | `COMPOSITE`                 | `GS1Composite`               | In `"all"`.                                                      |
 | `SQCODE`                    | none                         | Not supported.                                                   |
 
-Tapirscan also reads `DataMatrix`, `Aztec`, `MaxiCode`, `MicroQRCode`, `DataBarLimited`, and,
-only when named, `Code32`, `PZN`, `MSIPlessey`, `Industrial25`, `Pharmacode`, `Code39Extended`,
-`IATA25`, `Matrix25`, `Datalogic25`, `Telepen`, `TelepenNumeric`, `MicroPDF417`, `RMQRCode`, `HanXin`,
-`Code11`, `GS1Composite` and the [postal formats](FORMATS.md). Identifiers are case-sensitive. zbar-wasm
+Tapirscan also reads `DataMatrix`, `Aztec`, `MaxiCode`, `MicroQRCode`, `DataBarLimited` and the other
+formats of `"all"`, such as `MSIPlessey`, `MicroPDF417`, `HanXin` and the
+[postal formats](FORMATS.md#format-matrix). `Code32`, `PZN`, `Code39Extended` and `TelepenNumeric` are read
+only when named. Identifiers are case-sensitive. zbar-wasm
 `typeName` is `"ZBAR_EAN13"`; strip `ZBAR_`.
 
 ### EAN-13, UPC-A and ISBN

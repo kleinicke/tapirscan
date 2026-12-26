@@ -12,8 +12,6 @@ The scanner's native ABI is unchanged.
 - `parallel` is on or off, and on by default (JavaScript has no such option). The environment variable
   `TAPIRSCAN_THREADS` no longer changes the default: servers that set it to `0` or `1`
   switch `parallel` off when they create a scanner.
-- The sequence id of a Macro PDF417 code, `id` of the structured append, has new values:
-  `027` where it was `A`. If you store ids, don't compare old with new ones.
 - JavaScript: one scanner WASM file, `scan.wasm`, has every mode and format.
   The import names of single modes, such as `tapirscan/browser/low` and
   `tapirscan/wasm/low.wasm`, still work and load that file: 3.2 MB (1.2 MB with
@@ -21,7 +19,8 @@ The scanner's native ABI is unchanged.
   your own server, copy `scan.wasm` in place of the old files; in `dist/`, `browser.js` and
   `browser-worker.js` replace `browser-very-high.js` and the workers of single
   modes. Apps that read only EAN and UPC codes load less than before with the new
-  `tapirscan/browser/retail`: 0.9 MB (0.33 MB with gzip).
+  `tapirscan/browser/retail`: 0.9 MB (0.33 MB with gzip). `loadWasm` gets the URL of `scan.wasm`
+  in every mode, so change loaders and caches that look for the old names.
 - JavaScript: the experimental Turbo presets are gone. Use `mode: "low"`.
 - The preview `ScanSession` is only in JavaScript, where nothing changes. In the other
   languages, keep the format and text of each accepted barcode in a set, or in a map
@@ -30,11 +29,30 @@ The scanner's native ABI is unchanged.
   without a check. **What was `all` is `extended`**, so write that to read the same formats as
   before. `common1D` is gone: use `["retail", "Code128", "Code39", "ITF"]`, or the same four with
   `|` or in a set in the other languages. The [table](FORMATS.md#format-matrix) has every group.
-- Writer: rebuild a self-built writer library or WASM (writer ABI 12).
-- [Python](#python), [JavaScript](#javascript) and the
-  [other languages](#rust-c-c-java-android-swift-and-dart) rename or remove a few things.
+- Writer: rebuild a self-built writer library or WASM (writer ABI 12). For MaxiCode, `primary` with
+  mode 4, 5 or 6 is an error, and `text` contains the address.
+- MCP server: use `high` for the mode `very-high` and `retail,Code128,Code39,ITF` for the formats
+  `common1D`. `save_to` must end in `.svg` or `.png`, which decides what is written.
+- [Some codes give another result](#results-that-change), and [Python](#python),
+  [JavaScript](#javascript) and the [other languages](#rust-c-c-java-android-swift-and-dart)
+  rename or remove a few things.
 
 The [release notes](../CHANGELOG.md#200) have the details.
+
+### Results that change
+
+- `MSIPlessey` also returns codes whose last digit is no valid check digit, from one digit on. If your
+  labels have a check digit, check it yourself.
+- ITF codes of two digits are read, too. If your codes have a fixed length, check it.
+- QR Codes, Aztec Codes and DotCodes with FNC1 in second position are no longer marked as GS1, and the
+  text of such a QR Code starts with its application indicator.
+- The sequence id of a Macro PDF417 code, `id` of the structured append, has new values:
+  `027` where it was `A`. If you store ids, don't compare old with new ones.
+- With `Code39` and `Code39Extended` selected, a health industry label (HIBC) is a `Code39` with the
+  text `+A123…`. It was a `Code39Extended` with the text `a123…`.
+- `rect` no longer starts below 0 when a corner lies outside the image.
+- Python and the MCP server: transparent parts of a Pillow image or file count as white. A light code
+  on transparent ground is no longer read, so lay it on a dark ground first.
 
 ### Python
 
@@ -77,8 +95,8 @@ old names are gone. The error for a missing attribute, such as `result.best` or
 | `from tapirscan.results import ...`, `.formats`, `.content`, `.inputs`         | `from tapirscan import ...`                                                                                   |
 | `write.VerifyOptions` (type)                                                   | `write.RenderOptions`                                                                                         |
 | `WrittenImage.save("code.jpg")` wrote a PNG                                    | It raises a `ValueError`; use `flatten().to_pil().convert("RGB").save("code.jpg")`                            |
-| `write.image(...)` with a color was gray                                       | It is RGBA; `channels=1` makes it gray                                                                        |
-| `write.encode(..., gs1=True).text` had brackets                                | `printed` has them                                                                                            |
+| `write.image(...)` with a color, a logo or a transparent background was gray   | It is RGBA; `channels=1` makes it gray                                                                        |
+| `write.encode(..., gs1=True).text` had brackets                                | `printed` has them for bar codes such as GS1-128. For 2D codes it is empty: keep the text that you passed in  |
 | `Logo(64, 64, rgba)`, `Logo.from_image(...)`, `logo={"width": 64, ...}`        | `logo="logo.png"` or `Logo("logo.png", size=0.25)`, with any picture that `scan` takes                        |
 | `from tapirscan.write import scene, Code`, and the other names for test scenes | `from tapirscan.write.scenes import scene, Code`                                                              |
 | `Code("QRCode", "x", (320, 240))`                                              | `Code("QRCode", "x", at=(320, 240))`                                                                          |
@@ -87,50 +105,51 @@ old names are gone. The error for a missing attribute, such as `result.best` or
 
 `scan` now opens files itself. If you replace `Image.open(path)` by the path, photos are
 turned upright as their EXIF orientation says, and positions refer to the upright image;
-a Pillow image is still scanned as it is. `rect` no longer starts below 0 when a corner
-lies outside the image.
+a Pillow image is still scanned as it is.
 
 ### JavaScript
 
-TypeScript reports every use of an old name. Plain JavaScript doesn't, so search your code for
-`inspection.image`, `"Unknown"` and `diagnostics.regions`: they give `undefined`, or never match.
+TypeScript reports most old names, but not the error codes, `gs1 === undefined` and fields of
+`diagnostics`. Plain JavaScript reports none, so also search your code for `inspection.image` and
+`"Unknown"`: they give `undefined`, or never match.
 
-| In 1.8.1                                                                  | Now                                                                                         |
-| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `inspection.image`                                                        | `result.imageSize`, also of `scan`                                                          |
-| `region.format === "Unknown"`                                             | `region.format === undefined`                                                               |
-| `inspection.diagnostics.regions.searchWindows`                            | Removed; it was always `null`                                                               |
-| `inspection.diagnostics.regions.undecoded`                                | `inspection.undecoded`                                                                      |
-| `inspection.diagnostics.regions.proposals`                                | `inspection.diagnostics.localization?.proposals`                                            |
-| `retailFormats`, `commonFormats`, `linearFormats`, `matrixFormats`        | `formatGroups.retail`, `.common`, `["1D"]`, `["2D"]`; or the name of the group in `formats` |
-| `commonLinearFormats`, `formats: "common1D"`                              | `formats: ["retail", "Code128", "Code39", "ITF"]`                                           |
-| `mode: "very-high"`                                                       | `mode: "high"`                                                                              |
-| `tapirscan/browser/very-high`, `tapirscan/wasm/very-high.wasm`            | `tapirscan/browser/high`, `tapirscan/wasm/scan.wasm`                                        |
-| `Image`, `RegionEvidence` (types)                                         | `PixelImage`; `RegionEvidence` is gone                                                      |
-| The error codes `"abi_mode"`, `"abi_turbo"`                               | `"abi_version"` for every WASM file of another version                                      |
-| `barcode.gs1 === undefined`, `barcode.readerInitialization === undefined` | Never; both are always `true` or `false`                                                    |
-| `experimentalTurbo: 2`                                                    | `mode: "low"`                                                                               |
-| `writer.image(...)` with a color was gray                                 | It is RGBA; `channels: 1` makes it gray                                                     |
-| `writer.encode(..., { gs1: true }).text` had brackets                     | `printed` has them                                                                          |
+| In 1.8.1                                                                      | Now                                                                                                          |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `inspection.image`                                                            | `result.imageSize`, also of `scan`                                                                           |
+| `region.format === "Unknown"`                                                 | `region.format === undefined`                                                                                |
+| `inspection.diagnostics.regions.searchWindows`                                | Removed, with the search that it described                                                                   |
+| `inspection.diagnostics.regions.undecoded`                                    | `inspection.undecoded`                                                                                       |
+| `inspection.diagnostics.regions.proposals`                                    | `inspection.diagnostics.localization?.proposals`                                                             |
+| `retailFormats`, `commonFormats`, `linearFormats`, `matrixFormats`            | `formatGroups.retail`, `.common`, `["1D"]`, `["2D"]`; or the name of the group in `formats`                  |
+| `commonLinearFormats`, `formats: "common1D"`                                  | `formats: ["retail", "Code128", "Code39", "ITF"]`                                                            |
+| `mode: "very-high"`                                                           | `mode: "high"`                                                                                               |
+| `tapirscan/browser/very-high`, `tapirscan/wasm/very-high.wasm`                | `tapirscan/browser/high`, `tapirscan/wasm/scan.wasm`                                                         |
+| `Image`, `RegionEvidence` (types)                                             | `PixelImage`; `RegionEvidence` is gone                                                                       |
+| The error codes `"abi_mode"`, `"abi_turbo"`                                   | `"abi_version"` for every WASM file of another version                                                       |
+| `barcode.gs1 === undefined`, `barcode.readerInitialization === undefined`     | Never; both are always `true` or `false`                                                                     |
+| `experimentalTurbo: 2`                                                        | `mode: "low"`                                                                                                |
+| `writer.image(...)` with a color, a logo or a transparent background was gray | It is RGBA; `channels: 1` makes it gray                                                                      |
+| `writer.encode(..., { gs1: true }).text` had brackets                         | `printed` has them for bar codes such as GS1-128. For 2D codes it is empty: keep the text that you passed in |
 
 ### Rust, C, C++, Java, Android, Swift and Dart
 
-| In 1.8.1                                                                            | Now                                                                                                  |
-| ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `VeryHigh`, `VERY_HIGH`, `veryHigh`                                                 | `High`, `HIGH`, `high`. A C program that still passes 3 gets the error "unknown scanner mode"        |
-| `Formats::ALL`, `Format.ALL`, `all()`                                               | `EXTENDED`, `extended()`; `ALL` now has 40 formats                                                   |
-| `LINEAR`, `MATRIX`, `linear()`, `matrix()`                                          | `ONE_D`, `TWO_D`, `one_d()`, `two_d()`, in Swift and Dart `oneD` and `twoD`, in C `_1D` and `_2D`    |
-| `COMMON_1D`, `common_1d()`, `common1D`                                              | Combine `RETAIL` with Code 128, Code 39 and ITF                                                      |
-| `parallel` left unset or null in C++, Java, Android, Swift and Dart                 | It is a plain boolean, `true` by default. In C, zero still means the default                         |
-| The type of `gs1` and `reader_initialization` (`readerInitialization`) of a barcode | They are plain booleans, not optional ones. In C they are 0 or 1, never -1                           |
-| Java: the constructors of `Barcode` with fewer arguments                            | Pass all of them                                                                                     |
-| Rust: the features `mode-low`, `mode-medium`, `mode-high`, `mode-very-high`         | Delete them; every build has all modes                                                               |
-| Rust: the list `Format::ALL`                                                        | `Format::VALUES`; to scan for every kind of barcode, use the group `Formats::ALL`                    |
-| Rust: a `match` on `Mode` or `EanAddOnPolicy`                                       | Add a `_` arm: later versions can add values                                                         |
-| Rust: `Error::Engine`                                                               | Removed, as no function returned it. `Error` is `#[non_exhaustive]`: a `match` on it needs a `_` arm |
-| Rust: `image.to_png()`, `png::png(&image)`                                          | `image.to_png(None)`, `png::png(&image, None)`; `Some(300.0)` states the dpi                         |
-| Rust: `text` of a GS1 `Symbol` had brackets                                         | `printed` has them                                                                                   |
-| Java: the environment variable `TAPIRSCAN_LIBRARY_DIR`                              | `-Dtapirscan.library=FILE`, or the library search path of the system                                 |
+| In 1.8.1                                                                            | Now                                                                                                                              |
+| ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `VeryHigh`, `VERY_HIGH`, `veryHigh`                                                 | `High`, `HIGH`, `high`. A C program that still passes 3 gets the error "unknown scanner mode"                                    |
+| `Formats::ALL`, `Format.ALL`, `all()`                                               | `EXTENDED`, `extended()`; `ALL` now has 40 formats                                                                               |
+| `LINEAR`, `MATRIX`, `linear()`, `matrix()`                                          | `ONE_D`, `TWO_D`, `one_d()`, `two_d()`, in Swift and Dart `oneD` and `twoD`, in C `_1D` and `_2D`                                |
+| `COMMON_1D`, `common_1d()`, `common1D`                                              | Combine `RETAIL` with Code 128, Code 39 and ITF                                                                                  |
+| C: `TAPIRSCAN_FORMATS_OPT_IN`                                                       | `TAPIRSCAN_FORMATS_ALL` has these formats, except `CODE32`, `PZN`, `CODE39EXTENDED` and `TELEPEN_NUMERIC`, which you add by name |
+| `parallel` left unset or null in C++, Java, Android, Swift and Dart                 | It is a plain boolean, `true` by default. In C, zero still means the default                                                     |
+| The type of `gs1` and `reader_initialization` (`readerInitialization`) of a barcode | They are plain booleans, not optional ones. In C they are 0 or 1, never -1, and the JSON of a barcode always has them            |
+| Java: the constructors of `Barcode` with fewer arguments                            | Pass all of them                                                                                                                 |
+| Rust: the features `mode-low`, `mode-medium`, `mode-high`, `mode-very-high`         | Delete them; every build has all modes                                                                                           |
+| Rust: the list `Format::ALL`                                                        | `Format::VALUES`; to scan for every kind of barcode, use the group `Formats::ALL`                                                |
+| Rust: a `match` on `Mode` or `EanAddOnPolicy`                                       | Add a `_` arm: later versions can add values                                                                                     |
+| Rust: `Error::Engine`                                                               | Removed, as no scan fails for that reason any more. `Error` is `#[non_exhaustive]`: a `match` on it needs a `_` arm              |
+| Rust: `image.to_png()`, `png::png(&image)`                                          | `image.to_png(None)`, `png::png(&image, None)`; `Some(300.0)` states the dpi                                                     |
+| Rust: `text` of a GS1 `Symbol` had brackets                                         | `printed` has them for bar codes such as GS1-128. For 2D codes it is empty: keep the text that you passed in                     |
+| Java: the environment variable `TAPIRSCAN_LIBRARY_DIR`                              | `-Dtapirscan.library=FILE`, or the library search path of the system                                                             |
 
 ## Upgrading from 1.7.0
 
@@ -204,8 +223,7 @@ and `Mailmark`, `Code11`, `KoreaPost`, `POSTNET`, `PLANET` and `GS1Composite`
 (bits 39 to 44). The EAN add-on policy stays a separate option.
 
 Barcodes gain the optional `composite`, set for GS1 Composite reads. Java record
-patterns of `Barcode` need the new last component, while its previous
-constructor remains.
+patterns of `Barcode` need the new last component.
 
 Exhaustive switches over the format and content-kind enums need the new members
 or a default. The new formats are the sixteen above; the new content kinds are
@@ -248,8 +266,7 @@ The other new formats are opt-in, selected only by name: `Industrial25`
 Barcodes gain the optional `codabarStartStop` (`codabar_start_stop`), and C the
 copy field `TAPIRSCAN_FIELD_CODABAR_START_STOP`. Only a library from this release
 knows that field: header, binding and library must come from the same release.
-Java record patterns of `Barcode` need the new last component, while its
-previous constructor remains.
+Java record patterns of `Barcode` need the new last component.
 
 Rust needs source changes where code relied on the exact shape of result types:
 

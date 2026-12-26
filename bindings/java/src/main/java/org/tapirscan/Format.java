@@ -46,7 +46,7 @@ public enum Format {
     CODE32(262144L, "Code32"),
     /** German pharmacy number: a Code 39 symbol reported as its 8- or 7-digit number. */
     PZN(524288L, "PZN"),
-    /** MSI Plessey with a mod-10 check digit. */
+    /** MSI Plessey, digits as printed; a check digit is not verified. */
     MSI_PLESSEY(1048576L, "MSIPlessey"),
     /** Industrial 2 of 5 (Standard 2 of 5), bars-only, digits as printed. */
     INDUSTRIAL25(2097152L, "Industrial25"),

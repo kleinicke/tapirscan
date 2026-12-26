@@ -377,7 +377,7 @@ also valid the other way round is not read, since nothing shows its direction.
 
 Warehouse and logistics software often expects a prefix such as `]C1` that says which symbology a
 text comes from and whether it is GS1 data: the symbology identifier of ISO/IEC 15424, also called
-AIM identifier. Every barcode reports it beside the text, as `symbology_identifier` (Rust, Python,
+AIM identifier. Barcodes of the formats below that have one report it beside the text, as `symbology_identifier` (Rust, Python,
 C++), `symbologyIdentifier` (JavaScript, Java, Swift, Dart) or
 `TAPIRSCAN_FIELD_SYMBOLOGY_IDENTIFIER` (C). `text` never contains it; send `identifier + text` where
 a receiver wants the prefix, except for UPC-A and UPC-E, whose `]E0` needs 13 digits instead of the

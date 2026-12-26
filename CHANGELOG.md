@@ -145,8 +145,8 @@ writer, `tapirscan/write` and `tapirscan.write`.
   does, and so does the background of a test scene.
 - **Print size**: a PNG states the `dpi` that it was drawn for, so that programs print it in its real
   size.
-- **`text` is what a scanner returns**: GS1 data without brackets, which `printed` keeps, MaxiCode with
-  its address, and all bytes of a Code 128. `verify` failed for these codes before, and for bytes that
+- **`text` is what a scanner returns**: GS1 data without brackets (`printed` keeps them for bar codes),
+  MaxiCode with its address, and all bytes of a Code 128. `verify` failed for these codes before, and for bytes that
   aren't text.
 - `ecc` takes the letters `"L"`, `"M"`, `"Q"` and `"H"` for QR Code, Micro QR and rMQR in Python and
   JavaScript.
@@ -162,7 +162,7 @@ writer, `tapirscan/write` and `tapirscan.write`.
 
 ### Added
 
-- Every barcode reports its symbology identifier (ISO/IEC 15424, "AIM identifier"), the prefix such
+- Barcodes report their symbology identifier (ISO/IEC 15424, "AIM identifier"), the prefix such
   as `]C1` with which warehouse software recognizes GS1 data: `symbology_identifier` in Python, Rust
   and C++, `symbologyIdentifier` in JavaScript, Java, Swift and Dart, and
   `TAPIRSCAN_FIELD_SYMBOLOGY_IDENTIFIER` in C. The text stays as it is. The
@@ -217,7 +217,7 @@ writer, `tapirscan/write` and `tapirscan.write`.
   `diagnostics.regions`, which repeated `undecoded`, is gone. A wrong format name gets a suggestion,
   and the error of a wrong image says which of its fields is wrong.
 - Rust: every build of the crate has all modes, and the `mode-*` features are gone. `Error` is
-  `#[non_exhaustive]`, like `Mode` and `EanAddOnPolicy`, and no longer has the unused `Engine`.
+  `#[non_exhaustive]`, like `Mode` and `EanAddOnPolicy`, and no longer has `Engine`.
 - The sequence id of a Macro PDF417 code is its file id as digits, three for each codeword, as
   ISO/IEC 15438 (H.2.2) asks. Before, the codewords were read as text, so that different files could
   have the same id: both 27 and 28 gave `A`, and now give `027` and `028`.
@@ -235,7 +235,7 @@ writer, `tapirscan/write` and `tapirscan.write`.
 - High sorts all its barcodes by support, as documented. Those it found only on an altered copy of the
   image came last before, however well they were supported.
 - Python and the MCP server read transparent images as they look on white. A black code on a
-  transparent PNG was not found before.
+  transparent PNG was not found before; a white one no longer is.
 - QR Codes keep Katakana, Greek and Cyrillic in Hanzi mode, characters that are cut between two
   segments, and bytes outside the declared character set. With FNC1 in second position they are no
   longer marked as GS1, and their text starts with the application indicator.

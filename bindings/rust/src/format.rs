@@ -52,7 +52,7 @@ pub enum Format {
     /// German pharmacy number: a Code 39 symbol reported as its 8- or 7-digit number.
     Pzn = 524_288,
     #[serde(rename = "MSIPlessey")]
-    /// MSI Plessey with a mod-10 check digit.
+    /// MSI Plessey, digits as printed; a check digit is not verified.
     MsiPlessey = 1_048_576,
     /// Industrial 2 of 5 (Standard 2 of 5), bars-only, digits as printed.
     Industrial25 = 2_097_152,

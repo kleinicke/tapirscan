@@ -28,7 +28,12 @@
       524288,
       "German pharmacy number: a Code 39 symbol reported as its 8- or 7-digit number."
     ],
-    ["MSIPlessey", "MsiPlessey", 1048576, "MSI Plessey with a mod-10 check digit."],
+    [
+      "MSIPlessey",
+      "MsiPlessey",
+      1048576,
+      "MSI Plessey, digits as printed; a check digit is not verified."
+    ],
     [
       "Industrial25",
       "Industrial25",

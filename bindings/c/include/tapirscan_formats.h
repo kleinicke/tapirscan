@@ -20,7 +20,7 @@
 #define TAPIRSCAN_FORMAT_MAXI_CODE 131072ull /* MaxiCode. */
 #define TAPIRSCAN_FORMAT_CODE32 262144ull /* Italian pharmacy code: a Code 39 symbol reported as its 9-digit number. */
 #define TAPIRSCAN_FORMAT_PZN 524288ull /* German pharmacy number: a Code 39 symbol reported as its 8- or 7-digit number. */
-#define TAPIRSCAN_FORMAT_MSI_PLESSEY 1048576ull /* MSI Plessey with a mod-10 check digit. */
+#define TAPIRSCAN_FORMAT_MSI_PLESSEY 1048576ull /* MSI Plessey, digits as printed; a check digit is not verified. */
 #define TAPIRSCAN_FORMAT_INDUSTRIAL25 2097152ull /* Industrial 2 of 5 (Standard 2 of 5), bars-only, digits as printed. */
 #define TAPIRSCAN_FORMAT_PHARMACODE 4194304ull /* Laetus Pharmacode (one-track), values 32 to 131069. */
 #define TAPIRSCAN_FORMAT_DATA_BAR_LIMITED 8388608ull /* GS1 DataBar Limited. */
