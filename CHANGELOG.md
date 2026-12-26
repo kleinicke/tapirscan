@@ -89,7 +89,7 @@ Processor instructions for a picture, compared with 1.8.1 on 74 photos:
 | Formats           | Medium |   Low |
 | ----------------- | -----: | ----: |
 | All               |  −53 % | −37 % |
-| Retail            |  −62 % | −22 % |
+| Retail            |  −61 % | −22 % |
 | Data Matrix alone |  −56 % | −36 % |
 | QR Code alone     |   −6 % | +10 % |
 | Code 128 alone    |   −7 % | −12 % |
