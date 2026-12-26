@@ -1332,6 +1332,17 @@ class StyledQrTest(unittest.TestCase):
                 self.assertFalse((Path(folder) / name).exists())
 
     @unittest.skipUnless(HAS_READER, "build the scanner to check round trips")
+    def test_rows_of_modules_are_no_itf(self) -> None:
+        """Two rows of this QR Code look like an ITF code of two digits."""
+        link = "https://fastforks.dev/a?id=100000"
+        code = image("QRCode", link, ecc="L", module_size=4, quiet_zone=9)
+        for mode in ("low", "medium", "high"):
+            for formats, values in (("ITF", []), ("1D", []), ("common", [link])):
+                with self.subTest(mode=mode, formats=formats):
+                    result = tapirscan.scan(code, mode=mode, formats=formats)
+                    self.assertEqual(result.values, values)
+
+    @unittest.skipUnless(HAS_READER, "build the scanner to check round trips")
     def test_scan_without_conversion(self) -> None:
         """A written image is something that `scan` takes, in gray and in color."""
         for channels in (1, 4):

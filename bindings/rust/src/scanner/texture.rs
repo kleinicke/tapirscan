@@ -8,6 +8,7 @@
 //! symbol can be read there), and a read whose pattern continues through both quiet zones
 //! without staying constant along its bars. Both follow the bars in the direction their
 //! own pixels show, so perspective and shear keep printed symbols.
+use crate::Format;
 use crate::multiformat::numeric::{f64_isize, f64_usize, isize_f64, usize_f64};
 use crate::scanner::{Gray, Quad};
 
@@ -573,9 +574,16 @@ pub(crate) fn texture_read(image: Gray<'_>, q: &Quad) -> bool {
         })
 }
 
-/// Narrow element width, in pixels, up to which [`uneven_bars`] tests a short retail read:
-/// wider elements leave the decoder no room to read a symbol into other bars.
+/// Module width, in pixels, up to which [`uneven_bars`] tests a short retail read: wider
+/// ones leave the decoder no room to read a symbol into other bars.
 const UNEVEN_MODULE: f64 = 1.75;
+/// Modules of an ITF symbol of one digit pair.
+const ITF_PAIR_MODULES: f64 = 25.;
+/// Slant (tangent) of the bars of such a short symbol against its box, up to which its lines
+/// are aligned: a scan line can cross them at 45 degrees and more.
+const ITF_SLANT: f64 = 1.3;
+/// Least activity in each third of a line beside it, relative to its own.
+const ITF_BUSY: f64 = 0.25;
 /// Height of a box against its length up to which [`uneven_bars`] tests it. The tall bars
 /// of a postal symbol are at most a quarter as tall as the read is long.
 const UNEVEN_HEIGHT: f64 = 0.27;
@@ -583,11 +591,8 @@ const UNEVEN_HEIGHT: f64 = 0.27;
 const FLAT: f64 = 0.1;
 /// Correlation below which two lines show different bars.
 const DIFFERENT_BARS: f64 = 0.6;
-/// Distances beyond a box's long sides, in pixels, at which [`uneven_bars`] looks for
-/// other bars.
-const BEYOND: [f64; 2] = [2., 4.];
 
-/// Whether a read of `modules` modules lies on bars that change along themselves. A line
+/// Whether a short read lies on bars that change along themselves. A line
 /// through the upper half of a height-modulated postal symbol (POSTNET, PLANET) sees only
 /// its tall bars, whose irregular gaps can pass for a UPC-E or EAN-8 of about a pixel per
 /// module. Such a read is small and low for its length, and either the
@@ -595,7 +600,21 @@ const BEYOND: [f64; 2] = [2., 4.];
 /// lines just beyond a long side are as busy as the read line with different bars. Printed
 /// retail bars are taller and keep their pattern over their height, and what lies beyond
 /// them (digits, quiet paper) is not as busy as the bars.
-pub(crate) fn uneven_bars(image: Gray<'_>, q: &Quad, modules: f64) -> bool {
+///
+/// One or two rows of modules in a 2D code can look like an ITF symbol of one digit pair at
+/// any size. The rows beyond them show other bars, too.
+pub(crate) fn uneven_bars(image: Gray<'_>, q: &Quad, format: Format) -> bool {
+    // The longest symbol to test and the distances beyond the long sides of the box at which
+    // to look for other bars, in pixels, and the slant of the bars against the box.
+    let (longest, beyond, slant) = match format {
+        Format::Upce => (UNEVEN_MODULE * 51., [2., 4.], SLANT),
+        Format::Ean8 => (UNEVEN_MODULE * 67., [2., 4.], SLANT),
+        Format::Itf => {
+            let module = Axis::of(q).length / ITF_PAIR_MODULES;
+            (f64::INFINITY, [module, 2.5 * module], ITF_SLANT)
+        }
+        _ => return false,
+    };
     if !measurable(image, q) {
         return false;
     }
@@ -603,7 +622,7 @@ pub(crate) fn uneven_bars(image: Gray<'_>, q: &Quad, modules: f64) -> bool {
     let length = axis.length;
     let height =
         norm(q[3][0] - q[0][0], q[3][1] - q[0][1]).min(norm(q[2][0] - q[1][0], q[2][1] - q[1][1]));
-    if length < 16. || length > UNEVEN_MODULE * modules || height > UNEVEN_HEIGHT * length {
+    if length < 16. || length > longest || height > UNEVEN_HEIGHT * length {
         return false;
     }
     let step = STEP.max(length / usize_f64(MAX_SAMPLES));
@@ -614,7 +633,7 @@ pub(crate) fn uneven_bars(image: Gray<'_>, q: &Quad, modules: f64) -> bool {
     };
     // Bars slanted against the box shift sideways in proportion to the distance.
     let agreement = |a: &[Option<f64>], b: &[Option<f64>], distance: f64| {
-        let lag = f64_isize((SLANT * distance / step).ceil()) + 1;
+        let lag = f64_isize((slant * distance / step).ceil()) + 1;
         (-lag..=lag)
             .filter_map(|l| correlation(a, b, 0, l))
             .reduce(f64::max)
@@ -623,23 +642,30 @@ pub(crate) fn uneven_bars(image: Gray<'_>, q: &Quad, modules: f64) -> bool {
     let Some(busy) = activity(&center).filter(|a| *a > 0.) else {
         return false;
     };
-    let (above, below) = (line(-height / 4.), line(height / 4.));
-    if agreement(&above, &below, height / 2.).is_some_and(|c| c < DIFFERENT_BARS) {
+    // An ITF digit pair is read from rows that agree, so they say nothing about it.
+    if format != Format::Itf
+        && agreement(&line(-height / 4.), &line(height / 4.), height / 2.)
+            .is_some_and(|c| c < DIFFERENT_BARS)
+    {
         return true;
     }
     let other_bars = |side: f64, beyond: f64| {
         let distance = height / 2. + beyond;
         let outside = line(side * distance);
+        // The box of a slanted label ends beside its bars, where a 2D code goes on.
+        let goes_on = |part: &[Option<f64>]| activity(part).is_some_and(|a| a >= ITF_BUSY * busy);
+        let is_full = || outside.chunks(outside.len().div_ceil(3)).all(goes_on);
         activity(&outside).is_some_and(|a| a >= BUSY_MARGINS * busy)
+            && (format != Format::Itf || is_full())
             && agreement(&center, &outside, distance).is_some_and(|c| c < DIFFERENT_BARS)
     };
     // A flat box may lie in the band of tall bars alone: either distance then shows them.
     let flat = height < FLAT * length;
     [-1., 1.].into_iter().any(|side| {
         if flat {
-            BEYOND.into_iter().any(|beyond| other_bars(side, beyond))
+            beyond.into_iter().any(|beyond| other_bars(side, beyond))
         } else {
-            BEYOND.into_iter().all(|beyond| other_bars(side, beyond))
+            beyond.into_iter().all(|beyond| other_bars(side, beyond))
         }
     })
 }
@@ -802,16 +828,62 @@ mod tests {
         let postal = bars(|bar| bar % 5 < 2 || bar % 7 == 3);
         let image = view(&postal, 160, 100);
         // The whole symbol, and a line in the band of the tall bars alone.
-        assert!(uneven_bars(image, &quad(40., 52.), 51.));
-        assert!(uneven_bars(image, &quad(49.5, 51.5), 51.));
-        // Too large for a symbol of that many modules to be a misread of small bars.
-        assert!(!uneven_bars(image, &quad(40., 52.), 30.));
+        assert!(uneven_bars(image, &quad(40., 52.), Format::Upce));
+        assert!(uneven_bars(image, &quad(49.5, 51.5), Format::Upce));
+        // Too large for a symbol to be a misread of small bars.
+        let wide = [[10., 40.], [150., 40.], [150., 52.], [10., 52.]];
+        assert!(!uneven_bars(image, &wide, Format::Upce));
         let retail = bars(|_| true);
         let image = view(&retail, 160, 100);
-        assert!(!uneven_bars(image, &quad(40., 52.), 51.));
-        assert!(!uneven_bars(image, &quad(43., 50.), 51.));
+        assert!(!uneven_bars(image, &quad(40., 52.), Format::Upce));
+        assert!(!uneven_bars(image, &quad(43., 50.), Format::Upce));
         // Taller than the tall bars of a postal symbol of that length.
-        assert!(!uneven_bars(view(&postal, 160, 100), &quad(36., 56.), 51.));
+        assert!(!uneven_bars(
+            view(&postal, 160, 100),
+            &quad(36., 56.),
+            Format::Upce
+        ));
+    }
+
+    #[test]
+    fn bars_of_two_rows_of_modules_are_uneven_and_those_of_a_label_are_not() {
+        // The bars of an ITF "50" from y = 40 on, with other modules above and below.
+        let bars = [1, 1, 1, 1, 2, 1, 1, 1, 2, 2, 1, 2, 1, 1, 2, 1, 1];
+        let is_dark = |x: usize| {
+            let mut end = 0;
+            let bar = bars.iter().position(|width| {
+                end += width;
+                x < end
+            });
+            bar.is_some_and(|bar| bar % 2 == 0)
+        };
+        let code = |bottom: f64| {
+            render(200, 120, move |x, y| {
+                let (column, row) = ((x - 40.) / 4., y / 4.);
+                let inside = (0. ..25.).contains(&column) && (20. ..100.).contains(&y);
+                let (column, row) = (f64_usize(column.max(0.)), f64_usize(row));
+                let inked = if (40. ..bottom).contains(&y) {
+                    is_dark(column)
+                } else {
+                    (column + row) % 2 == 0
+                };
+                if inside && inked { 20. } else { 235. }
+            })
+        };
+        let quad = [[40., 41.], [136., 41.], [136., 47.], [40., 47.]];
+        let rows = code(48.);
+        assert!(uneven_bars(view(&rows, 200, 120), &quad, Format::Itf));
+        let label = code(80.);
+        let middle = quad.map(|[x, y]| [x, y + 14.]);
+        assert!(!uneven_bars(view(&label, 200, 120), &middle, Format::Itf));
+        // A low label alone on its paper, crossed at a slant.
+        let low = render(200, 120, |x, y| {
+            let column = (x - 40.) / 4.;
+            let is_bar = (40. ..56.).contains(&y) && column >= 0. && is_dark(f64_usize(column));
+            if is_bar { 20. } else { 235. }
+        });
+        let across = [[45., 68.], [128., 28.], [130., 32.], [47., 72.]];
+        assert!(!uneven_bars(view(&low, 200, 120), &across, Format::Itf));
     }
 
     #[test]
