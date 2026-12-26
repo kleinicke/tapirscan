@@ -13,7 +13,7 @@ use crate::multiformat::{
 pub use formats::{
     CODABAR, CODE11, CODE39, CODE93, CODE128, DATA_BAR, DATA_BAR_EXPANDED, DATA_BAR_LIMITED,
     DATALOGIC25, EAN8, EAN13, IATA25, INDUSTRIAL25, ITF, KOREA_POST, MATRIX25, MSI_PLESSEY,
-    PHARMACODE, TELEPEN, TELEPEN_NUMERIC, UPCA, UPCE,
+    PHARMACODE, TELEPEN, UPCA, UPCE,
 };
 
 /// The opt-in bar codes with no check or only a weak one. Their reads need a
@@ -2006,8 +2006,8 @@ fn decode_impl(r: &[f32], first_black: bool, mask: u64, retain_failed: bool) -> 
         if quiet && found.is_none() && mask & CODABAR != 0 {
             found = codabar(r, s);
         }
-        if quiet && found.is_none() && mask & (TELEPEN | TELEPEN_NUMERIC) != 0 {
-            found = telepen::decode(r, s, mask & TELEPEN_NUMERIC != 0);
+        if quiet && found.is_none() && mask & TELEPEN != 0 {
+            found = telepen::decode(r, s);
         }
         if s > 0 && found.is_none() {
             // These start with a wide bar and check their own quiet zone.

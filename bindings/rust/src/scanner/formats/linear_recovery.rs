@@ -6,7 +6,7 @@ use super::{
 use crate::Format;
 use crate::multiformat::formats::{
     CODABAR, CODE11, DATALOGIC25, IATA25, INDUSTRIAL25, ITF, LINEAR_MASK, MATRIX25, MSI_PLESSEY,
-    PHARMACODE, RETAIL_MASK, TELEPEN_NUMERIC, UPCE,
+    PHARMACODE, RETAIL_MASK, UPCE,
 };
 use crate::multiformat::numeric::{f64_f32, f64_usize, usize_f64};
 use crate::multiformat::{fast_profile, stripes};
@@ -261,7 +261,6 @@ const WEAK: u64 = SHORT_RETAIL
     | IATA25
     | MATRIX25
     | DATALOGIC25
-    | TELEPEN_NUMERIC
     | CODE11;
 
 /// Whether a part of a longer symbol often reads as such a short or weakly checked value.

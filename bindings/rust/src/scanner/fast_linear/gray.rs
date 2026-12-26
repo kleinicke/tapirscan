@@ -6,7 +6,7 @@ use crate::multiformat::{RETAIL_ONLY, blur, fast_profile::Sampler, numeric::usiz
 use crate::multiformat::{
     formats::{
         CODABAR, CODE11, CODE39, CODE93, CODE128, DATALOGIC25, EAN8, EAN13, IATA25, INDUSTRIAL25,
-        ITF, MATRIX25, MSI_PLESSEY, PHARMACODE, TELEPEN, TELEPEN_NUMERIC, UPCA, UPCE,
+        ITF, MATRIX25, MSI_PLESSEY, PHARMACODE, TELEPEN, UPCA, UPCE,
     },
     gray_ean::{self, Symbol, extremes},
     gray_linear,
@@ -985,17 +985,10 @@ fn read_with(
 /// The symbologies of the formats in `mask` that [`recover_gray_linear`] reads.
 pub(crate) fn gray_symbologies(mask: u64) -> Vec<gray_linear::Symbology> {
     use gray_linear::Symbology;
-    // With both kinds of Telepen selected, all of it is numeric.
-    let mask = if mask & TELEPEN_NUMERIC == 0 {
-        mask
-    } else {
-        mask & !TELEPEN
-    };
     [
         (CODE128, Symbology::Code128),
         (CODE93, Symbology::Code93),
         (TELEPEN, Symbology::Telepen),
-        (TELEPEN_NUMERIC, Symbology::TelepenNumeric),
         (CODE39, Symbology::Code39),
         (ITF, Symbology::Itf),
         (CODABAR, Symbology::Codabar),

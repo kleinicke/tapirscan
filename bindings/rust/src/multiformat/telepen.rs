@@ -5,8 +5,8 @@
 //! Narrow/narrow encodes 1, wide/narrow 00, wide/wide 010, and narrow/wide
 //! alternates 01 and 10. Each codeword occupies sixteen modules. AIM start/stop
 //! variants select ASCII, numeric-to-ASCII, or ASCII-to-numeric respectively.
-//! Legacy numeric labels reuse the ASCII start; that interpretation is opt-in,
-//! never guessed from printable payloads. No reference decoder is called.
+//! Legacy numeric labels reuse the ASCII start, so that only the user can tell them from text:
+//! [`as_digits`] is for `Format::TelepenNumeric`. No reference decoder is called.
 
 use crate::Format;
 use crate::multiformat::linear::{MIN_MODULE, Read, full_quiet_zones};
@@ -155,16 +155,20 @@ pub(crate) fn widths(value: u8) -> Vec<u8> {
 
 /// The text of `words`, the last of them the check character, between the start and stop
 /// patterns `variant`, and which parts of it are digit pairs.
-pub(crate) fn text(words: &[u8], variant: usize, legacy_numeric: bool) -> Option<(String, Syntax)> {
+pub(crate) fn text(words: &[u8], variant: usize) -> Option<(String, Syntax)> {
     let sum: u32 = words.iter().copied().map(u32::from).sum();
     let (_, words) = words.split_last()?;
     sum.is_multiple_of(127)
-        .then(|| payload(words, variant, legacy_numeric))?
+        .then(|| payload(words, variant == 1, variant != 0))?
 }
 
-fn payload(words: &[u8], variant: usize, legacy_numeric: bool) -> Option<(String, Syntax)> {
-    let mut numeric = variant == 1 || (variant == 0 && legacy_numeric);
-    let may_switch = variant != 0 || legacy_numeric;
+/// The text of a symbol with the ASCII start read as pairs of digits.
+pub(crate) fn as_digits(text: &str) -> Option<(String, Syntax)> {
+    payload(text.as_bytes(), true, true)
+}
+
+/// The text of `words`, which begin as pairs of digits if `numeric`, and may switch once.
+fn payload(words: &[u8], mut numeric: bool, may_switch: bool) -> Option<(String, Syntax)> {
     let mut switched = false;
     let mut out = String::with_capacity(words.len() * 2);
     for &w in words {
@@ -196,7 +200,7 @@ fn payload(words: &[u8], variant: usize, legacy_numeric: bool) -> Option<(String
     Some((out, syntax))
 }
 
-pub(crate) fn decode(runs: &[f32], start: usize, legacy_numeric: bool) -> Option<Read> {
+pub(crate) fn decode(runs: &[f32], start: usize) -> Option<Read> {
     let header = runs.get(start..start + 12)?;
     // All three starts begin with six narrow runs. Estimate ink spread before
     // classifying: a cheap prefix rejection avoids allocation on other formats.
@@ -236,15 +240,10 @@ pub(crate) fn decode(runs: &[f32], start: usize, legacy_numeric: bool) -> Option
             if !full_quiet_zones(runs, start, at + 11, module.min(scale.module), QUIET) {
                 return None;
             }
-            let (text, syntax) = text(&words, variant, legacy_numeric)?;
-            let format = if legacy_numeric {
-                Format::TelepenNumeric
-            } else {
-                Format::Telepen
-            };
+            let (text, syntax) = text(&words, variant)?;
             return Some(Read {
                 syntax,
-                ..Read::new(format, text, [start, at + 11], max_error)
+                ..Read::new(Format::Telepen, text, [start, at + 11], max_error)
             });
         }
         if words.len() >= MAX_CODEWORDS {
@@ -271,20 +270,12 @@ mod dispatch_tests {
     fn format_masks_and_mixed_profiles() {
         let first = symbol(b"LIBRARY-0042", 0);
         assert!(linear::decode(&first, false, formats::RETAIL_MASK).is_empty());
-        for mask in [
-            formats::TELEPEN,
-            formats::LINEAR_MASK & !formats::TELEPEN_NUMERIC,
-        ] {
+        for mask in [formats::TELEPEN, formats::LINEAR_MASK] {
             let reads = linear::decode(&first, false, mask);
             assert_eq!(reads.len(), 1);
             assert_eq!(reads[0].format, Format::Telepen);
             assert_eq!(reads[0].text, "LIBRARY-0042");
         }
-        let numeric = symbol(&[27, 39, 61, 83], 0);
-        let reads = linear::decode(&numeric, false, formats::TELEPEN | formats::TELEPEN_NUMERIC);
-        assert_eq!(reads.len(), 1);
-        assert_eq!(reads[0].format, Format::TelepenNumeric);
-        assert_eq!(reads[0].text, "00123456");
         let mut both = first;
         both.extend_from_slice(&symbol(b"SECOND", 0)[1..]);
         let reads = linear::decode(&both, false, formats::TELEPEN);

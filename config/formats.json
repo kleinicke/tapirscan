@@ -35,12 +35,7 @@
       2097152,
       "Industrial 2 of 5 (Standard 2 of 5), bars-only, digits as printed."
     ],
-    [
-      "Pharmacode",
-      "Pharmacode",
-      4194304,
-      "Laetus Pharmacode (one-track), values 32 to 131069."
-    ],
+    ["Pharmacode", "Pharmacode", 4194304, "Laetus Pharmacode (one-track), values 32 to 131069."],
     ["DataBarLimited", "DataBarLimited", 8388608, "GS1 `DataBar` Limited."],
     ["MicroQRCode", "MicroQrCode", 16777216, "Micro QR Code, versions M1 to M4."],
     [
@@ -68,12 +63,7 @@
       536870912,
       "Legacy numeric interpretation of Telepen ASCII-start labels."
     ],
-    [
-      "MicroPDF417",
-      "MicroPdf417",
-      1073741824,
-      "`MicroPDF417` stacked barcode, all 34 sizes."
-    ],
+    ["MicroPDF417", "MicroPdf417", 1073741824, "`MicroPDF417` stacked barcode, all 34 sizes."],
     [
       "RMQRCode",
       "RmQrCode",
@@ -215,10 +205,9 @@
     "IATA25",
     "Matrix25",
     "Telepen",
-    "TelepenNumeric",
     "Code11",
     "KoreaPost",
     "Datalogic25"
   ],
-  "engineConverted": ["Code32", "PZN", "Code39Extended"]
+  "engineConverted": ["Code32", "PZN", "Code39Extended", "TelepenNumeric"]
 }

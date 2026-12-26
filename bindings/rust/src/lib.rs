@@ -2,7 +2,6 @@
 #![cfg_attr(any(not(doctest), feature = "image"), doc = include_str!("../README.md"))]
 #![deny(missing_docs)]
 
-mod code39_variants;
 mod content;
 mod content_kind;
 mod copies;
@@ -13,6 +12,7 @@ mod reduce;
 mod scanner;
 mod timer;
 mod types;
+mod variants;
 pub use content::{Content, ContentKind, Field, parse_barcode_content, parse_content};
 pub use format::Format;
 use multiformat::{outline::overlap_quads, sampling::Gray};
@@ -304,16 +304,15 @@ impl Scanner {
         mut settings: scanner::ScanOptions,
     ) -> InspectionResult {
         let addons = self.options.ean_add_on_policy;
-        let selected = code39_variants::engine_bits(formats.bits());
-        // A Code 39 read that was not asked for is dropped unless it is a valid variant.
+        let selected = variants::engine_bits(formats.bits());
+        // A read of a base format that was not asked for is dropped unless it is a valid variant.
         settings.stop_after_first &= selected & !formats.bits() == 0;
         let engine = &mut self.engine;
         let mut output = engine.scan_formats_typed_with_addons(source, settings, selected, addons);
         output.drop_placeless();
         let mut result =
             InspectionResult::from_engine(output, size, self.options.mode, start.elapsed());
-        // Code32 and PZN are interpretations of Code 39 reads.
-        code39_variants::apply(formats.bits(), &mut result.barcodes, &mut result.undecoded);
+        variants::apply(formats.bits(), &mut result.barcodes, &mut result.undecoded);
         result
     }
 

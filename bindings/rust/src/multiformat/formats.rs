@@ -59,6 +59,7 @@ pub const MATRIX25: u64 = 134_217_728;
 /// Telepen ASCII and self-identifying AIM numeric/mixed modes.
 pub const TELEPEN: u64 = 268_435_456;
 /// Legacy numeric interpretation of Telepen ASCII-start labels.
+#[allow(dead_code, reason = "Hosts translate this format before scanning.")]
 pub const TELEPEN_NUMERIC: u64 = 536_870_912;
 /// `MicroPDF417` stacked barcode, all 34 sizes.
 pub const MICRO_PDF417: u64 = 1_073_741_824;
@@ -99,4 +100,4 @@ pub const RETAIL_MASK: u64 = 15;
 /// nearly all postal codes.
 pub const MATRIX_MASK: u64 = 31_884_780_379_648;
 /// The formats read along scanlines.
-pub const LINEAR_MASK: u64 = 38_483_929_358_847;
+pub const LINEAR_MASK: u64 = 38_483_392_487_935;

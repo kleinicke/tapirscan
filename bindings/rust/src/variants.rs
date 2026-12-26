@@ -1,90 +1,108 @@
-//! Other interpretations of Code 39 reads: the pharmacy numbers Code 32 and PZN,
-//! and Extended (full-ASCII) Code 39.
+//! The formats that give the text of another one differently: the pharmacy numbers Code 32 and
+//! PZN and Extended (full-ASCII) Code 39 for Code 39 symbols, numeric Telepen for Telepen.
 //!
-//! All are ordinary Code 39 symbols. Selecting `Code32`, `PZN` or `Code39Extended`
-//! runs the Code 39 reader; a read whose content is valid in that scheme is
-//! reported with that format and the interpreted text (the number, or the
-//! content with its shift pairs expanded). The Code 39 content stays available as
-//! payload bytes. With Code 39 also selected, content without shift characters
-//! stays a Code 39 read. Other Code 39 reads are kept only when Code 39
-//! itself is selected; otherwise they and unread Code 39 regions are undecoded
-//! regions of the selected variant, or of unknown format when both are selected.
+//! Their bars are ordinary ones, so the reader of the base format finds them. A read that fits a
+//! selected variant gets its format and text, and the characters of the bars as payload bytes.
+//! The base format keeps the other reads if it is selected, too; if not, these and its unread
+//! regions are undecoded regions of the variant, or of unknown format with several selected.
 
-use crate::multiformat::syntax::Syntax;
-use crate::{Barcode, Format, UndecodedRegion, format::SUPPORTED_MASK};
+use crate::multiformat::{syntax::Syntax, telepen};
+use crate::{Barcode, Format, UndecodedRegion, content};
 
-/// The formats read by the Code 39 reader. The other formats have
-/// their own readers.
-const VARIANT_MASK: u64 =
-    Format::Code32 as u64 | Format::Pzn as u64 | Format::Code39Extended as u64;
+/// Each base format with its variants; the first that fits counts.
+const VARIANTS: [(Format, &[Format]); 2] = [
+    (
+        Format::Code39,
+        &[Format::Code32, Format::Pzn, Format::Code39Extended],
+    ),
+    (Format::Telepen, &[Format::TelepenNumeric]),
+];
+
+/// The bits of the formats that the engine reads for those of `bits`.
+pub(crate) fn engine_bits(bits: u64) -> u64 {
+    VARIANTS.iter().fold(bits, |bits, &(base, variants)| {
+        let own = variants
+            .iter()
+            .fold(0, |own, &variant| own | variant as u64);
+        if bits & own == 0 {
+            bits
+        } else {
+            bits & !own | base as u64
+        }
+    })
+}
+
+/// Give reads and regions of the base formats the format and text of the selected variants.
+pub(crate) fn apply(bits: u64, barcodes: &mut Vec<Barcode>, undecoded: &mut Vec<UndecodedRegion>) {
+    let selected = |format: Format| bits & format as u64 != 0;
+    for (base, variants) in VARIANTS {
+        let variants = variants.iter().copied().filter(|&format| selected(format));
+        let variants: Vec<Format> = variants.collect();
+        // It is unknown which one of several a region would have been.
+        let of_region = match variants[..] {
+            [] => continue,
+            [variant] => Some(variant),
+            _ => None,
+        };
+        let is_base = |format: Format| format == base;
+        for barcode in barcodes.iter_mut().filter(|read| is_base(read.format)) {
+            let read = variants.iter().find_map(|&format| {
+                let (text, identifier) = read_as(format, barcode, selected(base))?;
+                Some((format, text, identifier))
+            });
+            if let Some((format, text, identifier)) = read {
+                let printed = std::mem::replace(&mut barcode.text, text);
+                barcode.payload_bytes = Some(printed.into_bytes());
+                barcode.format = format;
+                barcode.symbology_identifier = identifier;
+            }
+        }
+        if selected(base) {
+            continue;
+        }
+        for region in undecoded.iter_mut() {
+            if region.format.is_some_and(is_base) {
+                region.format = of_region;
+            }
+        }
+        let others = barcodes.extract_if(.., |read| is_base(read.format));
+        undecoded.extend(others.map(|read| UndecodedRegion {
+            format: of_region,
+            polygon: read.polygon,
+        }));
+    }
+}
+
+/// The text and symbology identifier of `barcode` as the variant `format`, if it fits.
+/// `or_base`: whether the base format is selected, too.
+fn read_as(format: Format, barcode: &Barcode, or_base: bool) -> Option<(String, Option<String>)> {
+    let printed = &barcode.text;
+    let (text, syntax) = match format {
+        Format::Code32 => (code32_number(printed)?, Syntax::Plain),
+        Format::Pzn => (pzn_number(printed)?, Syntax::Plain),
+        Format::Code39Extended => {
+            let plain = !printed.contains(['$', '%', '/', '+']) || content::is_hibc(printed);
+            if or_base && plain {
+                return None;
+            }
+            (full_ascii(printed)?, Syntax::Plain)
+        }
+        Format::TelepenNumeric => {
+            // The other start patterns say themselves what is a pair of digits.
+            let identifier = &barcode.symbology_identifier;
+            if identifier.as_deref() != Some("]B0") {
+                return Some((printed.clone(), identifier.clone()));
+            }
+            telepen::as_digits(printed)?
+        }
+        _ => return None,
+    };
+    let identifier = syntax.identifier(format, &text).map(str::to_owned);
+    Some((text, identifier))
+}
 
 /// Code 32 base-32 alphabet: digits and consonants (no A, E, I, O).
 const CODE32_ALPHABET: &[u8; 32] = b"0123456789BCDFGHJKLMNPQRSTUVWXYZ";
-
-/// Format bits for the engine, with Code 39 for these formats.
-pub(crate) const fn engine_bits(bits: u64) -> u64 {
-    let base = bits & !VARIANT_MASK;
-    if bits & VARIANT_MASK == 0 {
-        base
-    } else {
-        base | Format::Code39 as u64
-    }
-}
-
-/// Reinterpret Code 39 reads and regions for the selected formats.
-pub(crate) fn apply(bits: u64, barcodes: &mut Vec<Barcode>, undecoded: &mut Vec<UndecodedRegion>) {
-    debug_assert_eq!(bits & !SUPPORTED_MASK, 0);
-    if bits & VARIANT_MASK == 0 {
-        return;
-    }
-    let code39 = Format::Code39 as u64;
-    for barcode in barcodes.iter_mut().filter(|b| b.format == Format::Code39) {
-        let shifted = barcode.text.contains(['$', '%', '/', '+']);
-        let converted = [
-            (Format::Code32, code32_number as fn(&str) -> Option<String>),
-            (Format::Pzn, pzn_number),
-            (Format::Code39Extended, full_ascii),
-        ]
-        .into_iter()
-        .filter(|(format, _)| {
-            bits & *format as u64 != 0
-                && (*format != Format::Code39Extended || shifted || bits & code39 == 0)
-        })
-        .find_map(|(format, convert)| convert(&barcode.text).map(|text| (format, text)));
-        if let Some((format, text)) = converted {
-            let raw = std::mem::replace(&mut barcode.text, text);
-            barcode
-                .payload_bytes
-                .get_or_insert_with(|| raw.into_bytes());
-            barcode.format = format;
-            barcode.symbology_identifier = Syntax::Plain
-                .identifier(format, &barcode.text)
-                .map(str::to_owned);
-        }
-    }
-    if bits & code39 == 0 {
-        // Report only selected formats: a Code 39 symbol that is no valid number
-        // of the selected scheme is an unread candidate for it.
-        let variant = [Format::Code32, Format::Pzn, Format::Code39Extended]
-            .into_iter()
-            .find(|format| bits & VARIANT_MASK == *format as u64);
-        for region in undecoded.iter_mut() {
-            if region.format == Some(Format::Code39) {
-                region.format = variant;
-            }
-        }
-        barcodes.retain(|barcode| {
-            let keep = barcode.format != Format::Code39;
-            if !keep {
-                undecoded.push(UndecodedRegion {
-                    format: variant,
-                    polygon: barcode.polygon,
-                });
-            }
-            keep
-        });
-    }
-}
 
 /// Italian pharmacy code: six base-32 characters encoding 8 digits plus a
 /// check digit, returned as the 9-digit number with leading zeros.
@@ -267,6 +285,48 @@ mod tests {
             ]
         );
         assert_eq!(engine_bits(ext), code39);
+    }
+
+    #[test]
+    fn health_industry_labels_stay_code39() {
+        let label = "+A123BJC5D6E71G";
+        let bits = Format::Code39Extended as u64;
+        let mut reads = vec![barcode(label)];
+        apply(bits | Format::Code39 as u64, &mut reads, &mut Vec::new());
+        assert_eq!((reads[0].format, &*reads[0].text), (Format::Code39, label));
+        apply(bits, &mut reads, &mut Vec::new());
+        assert_eq!(reads[0].text, "a123BJC5D6E71G");
+    }
+
+    #[test]
+    fn numeric_telepen_keeps_the_printed_characters() {
+        let telepen = |text: &str, identifier: &str| Barcode {
+            format: Format::Telepen,
+            symbology_identifier: Some(identifier.into()),
+            ..barcode(text)
+        };
+        let numeric = Format::TelepenNumeric as u64;
+        assert_eq!(engine_bits(numeric | 1), Format::Telepen as u64 | 1);
+        for bits in [numeric, numeric | Format::Telepen as u64] {
+            let mut reads = vec![telepen("9&C*", "]B0"), telepen("123456", "]B1")];
+            apply(bits, &mut reads, &mut Vec::new());
+            for (read, text, printed) in [
+                (&reads[0], "30114015", "9&C*"),
+                (&reads[1], "123456", "123456"),
+            ] {
+                assert_eq!((read.format, &*read.text), (Format::TelepenNumeric, text));
+                assert_eq!(read.payload_bytes.as_deref(), Some(printed.as_bytes()));
+                assert_eq!(read.symbology_identifier.as_deref(), Some("]B1"));
+            }
+        }
+        // Characters that are no pairs of digits.
+        let mut reads = vec![telepen("\x10A\x10", "]B0")];
+        apply(
+            numeric | Format::Telepen as u64,
+            &mut reads,
+            &mut Vec::new(),
+        );
+        assert_eq!(reads[0].format, Format::Telepen);
     }
 
     #[test]

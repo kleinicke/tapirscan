@@ -37,17 +37,12 @@ pub enum Symbology {
     Pharmacode,
     Code11,
     Telepen,
-    /// Telepen whose ASCII start stands for digits too.
-    TelepenNumeric,
 }
 
 impl Symbology {
     /// Whether symbols carry a check character, which every read must pass.
     pub fn has_check(self) -> bool {
-        matches!(
-            self,
-            Self::Code128 | Self::Code93 | Self::Telepen | Self::TelepenNumeric
-        )
+        matches!(self, Self::Code128 | Self::Code93 | Self::Telepen)
     }
 }
 
@@ -327,7 +322,7 @@ impl Code {
                 (code.starts, code.data, code.least) = (11..12, 0..11, 4);
                 code.stops = vec![elements(code11::START_STOP.into(), 5)];
             }
-            Symbology::Telepen | Symbology::TelepenNumeric => code.with_words(),
+            Symbology::Telepen => code.with_words(),
         }
         code
     }
@@ -763,22 +758,16 @@ fn decode(symbology: Symbology, values: &[usize], stop: usize) -> Option<Read> {
             )
         }
         Symbology::Code11 => (Format::Code11, code11::text(&values[1..])?),
-        Symbology::Telepen | Symbology::TelepenNumeric => {
-            let numeric = symbology == Symbology::TelepenNumeric;
+        Symbology::Telepen => {
             let words = values[1..].iter().map(|&v| u8::try_from(v).ok());
             let words: Vec<u8> = words.collect::<Option<_>>()?;
             if values[0] != 128 + stop {
                 return None;
             }
-            let format = if numeric {
-                Format::TelepenNumeric
-            } else {
-                Format::Telepen
-            };
-            let (text, syntax) = telepen::text(&words, stop, numeric)?;
+            let (text, syntax) = telepen::text(&words, stop)?;
             return Some(Read {
                 syntax,
-                ..Read::new(format, text, [0; 2], 0.)
+                ..Read::new(Format::Telepen, text, [0; 2], 0.)
             });
         }
     };

@@ -1213,6 +1213,11 @@ fn hibc_check(data: &[u8]) -> Option<u8> {
     Some(HIBC_ALPHABET[sum % 43])
 }
 
+/// Whether `text` is that of a health industry label.
+pub(crate) fn is_hibc(text: &str) -> bool {
+    text.starts_with('+') && hibc(text).is_some()
+}
+
 /// ANSI/HIBC 2.6 supplier labeling: primary data (labeler, product, unit of
 /// measure), secondary data (quantity, expiry, lot or serial) or both
 /// concatenated with `/`, each optionally followed by `/`-separated

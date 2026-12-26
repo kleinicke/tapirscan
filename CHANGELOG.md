@@ -154,7 +154,8 @@ Processor instructions for a picture, compared with 1.8.1 on 74 photos:
   formats without a check, so use it to find out which format you have. Only Code 32, PZN, Extended
   Code 39 and numeric Telepen stay outside: they give the text of another format differently.
   `common1D` is gone. In Rust, C++, Java, Swift and Dart the constants for `1D` and `2D` have these
-  names too, `ONE_D` instead of `LINEAR` and `TWO_D` instead of `MATRIX`.
+  names too, `ONE_D` instead of `LINEAR` and `TWO_D` instead of `MATRIX`. Rust's list of all formats
+  is `Format::VALUES` instead of `Format::ALL`.
 - **High and Very High are one mode, High.** The name `very-high` is gone in every language. High
   reads everything that Medium reads, then scans a sharpened copy of the image and, if nothing is
   read by then, one with lifted shadows and a turned one.
@@ -202,6 +203,9 @@ Processor instructions for a picture, compared with 1.8.1 on 74 photos:
 - QR Codes keep Katakana, Greek and Cyrillic in Hanzi mode, characters that are cut between two
   segments, and bytes outside the declared character set. With FNC1 in second position they are no
   longer marked as GS1, and their text starts with the application indicator.
+- With `Code39` and `Code39Extended` selected, health industry labels (HIBC) stay Code 39 with their
+  fields, instead of losing their first characters. `TelepenNumeric` gives the printed characters as
+  payload bytes, as the Code 39 variants do.
 - Aztec Codes are marked as GS1 only when FNC1 comes first, and a DotCode no longer when FNC1 follows
   its first two digits, which name an application.
 - Micro QR Codes of size M3 with level M correct four damaged codewords instead of three.

@@ -83,7 +83,7 @@ pub mod shear;
 pub mod small_symbols;
 pub mod stripes;
 pub mod syntax;
-mod telepen;
+pub(crate) mod telepen;
 pub mod two_of_five;
 use crate::Format;
 use crate::multiformat::numeric::{f32_u8, usize_f32, usize_u32};

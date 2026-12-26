@@ -1,7 +1,6 @@
 use super::{Code, Follower, Found, Path, Row, Side, Symbology, whole::Whole, width};
 use crate::multiformat::blur::phi;
 use crate::multiformat::numeric::{f32_usize, usize_f32};
-use crate::multiformat::syntax::Syntax;
 use std::cell::OnceCell;
 
 const ALL: [Symbology; 13] = [
@@ -93,7 +92,7 @@ fn printed(symbology: Symbology, text: &str, ratio: f32, wrong: usize) -> Vec<f3
             values.insert(0, 11);
             (values, 0)
         }
-        Symbology::Telepen | Symbology::TelepenNumeric => {
+        Symbology::Telepen => {
             let mut values: Vec<usize> = text.bytes().map(usize::from).collect();
             let sum = values.iter().sum::<usize>() + wrong;
             values.push((127 - sum % 127) % 127);
@@ -188,20 +187,6 @@ fn modules_near_one_pixel_and_wide_ones_read_in_both_directions() {
             assert_eq!(found.read.text, text);
             assert!((found.ends[0] - ends[0]).abs() < 3. + pitch);
         }
-    }
-}
-
-#[test]
-fn telepen_digit_pairs_are_declared() {
-    // The codewords of 001234567890, which are ASCII characters too.
-    let words = "\u{1b}'=Si";
-    let (gray, ends) = row(&printed(Symbology::Telepen, words, 2., 0), 2.2, 0.8);
-    for (symbology, text, syntax) in [
-        (Symbology::Telepen, words, Syntax::Plain),
-        (Symbology::TelepenNumeric, "0012345678", Syntax::Numeric),
-    ] {
-        let read = read([symbology], &gray, ends, 1.).expect(text).read;
-        assert_eq!((&*read.text, read.syntax), (text, syntax));
     }
 }
 
