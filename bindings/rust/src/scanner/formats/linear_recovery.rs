@@ -221,7 +221,8 @@ fn read_copy(
 
 /// The [`read_box`] of a copy with even light, reduced by `factor`. Even light also brings out
 /// what covers a code, and only the check digit or the fixed shapes of the characters tell the
-/// numbers made up there: ITF and Codabar have neither and are read from a reduced copy only.
+/// numbers made up there: ITF, Codabar and Pharmacode have neither and are read from a reduced
+/// copy only.
 fn read_evened(
     image: Gray<'_>,
     best: Proposal,
@@ -229,7 +230,7 @@ fn read_evened(
     mask: u64,
     sampler: &mut fast_profile::Sampler,
 ) -> Vec<Read> {
-    const UNCHECKED: u64 = ITF | CODABAR;
+    const UNCHECKED: u64 = ITF | CODABAR | PHARMACODE;
     let reads = read_copy(image, best, (factor, true), mask & !UNCHECKED, sampler);
     if factor == 1 || !reads.is_empty() {
         return reads;
@@ -592,10 +593,30 @@ mod read_copy_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::multiformat::formats::ITF;
     use crate::multiformat::gray_linear::Symbology;
     use crate::multiformat::gray_linear::tests::{printed, row};
     use crate::multiformat::numeric::{f32_u8, usize_f32};
+
+    #[test]
+    fn numbers_without_a_check_are_not_read_from_an_evened_copy() {
+        for (symbology, mask, text) in [
+            (Symbology::Itf, ITF, "12345678"),
+            (Symbology::Codabar, CODABAR, "31117013206375"),
+            (Symbology::Pharmacode, PHARMACODE, "123456"),
+        ] {
+            let (row, ends) = row(&printed(symbology, text, 3., 0), 3., 0.6);
+            let row: Vec<u8> = row.into_iter().map(f32_u8).collect();
+            let [left, right] = ends.map(f64::from);
+            let polygon = [[left, 5.], [right, 5.], [right, 55.], [left, 55.]];
+            let best = Proposal { polygon, score: 1. };
+            let pixels = row.repeat(60);
+            let image = Gray::new(&pixels, row.len(), 60);
+            let sampler = &mut fast_profile::Sampler::default();
+            let evened = read_copy(image, best, (1, true), mask, sampler);
+            assert_eq!(evened.len(), 1, "{symbology:?}");
+            assert!(read_evened(image, best, 1, mask, sampler).is_empty());
+        }
+    }
 
     #[test]
     fn short_itf_in_a_finer_box_needs_four_digits_and_a_close_fit() {
