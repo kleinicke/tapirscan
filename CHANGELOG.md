@@ -1,12 +1,35 @@
 # Release notes
 
+## Unreleased
+
+- Rows of modules in a QR Code or another 2D code are very seldom read as an ITF code of two digits
+  now. It happened in Low, and in every mode with ITF alone, to QR Codes of some links. A two-digit
+  label that is less than about eight modules high and close to other print is sometimes missed.
+- Python and JavaScript: the errors for the mode `very-high` and the formats `linear` and `matrix` say
+  what to use instead, as does the one for `ScanSession` in Python.
+- The [README](README.md#supported-formats) shows what each format looks like, where it is found and
+  which group reads it. Airline baggage tags carry ITF, not IATA 2 of 5, as the format guide said.
+
 ## 2.0.0
 
 Many more codes are read, above all small, blurred, tilted, curved and damaged ones, for much less
-work. The API gains symbology identifiers and clearer format groups, and Python a new one. High and Very
-High are one mode, and JavaScript's experimental Turbo presets are gone. `scan` with its `values` and
-`barcodes` works as before in every language; some other names have changed, see
-[upgrading from 1.8.1](docs/API_MIGRATION.md#upgrading-from-181).
+work. `scan` with its `values` and `barcodes` works as before in every language.
+
+### What breaks
+
+- **`all` has 40 formats instead of 18**, takes longer and has formats without a check. Write
+  `extended` for what `all` was.
+- **`common1D` is gone.** Write `["retail", "Code128", "Code39", "ITF"]`.
+- **The mode `very-high` is gone.** Write `high`, which now does the work of both.
+- **ITF codes of two digits are read**, and MSI Plessey codes without a valid check digit. If your labels
+  have a fixed length or a check digit, check it.
+- **Python**: `scan_first(image)` replaces `stop_after_first=True`. `ScanSession`, which stays in
+  JavaScript, and `library_dir` are gone.
+- **JavaScript**: the Turbo presets are gone. If you serve the WASM files yourself, copy `scan.wasm`.
+- **`parallel`** is on or off, and the environment variables `TAPIRSCAN_THREADS` and
+  `TAPIRSCAN_LIBRARY_DIR` are gone.
+
+The [migration guide](docs/API_MIGRATION.md#upgrading-from-181) has the full list for every language.
 
 ### Codes read
 
@@ -29,42 +52,30 @@ which were kept apart while the scanner was developed:
 | Postal codes                       |   671 |   375 |   621 |
 | **All**                            | 6,551 | 4,104 | 6,022 |
 
-- **Every mode** reads more codes that are small, blurred, tilted or low in contrast. Symbols are
-  compared with a drawn, blurred copy of themselves instead of being cut into black and white first.
-  Low, which reads fewer of them than Medium, also takes the strongest unread places this way.
+- **Every mode** reads more codes that are small, blurred, tilted, low in contrast or in uneven light, and
+  codes in noisy pictures.
 - **EAN and UPC** codes are read on bent or creased packages, under glare, behind plastic, in little
   light and with one damaged digit: Medium reads 4,985 instead of 4,244 codes on 6,175 test
   photos.
-- **Light on dark**: every mode reads bar codes printed light on dark; Low did not read them at all.
-  A light QR Code is also read beside a dark one.
-- **Curved and tilted labels**: bar codes on bottles and jars or photographed at a steep angle,
-  QR Codes and Data Matrix symbols on bent surfaces, and Aztec Codes and stacked DataBar labels on
-  bottles are read more often.
-- **Trimmed labels**: Code 39, Code 93, Code 128, Codabar, ITF, MSI Plessey, Telepen and 2 of 5
-  codes need a margin of only one to four modules where dark ground follows on both sides, and Code
-  128 also where a line is printed close to one end.
+- **Light on dark**: every mode reads bar codes printed light on dark, except PDF417; Low did not read
+  them at all. A light QR Code is also read beside a dark one.
+- **Curved and tilted labels**: bar codes, QR Codes, Data Matrix, Aztec Codes and stacked DataBar labels
+  on bottles and jars or photographed at a steep angle are read more often.
+- **Trimmed labels**: most bar codes need a margin of only one to four modules where dark ground follows
+  on both sides.
 - **Sheets**: equal labels close above each other are counted one by one, dense sheets take about
-  half the time, small labels in large photos are found, and PDF417 sheets no longer lose
-  most codes when the picture shifts by a few pixels. In return, a label that a stripe of
+  half the time, and small labels in large photos are found. In return, a label that a stripe of
   glare, ink or tape cuts in two is counted twice more often.
-- **Damaged codes**: a scratched or partly covered Code 128, Code 93, Data Matrix, MicroPDF417, Micro
-  QR or rMQR symbol is read more often, as are large bar codes in worn print. One hidden character of
-  a Code 128 or Code 93 is computed from the check characters if all others read clearly.
-- **Noisy pictures**, such as those a camera takes in little light: codes of every kind are read more
-  often, because the noise is removed before the readers start.
-- **Uneven light**: codes in a shadow, at its edge or in uneven light are read more often, above all
-  stacked DataBar and, in Medium, MaxiCode and bar codes of every kind.
+- **Damaged codes**: scratched or partly covered Code 128, Code 93, Data Matrix, MicroPDF417, Micro
+  QR and rMQR symbols are read more often. One hidden character of a Code 128 or Code 93 is computed from
+  the check characters if all others read clearly.
 - **Codes of dots**: small and blurred DotCode symbols are read more often, as are, in Medium, dot-peened
   and ink-jet Data Matrix symbols in large photos.
-- **Wide gaps**: Code 39, Codabar and Code 11 are read with wide gaps between the characters.
-- **Postal codes** that are blurred, seen at an angle or crossed by the edge of a shadow are read more
-  often in Medium, and as often with all postal formats selected as with one. So are light ones on
-  dark ground, up to about 85 pixels high. Searching for all of them takes less work.
+- **Postal codes** that are blurred, seen at an angle, crossed by a shadow or light on dark are read more
+  often, and as often with all postal formats selected as with one.
 - **Add-ons** of two or five digits beside EAN and UPC codes are read more often at steep angles, on
-  curved labels and in small print, far less often wrongly where they are cut off, and in about two
-  thirds of the time. In return, those under glare, on wavy paper or much paler than the code are
-  read less often.
-- MSI Plessey is read without a check digit and from one digit on, ITF from two digits on.
+  curved labels and in small print, and far less often wrongly. In return, those under glare, on wavy
+  paper or much paler than the code are read less often.
 - MicroPDF417 codes that hold Code 128 or GS1 data, a lot or serial number, or a 05 or 06 macro, and
   MaxiCode symbols that hold only the address are read. Before, they were left out.
 
@@ -86,19 +97,23 @@ which were kept apart while the scanner was developed:
 
 Processor instructions for a picture, compared with 1.8.1 on 74 photos:
 
-| Formats           | Medium |   Low |
-| ----------------- | -----: | ----: |
-| All               |  −53 % | −37 % |
-| Retail            |  −61 % | −22 % |
-| Data Matrix alone |  −56 % | −36 % |
-| QR Code alone     |   −6 % | +10 % |
-| Code 128 alone    |   −7 % | −12 % |
+| Formats                               | Medium |   Low |
+| ------------------------------------- | -----: | ----: |
+| 20 formats: `extended`, Telepen, rMQR |  −53 % | −37 % |
+| Retail                                |  −61 % | −22 % |
+| Data Matrix alone                     |  −56 % | −36 % |
+| QR Code alone                         |   −6 % | +10 % |
+| Code 128 alone                        |   −7 % | −12 % |
 
-- With all formats, a frame without a code, such as a camera pointed at a wall, takes Medium a fifth to
+- `all` names 40 formats now instead of 18. On photos without a code it takes about 15 % less
+  processor time than the `all` of 1.8.1 in Medium, but 20 % more in Low and 40 % more in High.
+  `extended`, which has the same 18 formats as that, takes about 55 % less in Medium, 40 % less in Low
+  and 20 % less in High. Low with the retail formats takes about as long as before there.
+- With these 20 formats, a frame without a code, such as a camera pointed at a wall, takes Medium a fifth to
   two fifths of the work, and less than a tenth if there is noise in it. With the retail formats
   alone, a blank frame takes as much as before and a wall about 40 % less. With Code 128 alone, a
   wall takes half as much again, because blurred and faint labels are looked for longer.
-- Finely striped ground, such as cardboard, fabric or brushed metal, takes less work with all formats, and
+- Finely striped ground, such as cardboard, fabric or brushed metal, takes less work with them, too, and
   MicroPDF417 labels on it are read more often.
 - The time varies less between nearly equal images, such as frames turned by a fraction of a degree.
 - Packed gray images are scanned in place and are the cheapest input.
@@ -234,8 +249,9 @@ writer, `tapirscan/write` and `tapirscan.write`.
   head and of mirrored symbols.
 - High sorts all its barcodes by support, as documented. Those it found only on an altered copy of the
   image came last before, however well they were supported.
-- Python and the MCP server read transparent images as they look on white. A black code on a
-  transparent PNG was not found before; a white one no longer is.
+- Python and the MCP server read transparent image files and Pillow images as they look on white. A
+  black code on a transparent PNG was not found before; a white one no longer is. The alpha channel
+  of a NumPy array is ignored, as before.
 - QR Codes keep Katakana, Greek and Cyrillic in Hanzi mode, characters that are cut between two
   segments, and bytes outside the declared character set. With FNC1 in second position they are no
   longer marked as GS1, and their text starts with the application indicator.
