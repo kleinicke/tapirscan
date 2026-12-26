@@ -477,7 +477,7 @@ fn decoys_read_as_nothing() {
             .render()
             .expect("render");
         patches += sample.decoys.len();
-        for b in read_formats(&sample.image, tapirscan::Formats::ALL) {
+        for b in read_formats(&sample.image, tapirscan::Formats::EXTENDED) {
             if b.text != "4006381333931" {
                 false_reads.push((seed, b.format, b.text));
             }

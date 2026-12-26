@@ -3,7 +3,7 @@
 ## Unreleased
 
 Many more codes are read, above all small, blurred, tilted, curved and damaged ones, for much less
-work. The API gains symbology identifiers and a GS1 format group, and Python a new one. High and Very
+work. The API gains symbology identifiers and clearer format groups, and Python a new one. High and Very
 High are one mode, and JavaScript's experimental Turbo presets are gone. `scan` with its `values` and
 `barcodes` works as before in every language; some other names have changed, see
 [upgrading from 1.8.1](docs/API_MIGRATION.md#upgrading-from-181).
@@ -129,14 +129,13 @@ Processor instructions for a picture, compared with 1.8.1 on 74 photos:
   and C++, `symbologyIdentifier` in JavaScript, Java, Swift and Dart, and
   `TAPIRSCAN_FIELD_SYMBOLOGY_IDENTIFIER` in C. The text stays as it is. The
   [table](docs/FORMATS.md#symbology-identifiers) lists the identifiers of all formats.
-- `formats="gs1"` selects GS1's formats, with the opt-in GS1 Composite; add DotCode by name. Every
-  binding has the group, such as `Formats::GS1` in Rust. Codes without GS1
-  data are reported too; the [format guide](docs/FORMATS.md#format-matrix) shows how to leave them out.
+- The format groups `extended` and `postal`, see [Changed](#changed). The
+  [format guide](docs/FORMATS.md#format-matrix) shows how to read only GS1 data.
 - `tapirscan/browser/retail` is `tapirscan/browser` for pages that scan only products. It reads
   EAN-13, EAN-8, UPC-A and UPC-E with the same results in every mode, and
   [loads 0.9 MB](docs/BROWSER_DEPLOYMENT.md#what-a-build-contains) of WASM (0.35 MB with gzip)
   instead of 3.2 MB (1.3 MB). Its file is `tapirscan/wasm/retail.wasm`.
-- JavaScript: a list of formats can hold groups, as in `formats: ["gs1", "DotCode"]`, and
+- JavaScript: a list of formats can hold groups, as in `formats: ["retail", "DataBar"]`, and
   `formatGroups` has the formats of each group. It replaces `retailFormats`, `commonLinearFormats`,
   `commonFormats`, `linearFormats` and `matrixFormats`.
 - JavaScript: every result has an `imageSize`, so that a page can draw outlines over a picture it
@@ -147,6 +146,14 @@ Processor instructions for a picture, compared with 1.8.1 on 74 photos:
 
 ### Changed
 
+- **The format group `all` has every kind of barcode, 40 formats instead of 18.** What it had before
+  is now `extended`: `common` and the formats of tickets, ID cards, parcels, hospitals and libraries.
+  With `retail`, `common`, `extended` and `all`, each group holds the one before; `1D` and `2D` are
+  the two halves of `extended`, and `postal` has the codes on letters. `all` takes longer and has
+  formats without a check, so use it to find out which format you have. Only Code 32, PZN, Extended
+  Code 39 and numeric Telepen stay outside: they give the text of another format differently.
+  `common1D` is gone. In Rust, C++, Java, Swift and Dart the constants for `1D` and `2D` have these
+  names too, `ONE_D` instead of `LINEAR` and `TWO_D` instead of `MATRIX`.
 - **High and Very High are one mode, High.** The name `very-high` is gone in every language. High
   reads everything that Medium reads, then scans a sharpened copy of the image and, if nothing is
   read by then, one with lifted shadows and a turned one.

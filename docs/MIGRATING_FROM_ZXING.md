@@ -67,7 +67,7 @@ RGB, so convert OpenCV frames with `cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)` (fa
 `color_order="BGR"`. Without `formats`, Tapirscan reads the `"common"` group
 (EAN13, UPCA, EAN8, UPCE, Code128, Code39, ITF, QR Code and Data Matrix), where
 these readers default to all supported formats. `"retail"` keeps only the four
-EAN/UPC formats; `"all"` reads all but the opt-in formats.
+EAN/UPC formats; `"extended"` adds PDF417, Aztec, DataBar and more; `"all"` reads every kind.
 
 ## Formats
 
@@ -78,28 +78,28 @@ EAN/UPC formats; `"all"` reads all but the opt-in formats.
 | `ISBN`                                                   | none                                | `EAN13`; content kind `ISBN` with `isbn13`, `isbn10` |
 | `Code128`                                                | `CODE_128`                          | `Code128` (includes GS1-128)                         |
 | `Code39`, `Code39Std`                                    | `CODE_39`                           | `Code39`                                             |
-| `Code39Ext`                                              | none                                | `Code39Extended` (opt-in)                            |
-| `Code32`, `PZN`                                          | none                                | `Code32`, `PZN` (opt-in)                             |
+| `Code39Ext`                                              | none                                | `Code39Extended`                                     |
+| `Code32`, `PZN`                                          | none                                | `Code32`, `PZN`                                      |
 | `Code93`, `Codabar`                                      | `CODE_93`, `CODABAR`                | `Code93`, `Codabar`                                  |
 | `ITF`, `ITF14`                                           | `ITF`                               | `ITF`                                                |
 | `DataBar`, `DataBarOmni`, `DataBarStk`, `DataBarStkOmni` | `RSS_14`                            | `DataBar`                                            |
 | `DataBarExp`, `DataBarExpStk`                            | `RSS_EXPANDED`                      | `DataBarExpanded`                                    |
 | `DataBarLtd`, `DataBarLimited`                           | none                                | `DataBarLimited`                                     |
-| `Telepen*`                                               | none                                | `Telepen`, `TelepenNumeric` (opt-in)                 |
+| `Telepen*`                                               | none                                | `Telepen`, `TelepenNumeric`                          |
 | `DXFilmEdge`                                             | none                                | none                                                 |
-| none                                                     | none                                | `MSIPlessey` (opt-in)                                |
-| none                                                     | none                                | `Industrial25`, `Pharmacode` (opt-in)                |
-| none                                                     | none                                | `IATA25`, `Matrix25`, `Datalogic25` (opt-in)         |
+| none                                                     | none                                | `MSIPlessey`                                         |
+| none                                                     | none                                | `Industrial25`, `Pharmacode`                         |
+| none                                                     | none                                | `IATA25`, `Matrix25`, `Datalogic25`                  |
 | `QRCode`, `QRCodeModel2`                                 | `QR_CODE`                           | `QRCode`                                             |
 | `MicroQRCode`                                            | `MICRO_QR_CODE`                     | `MicroQRCode`                                        |
-| `RMQRCode`                                               | none                                | `RMQRCode` (opt-in)                                  |
+| `RMQRCode`                                               | none                                | `RMQRCode`                                           |
 | `QRCodeModel1`                                           | none                                | none                                                 |
 | `DataMatrix`                                             | `DATA_MATRIX`                       | `DataMatrix`                                         |
 | `PDF417`, `CompactPDF417`                                | `PDF_417`                           | `PDF417`                                             |
-| `MicroPDF417`                                            | none                                | `MicroPDF417` (opt-in)                               |
+| `MicroPDF417`                                            | none                                | `MicroPDF417`                                        |
 | `Aztec`, `AztecCode`, `AztecRune`                        | `AZTEC`                             | `Aztec` (includes Rune)                              |
 | `MaxiCode`                                               | `MAXICODE`                          | `MaxiCode`                                           |
-| `All`, `AllReadable`                                     |                                     | `"all"` (opt-in formats stay excluded)               |
+| `All`, `AllReadable`                                     |                                     | `"all"`                                              |
 | `AllLinear`, `AllMatrix`                                 |                                     | `"1D"`, `"2D"`                                       |
 | `AllRetail`                                              |                                     | `"retail"` (no DataBar; add it explicitly)           |
 

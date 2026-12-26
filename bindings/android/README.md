@@ -65,18 +65,18 @@ val result = withContext(Dispatchers.Default) { scanner.scan(pixels, width, heig
 `Format.COMMON`), the `EanAddOnPolicy` (default `IGNORE`) and `parallel`, fixed when
 the scanner is created. `withParallel(false)` keeps each scan on the calling thread,
 for apps that already [scan on several threads](../../docs/PERFORMANCE.md#threads-and-servers).
-`Format` is generated from `config/formats.json` with the presets
-`RETAIL`, `COMMON_1D`, `COMMON`, `LINEAR`, `MATRIX`, `GS1` and `ALL`. A per-call
+`Format` is generated from `config/formats.json` with the groups
+`RETAIL`, `COMMON`, `EXTENDED`, `ALL`, `ONE_D`, `TWO_D` and `POSTAL`. A per-call
 `ScanOptions.defaults().withFormats(...)` overrides the scanner's formats for that
 call only. Use `ScanOptions.defaults().withStopAfterFirst(true)` when the camera needs one accepted item.
 
 For example, `ScannerOptions.defaults().withFormats(Format.COMMON)` selects the common group.
-See the [format and keyword-group matrix](../../docs/FORMATS.md#format-matrix)
-for group membership and the opt-in formats, which `ALL` leaves out. Add formats to a group with a set of your own:
+The [format guide](../../docs/FORMATS.md#format-matrix) lists the formats of each group. Add formats
+to a group with a set of your own:
 
 ```java
-Set<Format> formats = EnumSet.of(Format.DOT_CODE);
-formats.addAll(Format.GS1);
+Set<Format> formats = EnumSet.of(Format.DATA_BAR);
+formats.addAll(Format.RETAIL);
 ```
 
 Each `Barcode` has `text()`, `format()`, `polygon()`, `rect()`, `support()`,

@@ -10,15 +10,15 @@ from ._format_registry import (
     FORMAT_BITS,
     FORMAT_GROUPS,
     BarcodeFormat,
-    Format,
     FormatGroup,
+    FormatName,
 )
 
 FormatSelection: TypeAlias = (
-    Format
+    FormatName
     | BarcodeFormat
     | FormatGroup
-    | Iterable[Format | BarcodeFormat | FormatGroup]
+    | Iterable[FormatName | BarcodeFormat | FormatGroup]
 )
 """A format, a group such as `"1D"`, or any iterable of them."""
 
@@ -61,8 +61,17 @@ def known_names() -> dict[str, str]:
     return {plain_name(name): str(name) for name in (*FORMAT_BITS, *FORMAT_GROUPS)}
 
 
+# The groups that this version no longer has.
+REMOVED_GROUPS = {
+    "common1D": ' Use ["retail", "Code128", "Code39", "ITF"].',
+    "gs1": ' Use ["extended", "GS1Composite"]; they read codes without GS1 data too.',
+}
+
+
 def suggestion(name: str) -> str:
     """Return " Did you mean ...?" for a misspelled format or group, or ""."""
+    if name in REMOVED_GROUPS:
+        return REMOVED_GROUPS[name]
     known, plain = known_names(), plain_name(name)
     close = [plain] if plain in known else get_close_matches(plain, known)
     if not close and plain:  # An abbreviation, such as "QR".

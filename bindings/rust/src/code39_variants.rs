@@ -1,4 +1,4 @@
-//! Opt-in interpretations of Code 39 reads: the pharmacy numbers Code 32 and PZN,
+//! Other interpretations of Code 39 reads: the pharmacy numbers Code 32 and PZN,
 //! and Extended (full-ASCII) Code 39.
 //!
 //! All are ordinary Code 39 symbols. Selecting `Code32`, `PZN` or `Code39Extended`
@@ -13,7 +13,7 @@
 use crate::multiformat::syntax::Syntax;
 use crate::{Barcode, Format, UndecodedRegion, format::SUPPORTED_MASK};
 
-/// The opt-in formats read by the Code 39 reader. Other opt-in formats have
+/// The formats read by the Code 39 reader. The other formats have
 /// their own readers.
 const VARIANT_MASK: u64 =
     Format::Code32 as u64 | Format::Pzn as u64 | Format::Code39Extended as u64;
@@ -21,7 +21,7 @@ const VARIANT_MASK: u64 =
 /// Code 32 base-32 alphabet: digits and consonants (no A, E, I, O).
 const CODE32_ALPHABET: &[u8; 32] = b"0123456789BCDFGHJKLMNPQRSTUVWXYZ";
 
-/// Format bits for the engine: opt-in formats are read by the Code 39 reader.
+/// Format bits for the engine, with Code 39 for these formats.
 pub(crate) const fn engine_bits(bits: u64) -> u64 {
     let base = bits & !VARIANT_MASK;
     if bits & VARIANT_MASK == 0 {
@@ -31,7 +31,7 @@ pub(crate) const fn engine_bits(bits: u64) -> u64 {
     }
 }
 
-/// Reinterpret Code 39 reads and regions for the selected opt-in formats.
+/// Reinterpret Code 39 reads and regions for the selected formats.
 pub(crate) fn apply(bits: u64, barcodes: &mut Vec<Barcode>, undecoded: &mut Vec<UndecodedRegion>) {
     debug_assert_eq!(bits & !SUPPORTED_MASK, 0);
     if bits & VARIANT_MASK == 0 {

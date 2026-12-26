@@ -34,61 +34,61 @@ public enum Format: UInt64, CaseIterable, Sendable, CustomStringConvertible {
     case dataBarExpanded = 16384
     /// `MaxiCode`.
     case maxiCode = 131072
-    /// Italian pharmacy code: a Code 39 symbol reported as its 9-digit number (opt-in).
+    /// Italian pharmacy code: a Code 39 symbol reported as its 9-digit number.
     case code32 = 262144
-    /// German pharmacy number: a Code 39 symbol reported as its 8- or 7-digit number (opt-in).
+    /// German pharmacy number: a Code 39 symbol reported as its 8- or 7-digit number.
     case pzn = 524288
-    /// MSI Plessey with a mod-10 check digit (opt-in).
+    /// MSI Plessey with a mod-10 check digit.
     case msiPlessey = 1048576
-    /// Industrial 2 of 5 (Standard 2 of 5), bars-only, digits as printed (opt-in).
+    /// Industrial 2 of 5 (Standard 2 of 5), bars-only, digits as printed.
     case industrial25 = 2097152
-    /// Laetus Pharmacode (one-track), values 32 to 131069 (opt-in).
+    /// Laetus Pharmacode (one-track), values 32 to 131069.
     case pharmacode = 4194304
     /// GS1 `DataBar` Limited.
     case dataBarLimited = 8388608
     /// Micro QR Code, versions M1 to M4.
     case microQrCode = 16777216
-    /// Extended (full-ASCII) Code 39: a Code 39 symbol with shift pairs expanded (opt-in).
+    /// Extended (full-ASCII) Code 39: a Code 39 symbol with shift pairs expanded.
     case code39Extended = 33554432
-    /// IATA 2 of 5, bars-only, digits as printed (opt-in).
+    /// IATA 2 of 5, bars-only, digits as printed.
     case iata25 = 67108864
-    /// Matrix 2 of 5 (Zint: Standard 2 of 5), digits as printed (opt-in).
+    /// Matrix 2 of 5 (Zint: Standard 2 of 5), digits as printed.
     case matrix25 = 134217728
-    /// Telepen ASCII and self-identifying AIM numeric/mixed modes (opt-in).
+    /// Telepen ASCII and self-identifying AIM numeric/mixed modes.
     case telepen = 268435456
-    /// Opt-in legacy numeric interpretation of Telepen ASCII-start labels.
+    /// Legacy numeric interpretation of Telepen ASCII-start labels.
     case telepenNumeric = 536870912
-    /// `MicroPDF417` stacked barcode, all 34 sizes (opt-in).
+    /// `MicroPDF417` stacked barcode, all 34 sizes.
     case microPdf417 = 1073741824
-    /// Rectangular Micro QR Code, all 32 sizes at M/H correction (opt-in).
+    /// Rectangular Micro QR Code, all 32 sizes at M/H correction.
     case rmQrCode = 2147483648
-    /// Royal Mail 4-State Customer Code (RM4SCC, CBC), reported without its check character (opt-in).
+    /// Royal Mail 4-State Customer Code (RM4SCC, CBC), reported without its check character.
     case rm4scc = 4294967296
-    /// Dutch KIX 4-state code of the Netherlands post, read as a postcode, house number and suffix (opt-in).
+    /// Dutch KIX 4-state code of the Netherlands post, read as a postcode, house number and suffix.
     case kix = 8589934592
-    /// Australia Post 4-State Customer Barcode, reported as FCC, DPID and customer information (opt-in).
+    /// Australia Post 4-State Customer Barcode, reported as FCC, DPID and customer information.
     case australiaPost = 17179869184
-    /// Japan Post 4-State Customer Code, reported without its check character and padding (opt-in).
+    /// Japan Post 4-State Customer Code, reported without its check character and padding.
     case japanPost = 34359738368
-    /// USPS Intelligent Mail barcode, reported as tracking code then routing ZIP (opt-in).
+    /// USPS Intelligent Mail barcode, reported as tracking code then routing ZIP.
     case intelligentMail = 68719476736
-    /// Han Xin Code (ISO/IEC 20830), versions 1 to 84 (opt-in).
+    /// Han Xin Code (ISO/IEC 20830), versions 1 to 84.
     case hanXin = 137438953472
-    /// `DotCode` (AIM), dot matrix symbols (opt-in).
+    /// `DotCode` (AIM), dot matrix symbols.
     case dotCode = 274877906944
-    /// Royal Mail Mailmark 4-state barcodes C and L, read as format, version, class, supply chain, item and destination postcode (opt-in).
+    /// Royal Mail Mailmark 4-state barcodes C and L, read as format, version, class, supply chain, item and destination postcode.
     case mailmark = 549755813888
-    /// Code 11 (USD-8) with one or two modulo-11 check digits, reported with them (opt-in).
+    /// Code 11 (USD-8) with one or two modulo-11 check digits, reported with them.
     case code11 = 1099511627776
-    /// Korea Post barcode, six digits and a modulo-10 check digit, reported with it (opt-in).
+    /// Korea Post barcode, six digits and a modulo-10 check digit, reported with it.
     case koreaPost = 2199023255552
-    /// USPS POSTNET two-state code, read as the ZIP code digits and the check digit (opt-in).
+    /// USPS POSTNET two-state code, read as the ZIP code digits and the check digit.
     case postnet = 4398046511104
-    /// USPS PLANET two-state code, read as its digits and the check digit (opt-in).
+    /// USPS PLANET two-state code, read as its digits and the check digit.
     case planet = 8796093022208
-    /// GS1 Composite: a linear GS1 symbol with its CC-A, CC-B or CC-C component, read as one combined GS1 element string (opt-in).
+    /// GS1 Composite: a linear GS1 symbol with its CC-A, CC-B or CC-C component, read as one combined GS1 element string.
     case gs1Composite = 17592186044416
-    /// Datalogic 2 of 5, digits as printed (opt-in).
+    /// Datalogic 2 of 5, digits as printed.
     case datalogic25 = 35184372088832
 
     /// Stable name shared with the other language bindings, such as `"QRCode"`.
@@ -183,75 +183,75 @@ public struct Formats: OptionSet, Sendable {
     public static let dataBarExpanded = Formats(.dataBarExpanded)
     /// `MaxiCode`.
     public static let maxiCode = Formats(.maxiCode)
-    /// Italian pharmacy code: a Code 39 symbol reported as its 9-digit number (opt-in).
+    /// Italian pharmacy code: a Code 39 symbol reported as its 9-digit number.
     public static let code32 = Formats(.code32)
-    /// German pharmacy number: a Code 39 symbol reported as its 8- or 7-digit number (opt-in).
+    /// German pharmacy number: a Code 39 symbol reported as its 8- or 7-digit number.
     public static let pzn = Formats(.pzn)
-    /// MSI Plessey with a mod-10 check digit (opt-in).
+    /// MSI Plessey with a mod-10 check digit.
     public static let msiPlessey = Formats(.msiPlessey)
-    /// Industrial 2 of 5 (Standard 2 of 5), bars-only, digits as printed (opt-in).
+    /// Industrial 2 of 5 (Standard 2 of 5), bars-only, digits as printed.
     public static let industrial25 = Formats(.industrial25)
-    /// Laetus Pharmacode (one-track), values 32 to 131069 (opt-in).
+    /// Laetus Pharmacode (one-track), values 32 to 131069.
     public static let pharmacode = Formats(.pharmacode)
     /// GS1 `DataBar` Limited.
     public static let dataBarLimited = Formats(.dataBarLimited)
     /// Micro QR Code, versions M1 to M4.
     public static let microQrCode = Formats(.microQrCode)
-    /// Extended (full-ASCII) Code 39: a Code 39 symbol with shift pairs expanded (opt-in).
+    /// Extended (full-ASCII) Code 39: a Code 39 symbol with shift pairs expanded.
     public static let code39Extended = Formats(.code39Extended)
-    /// IATA 2 of 5, bars-only, digits as printed (opt-in).
+    /// IATA 2 of 5, bars-only, digits as printed.
     public static let iata25 = Formats(.iata25)
-    /// Matrix 2 of 5 (Zint: Standard 2 of 5), digits as printed (opt-in).
+    /// Matrix 2 of 5 (Zint: Standard 2 of 5), digits as printed.
     public static let matrix25 = Formats(.matrix25)
-    /// Telepen ASCII and self-identifying AIM numeric/mixed modes (opt-in).
+    /// Telepen ASCII and self-identifying AIM numeric/mixed modes.
     public static let telepen = Formats(.telepen)
-    /// Opt-in legacy numeric interpretation of Telepen ASCII-start labels.
+    /// Legacy numeric interpretation of Telepen ASCII-start labels.
     public static let telepenNumeric = Formats(.telepenNumeric)
-    /// `MicroPDF417` stacked barcode, all 34 sizes (opt-in).
+    /// `MicroPDF417` stacked barcode, all 34 sizes.
     public static let microPdf417 = Formats(.microPdf417)
-    /// Rectangular Micro QR Code, all 32 sizes at M/H correction (opt-in).
+    /// Rectangular Micro QR Code, all 32 sizes at M/H correction.
     public static let rmQrCode = Formats(.rmQrCode)
-    /// Royal Mail 4-State Customer Code (RM4SCC, CBC), reported without its check character (opt-in).
+    /// Royal Mail 4-State Customer Code (RM4SCC, CBC), reported without its check character.
     public static let rm4scc = Formats(.rm4scc)
-    /// Dutch KIX 4-state code of the Netherlands post, read as a postcode, house number and suffix (opt-in).
+    /// Dutch KIX 4-state code of the Netherlands post, read as a postcode, house number and suffix.
     public static let kix = Formats(.kix)
-    /// Australia Post 4-State Customer Barcode, reported as FCC, DPID and customer information (opt-in).
+    /// Australia Post 4-State Customer Barcode, reported as FCC, DPID and customer information.
     public static let australiaPost = Formats(.australiaPost)
-    /// Japan Post 4-State Customer Code, reported without its check character and padding (opt-in).
+    /// Japan Post 4-State Customer Code, reported without its check character and padding.
     public static let japanPost = Formats(.japanPost)
-    /// USPS Intelligent Mail barcode, reported as tracking code then routing ZIP (opt-in).
+    /// USPS Intelligent Mail barcode, reported as tracking code then routing ZIP.
     public static let intelligentMail = Formats(.intelligentMail)
-    /// Han Xin Code (ISO/IEC 20830), versions 1 to 84 (opt-in).
+    /// Han Xin Code (ISO/IEC 20830), versions 1 to 84.
     public static let hanXin = Formats(.hanXin)
-    /// `DotCode` (AIM), dot matrix symbols (opt-in).
+    /// `DotCode` (AIM), dot matrix symbols.
     public static let dotCode = Formats(.dotCode)
-    /// Royal Mail Mailmark 4-state barcodes C and L, read as format, version, class, supply chain, item and destination postcode (opt-in).
+    /// Royal Mail Mailmark 4-state barcodes C and L, read as format, version, class, supply chain, item and destination postcode.
     public static let mailmark = Formats(.mailmark)
-    /// Code 11 (USD-8) with one or two modulo-11 check digits, reported with them (opt-in).
+    /// Code 11 (USD-8) with one or two modulo-11 check digits, reported with them.
     public static let code11 = Formats(.code11)
-    /// Korea Post barcode, six digits and a modulo-10 check digit, reported with it (opt-in).
+    /// Korea Post barcode, six digits and a modulo-10 check digit, reported with it.
     public static let koreaPost = Formats(.koreaPost)
-    /// USPS POSTNET two-state code, read as the ZIP code digits and the check digit (opt-in).
+    /// USPS POSTNET two-state code, read as the ZIP code digits and the check digit.
     public static let postnet = Formats(.postnet)
-    /// USPS PLANET two-state code, read as its digits and the check digit (opt-in).
+    /// USPS PLANET two-state code, read as its digits and the check digit.
     public static let planet = Formats(.planet)
-    /// GS1 Composite: a linear GS1 symbol with its CC-A, CC-B or CC-C component, read as one combined GS1 element string (opt-in).
+    /// GS1 Composite: a linear GS1 symbol with its CC-A, CC-B or CC-C component, read as one combined GS1 element string.
     public static let gs1Composite = Formats(.gs1Composite)
-    /// Datalogic 2 of 5, digits as printed (opt-in).
+    /// Datalogic 2 of 5, digits as printed.
     public static let datalogic25 = Formats(.datalogic25)
 
     /// EAN-13, UPC-A, EAN-8 and UPC-E.
     public static let retail: Formats = [.ean13, .upcA, .ean8, .upcE]
-    /// Retail formats plus Code 128, Code 39 and ITF.
-    public static let common1D: Formats = [.ean13, .upcA, .ean8, .upcE, .code128, .code39, .itf]
-    /// Common linear formats plus QR Code and Data Matrix.
+    /// Retail formats, Code 128, Code 39, ITF, QR Code and Data Matrix: the default.
     public static let common: Formats = [.ean13, .upcA, .ean8, .upcE, .code128, .code39, .itf, .qrCode, .dataMatrix]
-    /// All linear formats except the opt-in ones, including DataBar variants.
-    public static let linear: Formats = [.ean13, .upcA, .ean8, .upcE, .code128, .code39, .itf, .codabar, .code93, .dataBar, .dataBarExpanded, .dataBarLimited]
-    /// QR Code, Data Matrix, PDF417, Aztec, MaxiCode and Micro QR.
-    public static let matrix: Formats = [.qrCode, .dataMatrix, .pdf417, .aztec, .maxiCode, .microQrCode]
-    /// GS1's formats, with the opt-in GS1 Composite; add DotCode by name.
-    public static let gs1: Formats = [.ean13, .upcA, .ean8, .upcE, .itf, .code128, .dataBar, .dataBarExpanded, .dataBarLimited, .gs1Composite, .dataMatrix, .qrCode]
-    /// Every format except the opt-in formats, which are selected by name.
-    public static let all: Formats = [.ean13, .upcA, .ean8, .upcE, .code128, .code39, .itf, .codabar, .code93, .dataBar, .dataBarExpanded, .dataBarLimited, .qrCode, .dataMatrix, .pdf417, .aztec, .maxiCode, .microQrCode]
+    /// Common formats and those of tickets, ID cards, parcels, hospitals and libraries.
+    public static let extended: Formats = [.ean13, .upcA, .ean8, .upcE, .code128, .code39, .itf, .qrCode, .dataMatrix, .codabar, .code93, .dataBar, .dataBarExpanded, .dataBarLimited, .pdf417, .aztec, .maxiCode, .microQrCode]
+    /// Every kind of barcode, without the formats that only give the text of another one differently.
+    public static let all: Formats = [.ean13, .upcA, .ean8, .upcE, .code128, .code39, .itf, .qrCode, .dataMatrix, .codabar, .code93, .dataBar, .dataBarExpanded, .dataBarLimited, .pdf417, .aztec, .maxiCode, .microQrCode, .rm4scc, .kix, .mailmark, .australiaPost, .japanPost, .koreaPost, .intelligentMail, .postnet, .planet, .msiPlessey, .code11, .pharmacode, .telepen, .industrial25, .iata25, .matrix25, .datalogic25, .microPdf417, .rmQrCode, .hanXin, .dotCode, .gs1Composite]
+    /// The bar codes of the extended group.
+    public static let oneD: Formats = [.ean13, .upcA, .ean8, .upcE, .code128, .code39, .itf, .codabar, .code93, .dataBar, .dataBarExpanded, .dataBarLimited]
+    /// The 2D codes of the extended group.
+    public static let twoD: Formats = [.qrCode, .dataMatrix, .pdf417, .aztec, .maxiCode, .microQrCode]
+    /// The bar codes that post offices print on letters.
+    public static let postal: Formats = [.rm4scc, .kix, .mailmark, .australiaPost, .japanPost, .koreaPost, .intelligentMail, .postnet, .planet]
 }

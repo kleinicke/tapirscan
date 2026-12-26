@@ -74,11 +74,13 @@ inline std::string_view to_string(Mode mode) {
     return "";
 }
 
-/// Nonempty format selection. Combine formats and presets with `|`.
+/// A nonempty selection of formats. Combine formats and groups with `|`.
 class Formats {
     std::uint64_t bits_;
     constexpr explicit Formats(std::uint64_t bits) : bits_(bits) {
-        if (bits == 0 || (bits & ~(TAPIRSCAN_FORMATS_ALL | TAPIRSCAN_FORMATS_OPT_IN)) != 0)
+        constexpr std::uint64_t every = TAPIRSCAN_FORMATS_ALL | TAPIRSCAN_FORMAT_CODE32 |
+            TAPIRSCAN_FORMAT_PZN | TAPIRSCAN_FORMAT_CODE39EXTENDED | TAPIRSCAN_FORMAT_TELEPEN_NUMERIC;
+        if (bits == 0 || (bits & ~every) != 0)
             throw std::invalid_argument("empty or unsupported format selection");
     }
 
@@ -86,18 +88,18 @@ public:
     constexpr Formats(Format format) : Formats(static_cast<std::uint64_t>(format)) {}
     /// EAN-13, UPC-A, EAN-8 and UPC-E.
     static constexpr Formats retail() { return Formats(TAPIRSCAN_FORMATS_RETAIL); }
-    /// Retail formats plus Code 128, Code 39 and ITF.
-    static constexpr Formats common_1d() { return Formats(TAPIRSCAN_FORMATS_COMMON_1D); }
-    /// Common linear formats plus QR Code and Data Matrix.
+    /// Retail formats, Code 128, Code 39, ITF, QR Code and Data Matrix: the default.
     static constexpr Formats common() { return Formats(TAPIRSCAN_FORMATS_COMMON); }
-    /// All linear formats except the opt-in ones.
-    static constexpr Formats linear() { return Formats(TAPIRSCAN_FORMATS_LINEAR); }
-    /// QR Code, Data Matrix, PDF417, Aztec, MaxiCode and Micro QR.
-    static constexpr Formats matrix() { return Formats(TAPIRSCAN_FORMATS_MATRIX); }
-    /// GS1's formats, with the opt-in GS1 Composite; add DotCode by name.
-    static constexpr Formats gs1() { return Formats(TAPIRSCAN_FORMATS_GS1); }
-    /// Every format except the opt-in formats, which are selected by name.
+    /// Common formats and those of tickets, ID cards, parcels, hospitals and libraries.
+    static constexpr Formats extended() { return Formats(TAPIRSCAN_FORMATS_EXTENDED); }
+    /// Every kind of barcode, without the formats that only give the text of another one differently.
     static constexpr Formats all() { return Formats(TAPIRSCAN_FORMATS_ALL); }
+    /// The bar codes of the extended group.
+    static constexpr Formats one_d() { return Formats(TAPIRSCAN_FORMATS_1D); }
+    /// The 2D codes of the extended group.
+    static constexpr Formats two_d() { return Formats(TAPIRSCAN_FORMATS_2D); }
+    /// The bar codes that post offices print on letters.
+    static constexpr Formats postal() { return Formats(TAPIRSCAN_FORMATS_POSTAL); }
     /// A native TAPIRSCAN_FORMAT_* mask. Empty or unknown bits throw std::invalid_argument.
     static constexpr Formats from_bits(std::uint64_t bits) { return Formats(bits); }
 

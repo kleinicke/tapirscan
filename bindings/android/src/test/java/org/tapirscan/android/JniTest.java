@@ -202,9 +202,9 @@ public final class JniTest {
             for (int y = top; y < bottom; y++)
                 Arrays.fill(postal, y * postalWidth + 20 + 12 * i, y * postalWidth + 26 + 12 * i, (byte) 0);
         }
-        check(Format.RM4SCC.bit() == 1L << 32 && !Format.ALL.contains(Format.RM4SCC), "RM4SCC bit");
+        check(Format.RM4SCC.bit() == 1L << 32 && Format.POSTAL.contains(Format.RM4SCC), "RM4SCC bit");
         try (Scanner common = new Scanner()) {
-            check(common.scan(postal, postalWidth, 64, 1, 0).barcodes().isEmpty(), "RM4SCC is opt-in");
+            check(common.scan(postal, postalWidth, 64, 1, 0).barcodes().isEmpty(), "common leaves out RM4SCC");
             Barcode postalRead = common.scan(postal, postalWidth, 64, 1, 0,
                     ScanOptions.defaults().withFormats(only(Format.RM4SCC))).best().get();
             check(postalRead.format() == Format.RM4SCC && postalRead.text().equals("W1J0TR01"), "RM4SCC read");
@@ -225,11 +225,11 @@ public final class JniTest {
         } catch (IllegalArgumentException expected) {
             // formats must be nonempty
         }
-        // Presets and opt-in formats.
-        check(Format.LINEAR.contains(Format.CODE93) && !Format.LINEAR.contains(Format.QR_CODE), "linear preset");
-        check(Format.MATRIX.contains(Format.AZTEC) && !Format.MATRIX.contains(Format.EAN13), "matrix preset");
-        check(!Format.ALL.contains(Format.PZN) && Format.ALL.contains(Format.MAXI_CODE), "all preset");
-        check(!Format.ALL.contains(Format.GS1_COMPOSITE) && Format.GS1.contains(Format.GS1_COMPOSITE), "gs1 preset");
+        // Groups.
+        check(Format.ONE_D.contains(Format.CODE93) && !Format.ONE_D.contains(Format.QR_CODE), "1D");
+        check(Format.TWO_D.contains(Format.AZTEC) && !Format.TWO_D.contains(Format.EAN13), "2D");
+        check(!Format.EXTENDED.contains(Format.GS1_COMPOSITE) && Format.EXTENDED.contains(Format.MAXI_CODE), "extended");
+        check(!Format.ALL.contains(Format.PZN) && Format.ALL.contains(Format.GS1_COMPOSITE), "all");
         new Scanner(new ScannerOptions(Mode.LOW, only(Format.CODE32, Format.PZN, Format.MSI_PLESSEY,
                 Format.INDUSTRIAL25, Format.PHARMACODE),
                 EanAddOnPolicy.READ)).close();

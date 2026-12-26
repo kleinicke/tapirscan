@@ -46,77 +46,78 @@ pub enum Format {
     DataBarExpanded = 16_384,
     /// `MaxiCode`.
     MaxiCode = 131_072,
-    /// Italian pharmacy code: a Code 39 symbol reported as its 9-digit number (opt-in).
+    /// Italian pharmacy code: a Code 39 symbol reported as its 9-digit number.
     Code32 = 262_144,
     #[serde(rename = "PZN")]
-    /// German pharmacy number: a Code 39 symbol reported as its 8- or 7-digit number (opt-in).
+    /// German pharmacy number: a Code 39 symbol reported as its 8- or 7-digit number.
     Pzn = 524_288,
     #[serde(rename = "MSIPlessey")]
-    /// MSI Plessey with a mod-10 check digit (opt-in).
+    /// MSI Plessey with a mod-10 check digit.
     MsiPlessey = 1_048_576,
-    /// Industrial 2 of 5 (Standard 2 of 5), bars-only, digits as printed (opt-in).
+    /// Industrial 2 of 5 (Standard 2 of 5), bars-only, digits as printed.
     Industrial25 = 2_097_152,
-    /// Laetus Pharmacode (one-track), values 32 to 131069 (opt-in).
+    /// Laetus Pharmacode (one-track), values 32 to 131069.
     Pharmacode = 4_194_304,
     /// GS1 `DataBar` Limited.
     DataBarLimited = 8_388_608,
     #[serde(rename = "MicroQRCode")]
     /// Micro QR Code, versions M1 to M4.
     MicroQrCode = 16_777_216,
-    /// Extended (full-ASCII) Code 39: a Code 39 symbol with shift pairs expanded (opt-in).
+    /// Extended (full-ASCII) Code 39: a Code 39 symbol with shift pairs expanded.
     Code39Extended = 33_554_432,
     #[serde(rename = "IATA25")]
-    /// IATA 2 of 5, bars-only, digits as printed (opt-in).
+    /// IATA 2 of 5, bars-only, digits as printed.
     Iata25 = 67_108_864,
-    /// Matrix 2 of 5 (Zint: Standard 2 of 5), digits as printed (opt-in).
+    /// Matrix 2 of 5 (Zint: Standard 2 of 5), digits as printed.
     Matrix25 = 134_217_728,
-    /// Telepen ASCII and self-identifying AIM numeric/mixed modes (opt-in).
+    /// Telepen ASCII and self-identifying AIM numeric/mixed modes.
     Telepen = 268_435_456,
-    /// Opt-in legacy numeric interpretation of Telepen ASCII-start labels.
+    /// Legacy numeric interpretation of Telepen ASCII-start labels.
     TelepenNumeric = 536_870_912,
     #[serde(rename = "MicroPDF417")]
-    /// `MicroPDF417` stacked barcode, all 34 sizes (opt-in).
+    /// `MicroPDF417` stacked barcode, all 34 sizes.
     MicroPdf417 = 1_073_741_824,
     #[serde(rename = "RMQRCode")]
-    /// Rectangular Micro QR Code, all 32 sizes at M/H correction (opt-in).
+    /// Rectangular Micro QR Code, all 32 sizes at M/H correction.
     RmQrCode = 2_147_483_648,
     #[serde(rename = "RM4SCC")]
-    /// Royal Mail 4-State Customer Code (RM4SCC, CBC), reported without its check character (opt-in).
+    /// Royal Mail 4-State Customer Code (RM4SCC, CBC), reported without its check character.
     Rm4scc = 4_294_967_296,
     #[serde(rename = "KIX")]
-    /// Dutch KIX 4-state code of the Netherlands post, read as a postcode, house number and suffix (opt-in).
+    /// Dutch KIX 4-state code of the Netherlands post, read as a postcode, house number and suffix.
     Kix = 8_589_934_592,
-    /// Australia Post 4-State Customer Barcode, reported as FCC, DPID and customer information (opt-in).
+    /// Australia Post 4-State Customer Barcode, reported as FCC, DPID and customer information.
     AustraliaPost = 17_179_869_184,
-    /// Japan Post 4-State Customer Code, reported without its check character and padding (opt-in).
+    /// Japan Post 4-State Customer Code, reported without its check character and padding.
     JapanPost = 34_359_738_368,
-    /// USPS Intelligent Mail barcode, reported as tracking code then routing ZIP (opt-in).
+    /// USPS Intelligent Mail barcode, reported as tracking code then routing ZIP.
     IntelligentMail = 68_719_476_736,
-    /// Han Xin Code (ISO/IEC 20830), versions 1 to 84 (opt-in).
+    /// Han Xin Code (ISO/IEC 20830), versions 1 to 84.
     HanXin = 137_438_953_472,
-    /// `DotCode` (AIM), dot matrix symbols (opt-in).
+    /// `DotCode` (AIM), dot matrix symbols.
     DotCode = 274_877_906_944,
-    /// Royal Mail Mailmark 4-state barcodes C and L, read as format, version, class, supply chain, item and destination postcode (opt-in).
+    /// Royal Mail Mailmark 4-state barcodes C and L, read as format, version, class, supply chain, item and destination postcode.
     Mailmark = 549_755_813_888,
-    /// Code 11 (USD-8) with one or two modulo-11 check digits, reported with them (opt-in).
+    /// Code 11 (USD-8) with one or two modulo-11 check digits, reported with them.
     Code11 = 1_099_511_627_776,
-    /// Korea Post barcode, six digits and a modulo-10 check digit, reported with it (opt-in).
+    /// Korea Post barcode, six digits and a modulo-10 check digit, reported with it.
     KoreaPost = 2_199_023_255_552,
     #[serde(rename = "POSTNET")]
-    /// USPS POSTNET two-state code, read as the ZIP code digits and the check digit (opt-in).
+    /// USPS POSTNET two-state code, read as the ZIP code digits and the check digit.
     Postnet = 4_398_046_511_104,
     #[serde(rename = "PLANET")]
-    /// USPS PLANET two-state code, read as its digits and the check digit (opt-in).
+    /// USPS PLANET two-state code, read as its digits and the check digit.
     Planet = 8_796_093_022_208,
     #[serde(rename = "GS1Composite")]
-    /// GS1 Composite: a linear GS1 symbol with its CC-A, CC-B or CC-C component, read as one combined GS1 element string (opt-in).
+    /// GS1 Composite: a linear GS1 symbol with its CC-A, CC-B or CC-C component, read as one combined GS1 element string.
     Gs1Composite = 17_592_186_044_416,
-    /// Datalogic 2 of 5, digits as printed (opt-in).
+    /// Datalogic 2 of 5, digits as printed.
     Datalogic25 = 35_184_372_088_832,
 }
 
 impl Format {
-    /// Every format in native bit order, including the opt-in formats.
+    /// The list of every format, in native bit order. The group [`crate::Formats::ALL`] leaves out
+    /// those that only give the text of another format differently.
     pub const ALL: &[Self] = &[
         Self::Ean13,
         Self::Upca,
@@ -222,13 +223,22 @@ impl std::fmt::Display for Format {
     }
 }
 
-pub(crate) const RETAIL_MASK: u64 = 15;
-pub(crate) const COMMON_LINEAR_MASK: u64 = 127;
-pub(crate) const COMMON_MASK: u64 = 1_663;
-pub(crate) const LINEAR_MASK: u64 = 8_413_695;
-pub(crate) const MATRIX_MASK: u64 = 16_915_968;
-pub(crate) const GS1_MASK: u64 = 17_592_194_459_231;
-pub(crate) const ALL_FORMATS_MASK: u64 = LINEAR_MASK | MATRIX_MASK;
-/// Opt-in formats: selected by name, never by `ALL`; of the presets, only `GS1` has some.
-pub(crate) const OPT_IN_MASK: u64 = 70_368_718_749_696;
-pub(crate) const SUPPORTED_MASK: u64 = ALL_FORMATS_MASK | OPT_IN_MASK;
+impl crate::Formats {
+    /// EAN-13, UPC-A, EAN-8 and UPC-E.
+    pub const RETAIL: Self = Self(15);
+    /// Retail formats, Code 128, Code 39, ITF, QR Code and Data Matrix: the default.
+    pub const COMMON: Self = Self(1_663);
+    /// Common formats and those of tickets, ID cards, parcels, hospitals and libraries.
+    pub const EXTENDED: Self = Self(25_329_663);
+    /// Every kind of barcode, without the formats that only give the text of another one differently.
+    pub const ALL: Self = Self(70_368_172_867_583);
+    /// The bar codes of the extended group.
+    pub const ONE_D: Self = Self(8_413_695);
+    /// The 2D codes of the extended group.
+    pub const TWO_D: Self = Self(16_915_968);
+    /// The bar codes that post offices print on letters.
+    pub const POSTAL: Self = Self(16_076_062_588_928);
+}
+
+/// The bits of every format.
+pub(crate) const SUPPORTED_MASK: u64 = 70_368_744_079_359;

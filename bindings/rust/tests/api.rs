@@ -26,16 +26,35 @@ fn default_formats_are_common() {
 }
 
 #[test]
-fn micro_pdf417_is_explicit_only() {
-    assert_ne!(Formats::ALL | Format::MicroPdf417, Formats::ALL);
-    assert_ne!(Formats::MATRIX | Format::MicroPdf417, Formats::MATRIX);
-    for format in [Format::Telepen, Format::RmQrCode] {
-        assert_ne!(Formats::ALL | format, Formats::ALL);
-        assert_ne!(
-            Formats::LINEAR | Formats::MATRIX | format,
-            Formats::LINEAR | Formats::MATRIX
-        );
+fn groups_nest() {
+    for (small, large) in [
+        (Formats::RETAIL, Formats::COMMON),
+        (Formats::COMMON, Formats::EXTENDED),
+        (Formats::EXTENDED, Formats::ALL),
+        (Formats::POSTAL, Formats::ALL),
+    ] {
+        assert_eq!(small | large, large);
+        assert_ne!(small, large);
     }
+    assert_eq!(Formats::ONE_D | Formats::TWO_D, Formats::EXTENDED);
+    let missing: Vec<_> = Format::ALL
+        .iter()
+        .copied()
+        .filter(|&format| Formats::ALL | format != Formats::ALL)
+        .collect();
+    assert_eq!(
+        missing,
+        [
+            Format::Code32,
+            Format::Pzn,
+            Format::Code39Extended,
+            Format::TelepenNumeric
+        ]
+    );
+}
+
+#[test]
+fn micro_pdf417_reads_nothing_on_blank_paper() {
     let pixels = [255; 64 * 64];
     let mut scanner = Scanner::new(ScannerOptions {
         formats: Format::MicroPdf417.into(),
@@ -726,7 +745,7 @@ fn inverted_symbols_are_read_above_each_other() {
 }
 
 #[test]
-fn opt_in_pharmacy_formats_convert_code39_reads() {
+fn pharmacy_formats_convert_code39_reads() {
     let code32 = reads(Format::Code32.into(), CODE32_BITS);
     assert_eq!(
         code32,
@@ -737,7 +756,7 @@ fn opt_in_pharmacy_formats_convert_code39_reads() {
         pzn,
         [(Format::Pzn, "02532876".into(), Some(b"-02532876".to_vec()))]
     );
-    // Without the opt-in formats the same symbols stay plain Code 39 ...
+    // Without them the same symbols stay plain Code 39 ...
     let plain = reads(Format::Code39.into(), PZN_BITS);
     assert_eq!(plain.len(), 1);
     assert_eq!(
@@ -745,7 +764,7 @@ fn opt_in_pharmacy_formats_convert_code39_reads() {
         (Format::Code39, "-02532876")
     );
     // ... `ALL` does not include them, and a Code 39 read that is not a
-    // pharmacy number is dropped when only the opt-in formats are selected.
+    // pharmacy number is dropped when only these formats are selected.
     assert_eq!(reads(Formats::ALL, CODE32_BITS)[0].0, Format::Code39);
     assert_eq!(reads(Format::Code32.into(), PZN_BITS), Vec::new());
     // It is reported as an unread region of the selected format, never as Code 39.
@@ -762,8 +781,6 @@ fn opt_in_pharmacy_formats_convert_code39_reads() {
     for region in &inspection.undecoded {
         assert_eq!(region.format, Some(Format::Code32), "{region:?}");
     }
-    assert_ne!(Formats::ALL | Format::Code32, Formats::ALL);
-    assert_ne!(Formats::ALL | Format::Pzn, Formats::ALL);
     assert!(Formats::try_from(Format::Code32 as u64 | Format::Pzn as u64).is_ok());
 }
 
@@ -773,12 +790,6 @@ fn formats_above_bit_31_round_trip() {
     assert!(bit > u64::from(u32::MAX));
     let formats = Formats::try_from(bit | Format::Ean13 as u64).unwrap();
     assert_eq!(formats, Format::Rm4scc | Format::Ean13);
-    assert_ne!(Formats::ALL | Format::Rm4scc, Formats::ALL);
-    // Of the presets, only GS1 has an opt-in format.
-    assert_eq!(
-        Formats::GS1 | Formats::ALL,
-        Formats::ALL | Format::Gs1Composite
-    );
     assert_eq!(Format::Rm4scc.as_str(), "RM4SCC");
 }
 
@@ -798,7 +809,6 @@ fn extended_code39_expands_shift_pairs_only_when_selected() {
     let both = Format::Code39Extended | Format::Code39;
     assert_eq!(reads(both, PZN_BITS)[0].0, Format::Code39);
     assert_eq!(reads(both, EXTENDED_BITS)[0].0, Format::Code39Extended);
-    assert_ne!(Formats::ALL | Format::Code39Extended, Formats::ALL);
     assert_eq!(Format::Code39Extended.as_str(), "Code39Extended");
 }
 
@@ -839,9 +849,8 @@ fn msi_plessey_is_read_in_every_mode_and_only_when_selected() {
             [(Format::MsiPlessey, "80523442".to_string())],
             "{mode:?}"
         );
-        assert_eq!(scan(Formats::ALL), Vec::new(), "{mode:?}");
+        assert_eq!(scan(Formats::EXTENDED), Vec::new(), "{mode:?}");
     }
-    assert_ne!(Formats::ALL | Format::MsiPlessey, Formats::ALL);
     assert_eq!(Format::MsiPlessey.as_str(), "MSIPlessey");
 }
 
@@ -923,9 +932,8 @@ fn industrial25_and_pharmacode_are_read_only_when_selected() {
                 [(format, text.to_string())],
                 "{mode:?}"
             );
-            assert_eq!(scan(Formats::ALL), Vec::new(), "{mode:?}");
+            assert_eq!(scan(Formats::EXTENDED), Vec::new(), "{mode:?}");
         }
-        assert_ne!(Formats::ALL | format, Formats::ALL);
     }
     assert_eq!(Format::Industrial25.as_str(), "Industrial25");
     assert_eq!(Format::Pharmacode.as_str(), "Pharmacode");
@@ -1001,10 +1009,9 @@ fn iata_matrix_and_datalogic_25_are_read_only_when_selected() {
                 [(format, "4711".to_string())],
                 "{mode:?}"
             );
-            assert_eq!(scan(Formats::ALL), Vec::new(), "{mode:?}");
+            assert_eq!(scan(Formats::EXTENDED), Vec::new(), "{mode:?}");
             assert_eq!(scan(Format::Industrial25.into()), Vec::new(), "{mode:?}");
         }
-        assert_ne!(Formats::ALL | format, Formats::ALL);
     }
     assert_eq!(Format::Iata25.as_str(), "IATA25");
     assert_eq!(Format::Matrix25.as_str(), "Matrix25");
@@ -1103,8 +1110,6 @@ fn databar_limited_and_micro_qr_are_read_with_their_presets() {
             assert_eq!(scan(family.into()), Vec::new(), "{mode:?}");
         }
     }
-    assert_eq!(Formats::LINEAR | Format::DataBarLimited, Formats::LINEAR);
-    assert_eq!(Formats::MATRIX | Format::MicroQrCode, Formats::MATRIX);
     assert_eq!(Format::DataBarLimited.as_str(), "DataBarLimited");
     assert_eq!(Format::MicroQrCode.as_str(), "MicroQRCode");
 }
@@ -1172,11 +1177,9 @@ fn han_xin_is_read_only_when_selected() {
         let expected = [(Format::HanXin, "Hello 123".to_string())];
         assert_eq!(scan(Format::HanXin.into()), expected, "{mode:?}");
         assert_eq!(scan(Format::HanXin | Format::QrCode), expected, "{mode:?}");
-        assert_eq!(scan(Formats::ALL), Vec::new(), "{mode:?}");
-        assert_eq!(scan(Formats::MATRIX), Vec::new(), "{mode:?}");
+        assert_eq!(scan(Formats::EXTENDED), Vec::new(), "{mode:?}");
     }
     assert_eq!(Format::HanXin as u64, 1 << 37);
-    assert_ne!(Formats::ALL | Format::HanXin, Formats::ALL);
     assert_eq!(Format::HanXin.as_str(), "HanXin");
 }
 
@@ -1237,11 +1240,9 @@ fn dot_code_is_read_only_when_selected() {
         let expected = [(Format::DotCode, "Hello 123".to_string())];
         assert_eq!(scan(Format::DotCode.into()), expected, "{mode:?}");
         assert_eq!(scan(Format::DotCode | Format::QrCode), expected, "{mode:?}");
-        assert_eq!(scan(Formats::ALL), Vec::new(), "{mode:?}");
-        assert_eq!(scan(Formats::MATRIX), Vec::new(), "{mode:?}");
+        assert_eq!(scan(Formats::EXTENDED), Vec::new(), "{mode:?}");
     }
     assert_eq!(Format::DotCode as u64, 1 << 38);
-    assert_ne!(Formats::ALL | Format::DotCode, Formats::ALL);
     assert_eq!(Format::DotCode.as_str(), "DotCode");
 }
 

@@ -26,6 +26,10 @@ The scanner's native ABI is unchanged.
 - The preview `ScanSession` is only in JavaScript, where nothing changes. In the other
   languages, keep the format and text of each accepted barcode in a set, or in a map
   to its quantity.
+- The group `all` now has 40 formats instead of 18, among them the postal codes and rare formats
+  without a check. **What was `all` is `extended`**, so write that to read the same formats as
+  before. `common1D` is gone: use `["retail", "Code128", "Code39", "ITF"]`, or the same four with
+  `|` or in a set in the other languages. The [table](FORMATS.md#format-matrix) has every group.
 - [Python](#python), [JavaScript](#javascript) and the
   [other languages](#rust-c-c-java-android-swift-and-dart) rename or remove a few things.
 
@@ -37,40 +41,42 @@ Programs that use `scan`, `result.values` and `result.barcodes` run unchanged. T
 old names are gone. The error for a missing attribute, such as `result.best` or
 `tapirscan.inspect`, names the new one. Python 3.10 is still supported.
 
-| In 1.8.1                                                                                        | Now                                                                                                                |
-| ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `result.best`                                                                                   | `result[0] if result else None`; the barcodes are sorted by `support`                                              |
-| `for barcode in result.barcodes`                                                                | `for barcode in result` also works, as do `len(result)` and `result[0]`                                            |
-| A result is always true                                                                         | `if result:` is false when nothing was read                                                                        |
-| `result.image` of `inspect`                                                                     | `result.image_size`, also of `scan`                                                                                |
-| `result.as_dict()`: `best`, `image`                                                             | `barcodes[0]` of the dictionary, if there is one; `image_size`                                                     |
-| `tapirscan.inspect(image, mode=...)`                                                            | `Scanner(mode).inspect(image)`                                                                                     |
-| `result.diagnostics.to_raw_dict()`                                                              | `result.diagnostics`, a plain dict; its typed fields are gone                                                      |
-| `region.format == "Unknown"`                                                                    | `region.format is None`                                                                                            |
-| `scan(image, stop_after_first=True)`                                                            | `scan_first(image)`, which returns a `Barcode` or None; also `Scanner.scan_first`                                  |
-| `inspect(..., stop_after_first=True)`, `scan_many(..., stop_after_first=True)`                  | Removed                                                                                                            |
-| `scan_many(images)` returns a list of results                                                   | It yields pairs, each when it is due: `for image, result in scan_many(images)`                                     |
-| `scan_many(..., parallel=True)`                                                                 | Removed; set the number of threads with `workers`                                                                  |
-| `parallel=None`                                                                                 | `parallel=True`, the default                                                                                       |
-| `layout="auto"`, `"CHW"`                                                                        | Delete it; the shape decides, and one that fits both, such as (3, 640, 3), is read as height, width, channels      |
-| `value_range="auto"`, `"0_255"`, `"0_1"`                                                        | Delete `"auto"`; `value_range=(0, 255)`, `(0, 1)`                                                                  |
-| `retail_formats`, `common_linear_formats`, `common_formats`, `linear_formats`, `matrix_formats` | `FORMAT_GROUPS["retail"]`, `["common1D"]`, `["common"]`, `["1D"]`, `["2D"]`; or the name of the group in `formats` |
-| `for field in content`, `field.name`, `field.value`                                             | `for name, value in content.fields`; iterating over `content` gives the names, as with a dict                      |
-| `Barcode(text, polygon, format)`                                                                | `Barcode(text, format, polygon=polygon)`                                                                           |
-| `ScanResult(barcodes)`                                                                          | `ScanResult(barcodes, image_size)`                                                                                 |
-| `InspectionResult(barcodes, mode, elapsed_ms, undecoded, image, diagnostics)`                   | `InspectionResult(barcodes, image_size, mode, elapsed_ms, undecoded, diagnostics)`                                 |
-| `ScanSession` and `ScanEntry`                                                                   | Keep a `set` or `collections.Counter` of `(barcode.format, barcode.text)`                                          |
-| `library_dir=...`, `TAPIRSCAN_LIBRARY_DIR`, `write.library_path`                                | Removed; the package uses the library that it was installed with                                                   |
-| `ScannerError` for pixels that can't be scanned                                                 | `ImageError`, a `ValueError`                                                                                       |
-| `ScannerError.code`                                                                             | `ScannerError.status`                                                                                              |
-| An `OSError` or `RuntimeError` for a missing or unsuitable native library                       | `ImportError`                                                                                                      |
-| `mode="very-high"`                                                                              | `mode="high"`                                                                                                      |
-| `barcode.gs1 is None`, `barcode.reader_initialization is None`                                  | Never; both are plain booleans, false where the format has no such mark                                            |
-| `ContentField`, `Diagnostics`, `Layout`, `ValueRange` (types)                                   | Removed                                                                                                            |
-| `from tapirscan.results import ...`, `.formats`, `.content`, `.inputs`                          | `from tapirscan import ...`                                                                                        |
-| `write.VerifyOptions` (type)                                                                    | `write.RenderOptions`                                                                                              |
-| `WrittenImage.save("code.jpg")` wrote a PNG                                                     | It raises a `ValueError`; use `to_pil().save("code.jpg")`                                                          |
-| `pip install tapirscan[pillow]`                                                                 | `pip install tapirscan`, which installs Pillow                                                                     |
+| In 1.8.1                                                                       | Now                                                                                                           |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| `result.best`                                                                  | `result[0] if result else None`; the barcodes are sorted by `support`                                         |
+| `for barcode in result.barcodes`                                               | `for barcode in result` also works, as do `len(result)` and `result[0]`                                       |
+| A result is always true                                                        | `if result:` is false when nothing was read                                                                   |
+| `result.image` of `inspect`                                                    | `result.image_size`, also of `scan`                                                                           |
+| `result.as_dict()`: `best`, `image`                                            | `barcodes[0]` of the dictionary, if there is one; `image_size`                                                |
+| `tapirscan.inspect(image, mode=...)`                                           | `Scanner(mode).inspect(image)`                                                                                |
+| `result.diagnostics.to_raw_dict()`                                             | `result.diagnostics`, a plain dict; its typed fields are gone                                                 |
+| `region.format == "Unknown"`                                                   | `region.format is None`                                                                                       |
+| `scan(image, stop_after_first=True)`                                           | `scan_first(image)`, which returns a `Barcode` or None; also `Scanner.scan_first`                             |
+| `inspect(..., stop_after_first=True)`, `scan_many(..., stop_after_first=True)` | Removed                                                                                                       |
+| `scan_many(images)` returns a list of results                                  | It yields pairs, each when it is due: `for image, result in scan_many(images)`                                |
+| `scan_many(..., parallel=True)`                                                | Removed; set the number of threads with `workers`                                                             |
+| `parallel=None`                                                                | `parallel=True`, the default                                                                                  |
+| `layout="auto"`, `"CHW"`                                                       | Delete it; the shape decides, and one that fits both, such as (3, 640, 3), is read as height, width, channels |
+| `value_range="auto"`, `"0_255"`, `"0_1"`                                       | Delete `"auto"`; `value_range=(0, 255)`, `(0, 1)`                                                             |
+| `retail_formats`, `common_formats`, `linear_formats`, `matrix_formats`         | `FORMAT_GROUPS["retail"]`, `["common"]`, `["1D"]`, `["2D"]`; or the name of the group in `formats`            |
+| `common_linear_formats`, `formats="common1D"`                                  | `formats=["retail", "Code128", "Code39", "ITF"]`                                                              |
+| `Format` (type)                                                                | `FormatName`; the type of `barcode.format` is `BarcodeFormat`                                                 |
+| `for field in content`, `field.name`, `field.value`                            | `for name, value in content.fields`; iterating over `content` gives the names, as with a dict                 |
+| `Barcode(text, polygon, format)`                                               | `Barcode(text, format, polygon=polygon)`                                                                      |
+| `ScanResult(barcodes)`                                                         | `ScanResult(barcodes, image_size)`                                                                            |
+| `InspectionResult(barcodes, mode, elapsed_ms, undecoded, image, diagnostics)`  | `InspectionResult(barcodes, image_size, mode, elapsed_ms, undecoded, diagnostics)`                            |
+| `ScanSession` and `ScanEntry`                                                  | Keep a `set` or `collections.Counter` of `(barcode.format, barcode.text)`                                     |
+| `library_dir=...`, `TAPIRSCAN_LIBRARY_DIR`, `write.library_path`               | Removed; the package uses the library that it was installed with                                              |
+| `ScannerError` for pixels that can't be scanned                                | `ImageError`, a `ValueError`                                                                                  |
+| `ScannerError.code`                                                            | `ScannerError.status`                                                                                         |
+| An `OSError` or `RuntimeError` for a missing or unsuitable native library      | `ImportError`                                                                                                 |
+| `mode="very-high"`                                                             | `mode="high"`                                                                                                 |
+| `barcode.gs1 is None`, `barcode.reader_initialization is None`                 | Never; both are plain booleans, false where the format has no such mark                                       |
+| `ContentField`, `Diagnostics`, `Layout`, `ValueRange` (types)                  | Removed                                                                                                       |
+| `from tapirscan.results import ...`, `.formats`, `.content`, `.inputs`         | `from tapirscan import ...`                                                                                   |
+| `write.VerifyOptions` (type)                                                   | `write.RenderOptions`                                                                                         |
+| `WrittenImage.save("code.jpg")` wrote a PNG                                    | It raises a `ValueError`; use `to_pil().save("code.jpg")`                                                     |
+| `pip install tapirscan[pillow]`                                                | `pip install tapirscan`, which installs Pillow                                                                |
 
 `scan` now opens files itself. If you replace `Image.open(path)` by the path, photos are
 turned upright as their EXIF orientation says, and positions refer to the upright image;
@@ -82,26 +88,30 @@ lies outside the image.
 TypeScript reports every use of an old name. Plain JavaScript doesn't, so search your code for
 `inspection.image`, `"Unknown"` and `diagnostics.regions`: they give `undefined`, or never match.
 
-| In 1.8.1                                                                                  | Now                                                                                                      |
-| ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `inspection.image`                                                                        | `result.imageSize`, also of `scan`                                                                       |
-| `region.format === "Unknown"`                                                             | `region.format === undefined`                                                                            |
-| `inspection.diagnostics.regions.searchWindows`                                            | Removed; it was always `null`                                                                            |
-| `inspection.diagnostics.regions.undecoded`                                                | `inspection.undecoded`                                                                                   |
-| `inspection.diagnostics.regions.proposals`                                                | `inspection.diagnostics.localization?.proposals`                                                         |
-| `retailFormats`, `commonLinearFormats`, `commonFormats`, `linearFormats`, `matrixFormats` | `formatGroups.retail`, `.common1D`, `.common`, `["1D"]`, `["2D"]`; or the name of the group in `formats` |
-| `mode: "very-high"`                                                                       | `mode: "high"`                                                                                           |
-| `tapirscan/browser/very-high`, `tapirscan/wasm/very-high.wasm`                            | `tapirscan/browser/high`, `tapirscan/wasm/medium.wasm`                                                   |
-| `Image`, `RegionEvidence` (types)                                                         | `PixelImage`; `RegionEvidence` is gone                                                                   |
-| The error codes `"abi_mode"`, `"abi_turbo"`                                               | `"abi_version"` for every WASM file of another version                                                   |
-| `barcode.gs1 === undefined`, `barcode.readerInitialization === undefined`                 | Never; both are always `true` or `false`                                                                 |
-| `experimentalTurbo: 2`                                                                    | `mode: "low"`                                                                                            |
+| In 1.8.1                                                                  | Now                                                                                         |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `inspection.image`                                                        | `result.imageSize`, also of `scan`                                                          |
+| `region.format === "Unknown"`                                             | `region.format === undefined`                                                               |
+| `inspection.diagnostics.regions.searchWindows`                            | Removed; it was always `null`                                                               |
+| `inspection.diagnostics.regions.undecoded`                                | `inspection.undecoded`                                                                      |
+| `inspection.diagnostics.regions.proposals`                                | `inspection.diagnostics.localization?.proposals`                                            |
+| `retailFormats`, `commonFormats`, `linearFormats`, `matrixFormats`        | `formatGroups.retail`, `.common`, `["1D"]`, `["2D"]`; or the name of the group in `formats` |
+| `commonLinearFormats`, `formats: "common1D"`                              | `formats: ["retail", "Code128", "Code39", "ITF"]`                                           |
+| `mode: "very-high"`                                                       | `mode: "high"`                                                                              |
+| `tapirscan/browser/very-high`, `tapirscan/wasm/very-high.wasm`            | `tapirscan/browser/high`, `tapirscan/wasm/medium.wasm`                                      |
+| `Image`, `RegionEvidence` (types)                                         | `PixelImage`; `RegionEvidence` is gone                                                      |
+| The error codes `"abi_mode"`, `"abi_turbo"`                               | `"abi_version"` for every WASM file of another version                                      |
+| `barcode.gs1 === undefined`, `barcode.readerInitialization === undefined` | Never; both are always `true` or `false`                                                    |
+| `experimentalTurbo: 2`                                                    | `mode: "low"`                                                                               |
 
 ### Rust, C, C++, Java, Android, Swift and Dart
 
 | In 1.8.1                                                                            | Now                                                                                                  |
 | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | `VeryHigh`, `VERY_HIGH`, `veryHigh`                                                 | `High`, `HIGH`, `high`. A C program that still passes 3 gets the error "unknown scanner mode"        |
+| `Formats::ALL`, `Format.ALL`, `all()`                                               | `EXTENDED`, `extended()`; `ALL` now has 40 formats                                                   |
+| `LINEAR`, `MATRIX`, `linear()`, `matrix()`                                          | `ONE_D`, `TWO_D`, `one_d()`, `two_d()`, in Swift and Dart `oneD` and `twoD`, in C `_1D` and `_2D`    |
+| `COMMON_1D`, `common_1d()`, `common1D`                                              | Combine `RETAIL` with Code 128, Code 39 and ITF                                                      |
 | `parallel` left unset or null in C++, Java, Android, Swift and Dart                 | It is a plain boolean, `true` by default. In C, zero still means the default                         |
 | The type of `gs1` and `reader_initialization` (`readerInitialization`) of a barcode | They are plain booleans, not optional ones. In C they are 0 or 1, never -1                           |
 | Java: the constructors of `Barcode` with fewer arguments                            | Pass all of them                                                                                     |
@@ -385,7 +395,7 @@ call instead of having to be a subset of them.
 JavaScript also changes two package details:
 
 - The `formatBits` export is removed. Select formats by name (`"EAN13"`,
-  `"QRCode"`, or presets such as `"retail"`); the bit values remain internal.
+  `"QRCode"`, or groups such as `"retail"`); the bit values remain internal.
 - The WASM files are renamed from `<mode>-release-1.2.2-….wasm` to `low.wasm`,
   `medium.wasm`, `high.wasm`, `very-high.wasm` and `experimental-turbo2.wasm` to
   `-turbo16.wasm`, importable as `tapirscan/wasm/<name>.wasm`. Update copy steps,

@@ -10,7 +10,7 @@ import sys
 import textwrap
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "config/formats.json"
@@ -47,33 +47,39 @@ CONTENT_OUTPUTS = {
     ROOT / "bindings/swift/Sources/Tapirscan/ContentKind.swift": "swift",
 }
 EXPERIMENTAL = "Experimental: may change in minor releases."
-PRESETS = (
-    ("retail", "RETAIL", "EAN-13, UPC-A, EAN-8 and UPC-E."),
+# Each group's name in the scripting languages, constant, camel-case name and description.
+GROUPS = (
+    ("retail", "RETAIL", "retail", "EAN-13, UPC-A, EAN-8 and UPC-E."),
     (
-        "common1D",
-        "COMMON_1D",
-        "Retail formats plus Code 128, Code 39 and ITF.",
-    ),
-    ("common", "COMMON", "Common linear formats plus QR Code and Data Matrix."),
-    (
-        "1D",
-        "LINEAR",
-        "All linear formats except the opt-in ones, including DataBar variants.",
+        "common",
+        "COMMON",
+        "common",
+        "Retail formats, Code 128, Code 39, ITF, QR Code and Data Matrix: the default.",
     ),
     (
-        "2D",
-        "MATRIX",
-        "QR Code, Data Matrix, PDF417, Aztec, MaxiCode and Micro QR.",
+        "extended",
+        "EXTENDED",
+        "extended",
+        "Common formats and those of tickets, ID cards, parcels, hospitals and libraries.",
     ),
     (
-        "gs1",
-        "GS1",
-        "GS1's formats, with the opt-in GS1 Composite; add DotCode by name.",
+        "all",
+        "ALL",
+        "all",
+        "Every kind of barcode, without the formats that only give the text of another one differently.",
+    ),
+    ("1D", "ONE_D", "oneD", "The bar codes of the extended group."),
+    ("2D", "TWO_D", "twoD", "The 2D codes of the extended group."),
+    (
+        "postal",
+        "POSTAL",
+        "postal",
+        "The bar codes that post offices print on letters.",
     ),
 )
 
 
-def validate_registry(registry: dict[str, Any]) -> None:  # noqa: C901
+def validate_registry(registry: dict[str, Any]) -> None:
     """Reject ambiguous or incomplete registry values."""
     formats = registry["formats"]
     names = [item[0] for item in formats]
@@ -95,49 +101,39 @@ def validate_registry(registry: dict[str, Any]) -> None:  # noqa: C901
     if len(set(bits)) != len(bits):
         msg = "Format bits must be unique"
         raise ValueError(msg)
-    presets = registry["presets"]
-    if set(presets) != {"retail", "common1D", "common", "1D", "2D", "gs1"}:
-        msg = "Format presets must match the public selector names"
+    groups = registry["groups"]
+    if set(groups) != {group for group, *_ in GROUPS}:
+        msg = "Format groups must match GROUPS"
         raise ValueError(msg)
-    for preset, members in presets.items():
-        if (
-            not members
-            or len(members) != len(set(members))
-            or any(n not in names for n in members)
-        ):
-            msg = f"Invalid format preset: {preset}"
+    for group in groups:
+        members = group_members(registry, group)
+        if len(members) != len(set(members)) or any(n not in names for n in members):
+            msg = f"Invalid format group: {group}"
             raise ValueError(msg)
-    for child, parent in [
-        ("common1D", "retail"),
-        ("common", "common1D"),
-        ("1D", "common1D"),
-    ]:
-        if presets[child][: len(presets[parent])] != presets[parent]:
-            msg = f"{parent} must be an ordered prefix of {child}"
-            raise ValueError(msg)
-    linear = set(registry["presets"]["1D"])
-    matrix = set(registry["presets"]["2D"])
-    opt_in = registry["optIn"]
-    if len(opt_in) != len(set(opt_in)) or any(n not in names for n in opt_in):
-        msg = "Invalid opt-in format list"
+    halves = [*group_members(registry, "1D"), *group_members(registry, "2D")]
+    if sorted(halves) != sorted(group_members(registry, "extended")):
+        msg = "1D and 2D must split the extended group"
         raise ValueError(msg)
-    linear_opt_in = registry["engineLinearOptIn"]
-    frame_opt_in = registry["engineFrameOptIn"]
-    if (
-        any(n not in opt_in for n in linear_opt_in)
-        or len(frame_opt_in) != len(set(frame_opt_in))
-        or any(n not in opt_in for n in frame_opt_in)
-        or set(frame_opt_in) & set(linear_opt_in)
+    if sorted([*group_members(registry, "all"), *registry["byNameOnly"]]) != sorted(
+        names
     ):
-        msg = "Engine opt-in formats must be valid and in one of the two lists"
+        msg = "Every format must be either in the group all or in byNameOnly"
         raise ValueError(msg)
-    if (
-        linear & matrix
-        or (linear | matrix) & set(opt_in)
-        or linear | matrix | set(opt_in) != set(names)
-    ):
-        msg = "1D, 2D and opt-in formats must partition every format"
-        raise ValueError(msg)
+
+
+def expanded(registry: dict[str, Any], names: Iterable[str]) -> list[str]:
+    """Return the formats of a list that can name groups."""
+    groups = registry["groups"]
+    return [
+        name
+        for item in names
+        for name in (expanded(registry, groups[item]) if item in groups else [item])
+    ]
+
+
+def group_members(registry: dict[str, Any], group: str) -> list[str]:
+    """Return the formats of a group."""
+    return expanded(registry, registry["groups"][group])
 
 
 def load_registry(path: Path = CONFIG) -> dict[str, Any]:
@@ -159,42 +155,37 @@ def mask(registry: dict[str, Any], names: list[str]) -> int:
 
 
 def rust_bits_source(registry: dict[str, Any]) -> str:
-    """Render the per-format bits and preset masks named by the readers."""
-    presets = registry["presets"]
-    # The engine reads the 1D preset plus the opt-in linear formats with their own
-    # reader; opt-ins read on the whole frame stay outside the public presets.
-    # The public API translates the remaining opt-in aliases before scanning.
-    linear = presets["1D"] + registry["engineLinearOptIn"]
-    matrix = presets["2D"] + registry["engineFrameOptIn"]
-    # Variants that hosts translate before scanning appear in no engine mask, and no
-    # reader names their bit.
+    """Render the per-format bits and the masks named by the readers."""
+    linear = expanded(registry, registry["engineLinear"])
+    # Hosts turn these into Code 39 before scanning: they appear in no engine mask, and
+    # no reader names their bit.
+    converted = registry["engineConverted"]
+    matrix = [n for n in format_bits(registry) if n not in linear + converted]
     alias = (
         '#[allow(dead_code, reason = "Hosts translate this format before scanning.")]\n'
     )
     formats = "\n".join(
-        f"/// {text}\n{'' if name in linear + matrix else alias}"
+        f"/// {text}\n{alias if name in converted else ''}"
         f"pub const {constant(variant)}: u64 = {bit:_};"
         for name, variant, bit, text in registry["formats"]
     )
     return f"""// Generated by scripts/generate_formats.py from config/formats.json. Do not edit.
-//! Native format-mask bits and the preset masks the readers test.
+//! Native format-mask bits and the masks the readers test.
 
 {formats}
 
 /// EAN-13, UPC-A, EAN-8 and UPC-E.
-pub const RETAIL_MASK: u64 = {mask(registry, presets["retail"]):_};
-/// The 2D preset plus the opt-in formats read on the frame rather than along
-/// scanlines: `MicroPDF417`, the postal codes, Han Xin and GS1 Composite.
+pub const RETAIL_MASK: u64 = {mask(registry, group_members(registry, "retail")):_};
+/// The formats read on the frame rather than along scanlines: the 2D codes and
+/// nearly all postal codes.
 pub const MATRIX_MASK: u64 = {mask(registry, matrix):_};
-/// Every linear format the engine reads: the 1D preset plus the opt-in formats
-/// with their own reader.
+/// The formats read along scanlines.
 pub const LINEAR_MASK: u64 = {mask(registry, linear):_};
 """
 
 
 def rust_format_source(registry: dict[str, Any]) -> str:
-    """Render the documented public Rust format enum."""
-    presets = registry["presets"]
+    """Render the documented public Rust format enum and the groups."""
     variants = []
     names = []
     every = "".join(f"\n        Self::{item[1]}," for item in registry["formats"])
@@ -202,6 +193,10 @@ def rust_format_source(registry: dict[str, Any]) -> str:
         rename = f'    #[serde(rename = "{name}")]\n' if name != variant else ""
         variants.append(f"{rename}    /// {description}\n    {variant} = {bit:_},")
         names.append(f'            Self::{variant} => "{name}",')
+    groups = "\n".join(
+        f"    /// {text}\n    pub const {name}: Self = Self({value:_});"
+        for name, value, text in group_masks(registry)
+    )
     return f"""// Generated by scripts/generate_formats.py from config/formats.json. Do not edit.
 
 /// A supported barcode symbology. Discriminants are native format-mask bits.
@@ -215,7 +210,8 @@ pub enum Format {{
 }}
 
 impl Format {{
-    /// Every format in native bit order, including the opt-in formats.
+    /// The list of every format, in native bit order. The group [`crate::Formats::ALL`] leaves out
+    /// those that only give the text of another format differently.
     pub const ALL: &[Self] = &[{every}
     ];
 
@@ -234,16 +230,12 @@ impl std::fmt::Display for Format {{
     }}
 }}
 
-pub(crate) const RETAIL_MASK: u64 = {mask(registry, presets["retail"]):_};
-pub(crate) const COMMON_LINEAR_MASK: u64 = {mask(registry, presets["common1D"]):_};
-pub(crate) const COMMON_MASK: u64 = {mask(registry, presets["common"]):_};
-pub(crate) const LINEAR_MASK: u64 = {mask(registry, presets["1D"]):_};
-pub(crate) const MATRIX_MASK: u64 = {mask(registry, presets["2D"]):_};
-pub(crate) const GS1_MASK: u64 = {mask(registry, presets["gs1"]):_};
-pub(crate) const ALL_FORMATS_MASK: u64 = LINEAR_MASK | MATRIX_MASK;
-/// Opt-in formats: selected by name, never by `ALL`; of the presets, only `GS1` has some.
-pub(crate) const OPT_IN_MASK: u64 = {mask(registry, registry["optIn"]):_};
-pub(crate) const SUPPORTED_MASK: u64 = ALL_FORMATS_MASK | OPT_IN_MASK;
+impl crate::Formats {{
+{groups}
+}}
+
+/// The bits of every format.
+pub(crate) const SUPPORTED_MASK: u64 = {sum(format_bits(registry).values()):_};
 """
 
 
@@ -281,9 +273,8 @@ export const formatGroups: Readonly<Record<FormatGroup, readonly Format[]>> = fr
 
 
 def format_groups(registry: dict[str, Any]) -> dict[str, list[str]]:
-    """Return the members of each group, with "all" for the 1D and 2D ones."""
-    presets = cast("dict[str, list[str]]", registry["presets"])
-    return {**presets, "all": presets["1D"] + presets["2D"]}
+    """Return the members of each group."""
+    return {group: group_members(registry, group) for group, *_ in GROUPS}
 
 
 def python_source(registry: dict[str, Any]) -> str:
@@ -291,21 +282,12 @@ def python_source(registry: dict[str, Any]) -> str:
     formats = registry["formats"]
     groups = format_groups(registry)
     constants = {name: constant(variant) for name, variant, _, _ in formats}
-    first_opt_in = registry["optIn"][0]
 
     def literal(names: Iterable[str]) -> str:
         return "\n".join(f'    "{name}",' for name in names)
 
     members = "\n".join(f'    {constants[name]} = "{name}"' for name in constants)
-    bits = "\n".join(
-        (
-            "    # Opt-in: selected by name, in no group but gs1.\n"
-            if name == first_opt_in
-            else ""
-        )
-        + f'    "{name}": {bit},'
-        for name, _, bit, _ in formats
-    )
+    bits = "\n".join(f'    "{name}": {bit},' for name, _, bit, _ in formats)
     tuples = "\n".join(
         f'    "{group}": (\n'
         + "".join(f"        BarcodeFormat.{constants[name]},\n" for name in names)
@@ -318,7 +300,7 @@ from collections.abc import Mapping
 from enum import Enum
 from typing import Literal, TypeAlias
 
-Format: TypeAlias = Literal[
+FormatName: TypeAlias = Literal[
 {literal(constants)}
 ]
 """The name of one format."""
@@ -342,9 +324,8 @@ FORMAT_BITS: dict[str, int] = {{
 FORMAT_GROUPS: Mapping[FormatGroup, tuple[BarcodeFormat, ...]] = {{
 {tuples}
 }}
-"""The formats of each group. `"common"` is the default, `"gs1"` is GS1's formats with
-the opt-in GS1 Composite but without DotCode, and `"all"` is `"1D"` and `"2D"`;
-`list(BarcodeFormat)` is every format, the opt-in ones too."""
+"""The formats of each group. `"common"` is the default. `list(BarcodeFormat)` also has
+the formats that `"all"` leaves out: they only give the text of another one differently."""
 '''
 
 
@@ -373,34 +354,33 @@ def plain(text: str) -> str:
     return re.sub(r"`([^`]+)`", r"\1", text)
 
 
-def preset_masks(registry: dict[str, Any]) -> list[tuple[str, int, str]]:
-    """Return each named preset with its mask and description."""
-    presets = registry["presets"]
-    masks = [(name, mask(registry, presets[key]), text) for key, name, text in PRESETS]
-    every = mask(registry, presets["1D"] + presets["2D"])
-    return [*masks, ("ALL", every, "Every format except the opt-in formats.")]
+def group_masks(registry: dict[str, Any]) -> list[tuple[str, int, str]]:
+    """Return each group's constant with its mask and description."""
+    return [
+        (name, mask(registry, group_members(registry, group)), text)
+        for group, name, _, text in GROUPS
+    ]
 
 
 def c_source(registry: dict[str, Any]) -> str:
-    """Render C format bits and preset masks."""
+    """Render C format bits and group masks."""
     formats = "\n".join(
         f"#define TAPIRSCAN_FORMAT_{constant(variant)} {bit}ull /* {plain(text)} */"
         for _, variant, bit, text in registry["formats"]
     )
-    presets = "\n".join(
-        f"#define TAPIRSCAN_FORMATS_{name} {value}ull /* {text} */"
-        for name, value, text in preset_masks(registry)
+    groups = "\n".join(
+        f"#define TAPIRSCAN_FORMATS_{group.upper()} {value}ull /* {text} */"
+        for (group, *_), (_, value, text) in zip(
+            GROUPS, group_masks(registry), strict=True
+        )
     )
-    opt_in = mask(registry, registry["optIn"])
     return f"""/* Generated by scripts/generate_formats.py from config/formats.json. Do not edit. */
 #ifndef TAPIRSCAN_FORMATS_H
 #define TAPIRSCAN_FORMATS_H
 #include <stdint.h>
 {formats}
 
-{presets}
-/* Opt-in formats ({", ".join(registry["optIn"])}): selected by name, never by ALL; of the presets, only GS1 has some. */
-#define TAPIRSCAN_FORMATS_OPT_IN {opt_in}ull
+{groups}
 #endif
 """
 
@@ -426,7 +406,7 @@ enum class Format : std::uint64_t {{
 
 
 def java_source(registry: dict[str, Any], package: str = "org.tapirscan") -> str:
-    """Render the Java format enum and preset sets for a package."""
+    """Render the Java format enum and group sets for a package."""
     constants = ",\n".join(
         f'    /** {javadoc(text)} */\n    {constant(variant)}({bit}L, "{name}")'
         for name, variant, bit, text in registry["formats"]
@@ -434,14 +414,12 @@ def java_source(registry: dict[str, Any], package: str = "org.tapirscan") -> str
     by_name = {
         str(name): constant(variant) for name, variant, _, _ in registry["formats"]
     }
-    presets = []
-    for key, preset, text in PRESETS:
-        members = ", ".join(by_name[name] for name in registry["presets"][key])
-        presets.append(
-            f"    /** {text} */\n"
-            f"    public static final Set<Format> {preset} =\n"
-            f"        Collections.unmodifiableSet(EnumSet.of({members}));"
-        )
+    groups = "\n".join(
+        f"    /** {text} */\n"
+        f"    public static final Set<Format> {name} =\n"
+        f"        Collections.unmodifiableSet(EnumSet.of({', '.join(by_name[n] for n in group_members(registry, group))}));"
+        for group, name, _, text in GROUPS
+    )
     return f"""// Generated by scripts/generate_formats.py from config/formats.json. Do not edit.
 package {package};
 
@@ -453,10 +431,7 @@ import java.util.Set;
 public enum Format {{
 {constants};
 
-{chr(10).join(presets)}
-    /** Every format except the opt-in formats, which are selected by name. */
-    public static final Set<Format> ALL =
-        Collections.unmodifiableSet(EnumSet.of({", ".join(by_name[n] for n in registry["presets"]["1D"] + registry["presets"]["2D"])}));
+{groups}
 
     private final long bit;
     private final String schemaName;
@@ -499,17 +474,6 @@ def lower_camel(variant: str) -> str:
     return SWIFT_CASES.get(variant, variant[0].lower() + variant[1:])
 
 
-SWIFT_PRESETS = {
-    "RETAIL": "retail",
-    "COMMON_1D": "common1D",
-    "COMMON": "common",
-    "LINEAR": "linear",
-    "MATRIX": "matrix",
-    "GS1": "gs1",
-    "ALL": "all",
-}
-
-
 def swift_source(registry: dict[str, Any]) -> str:
     """Render the Swift `Format` enum and the `Formats` option set."""
     cases = "\n".join(
@@ -527,18 +491,10 @@ def swift_source(registry: dict[str, Any]) -> str:
     by_name = {
         str(name): lower_camel(variant) for name, variant, _, _ in registry["formats"]
     }
-    every = registry["presets"]["1D"] + registry["presets"]["2D"]
-    sets = {
-        constant_name: [by_name[n] for n in registry["presets"][key]]
-        for key, constant_name, _ in PRESETS
-    }
-    sets["ALL"] = [by_name[n] for n in every]
-    texts = {constant_name: text for _, constant_name, text in PRESETS}
-    texts["ALL"] = "Every format except the opt-in formats, which are selected by name."
-    presets = "\n".join(
-        f"    /// {texts[key]}\n"
-        f"    public static let {SWIFT_PRESETS[key]}: Formats = [{', '.join('.' + m for m in sets[key])}]"
-        for key in SWIFT_PRESETS
+    groups = "\n".join(
+        f"    /// {text}\n"
+        f"    public static let {name}: Formats = [{', '.join('.' + by_name[n] for n in group_members(registry, group))}]"
+        for group, _, name, text in GROUPS
     )
     return f"""// Generated by scripts/generate_formats.py from config/formats.json. Do not edit.
 
@@ -565,13 +521,13 @@ public struct Formats: OptionSet, Sendable {{
 
 {members}
 
-{presets}
+{groups}
 }}
 """
 
 
 def dart_source(registry: dict[str, Any]) -> str:
-    """Render the Dart `Format` enum, its presets and the internal bit lookups."""
+    """Render the Dart `Format` enum, its groups and the internal bit lookups."""
     cases = ",\n".join(
         f"  /// {text}\n  {lower_camel(variant)}('{name}', {bit})"
         for name, variant, bit, text in registry["formats"]
@@ -579,18 +535,10 @@ def dart_source(registry: dict[str, Any]) -> str:
     by_name = {
         str(name): lower_camel(variant) for name, variant, _, _ in registry["formats"]
     }
-    every = registry["presets"]["1D"] + registry["presets"]["2D"]
-    sets = {
-        constant_name: [by_name[n] for n in registry["presets"][key]]
-        for key, constant_name, _ in PRESETS
-    }
-    sets["ALL"] = [by_name[n] for n in every]
-    texts = {constant_name: text for _, constant_name, text in PRESETS}
-    texts["ALL"] = "Every format except the opt-in formats, which are selected by name."
-    presets = "\n\n".join(
-        f"  /// {texts[key]}\n"
-        f"  static const Set<Format> {SWIFT_PRESETS[key]} = {{{', '.join(sets[key])}}};"
-        for key in SWIFT_PRESETS
+    groups = "\n\n".join(
+        f"  /// {text}\n"
+        f"  static const Set<Format> {name} = {{{', '.join(by_name[n] for n in group_members(registry, group))}}};"
+        for group, _, name, text in GROUPS
     )
     return f"""// Generated by scripts/generate_formats.py from config/formats.json. Do not edit.
 // dart format off
@@ -607,7 +555,7 @@ enum Format {{
 
   final int _bit;
 
-{presets}
+{groups}
 
   @override
   String toString() => id;
@@ -1061,66 +1009,18 @@ def generated_writer_sources(writer: dict[str, Any]) -> dict[Path, str]:
     return {path: renderers[kind](writer) for path, kind in WRITER_OUTPUTS.items()}
 
 
-# The formats that no general group contains, as the guides list them.
-BY_NAME = {
-    "Linear": (
-        "Code11",
-        "Code39Extended",
-        "Code32",
-        "PZN",
-        "MSIPlessey",
-        "Pharmacode",
-        "Telepen",
-        "TelepenNumeric",
-        "Industrial25",
-        "IATA25",
-        "Matrix25",
-        "Datalogic25",
-    ),
-    "2D": ("DotCode", "HanXin", "MicroPDF417", "RMQRCode", "GS1Composite"),
-    "Postal": (
-        "AustraliaPost",
-        "IntelligentMail",
-        "JapanPost",
-        "KIX",
-        "KoreaPost",
-        "Mailmark",
-        "PLANET",
-        "POSTNET",
-        "RM4SCC",
-    ),
-}
-
-
 def group_table(registry: dict[str, Any]) -> str:
     """Return the table of the groups and of the formats selected by name."""
-    if sorted(sum(BY_NAME.values(), ())) != sorted(registry["optIn"]):
-        msg = "BY_NAME must list every opt-in format once"
-        raise ValueError(msg)
-    presets = registry["presets"]
 
-    def cell(group: str) -> str:
-        members = presets[group]
-        # The largest group that this one starts with.
-        sizes = {
-            len(names): f"`{name}` and "
-            for name, names in presets.items()
-            if name != group and members[: len(names)] == names
-        }
-        size = max(sizes, default=0)
-        listed = ", ".join(f"`{name}`" for name in members[size:])
-        return sizes.get(size, "") + listed
+    def listed(names: list[str]) -> str:
+        return ", ".join(f"`{name}`" for name in names)
 
     rows = [("Selection", "Formats"), ("---", "---")]
     rows += [
-        (f"`{name}`" + " (default)" * (name == "common"), cell(name))
-        for name in presets
+        (f"`{group}`" + " (default)" * (group == "common"), listed(members))
+        for group, members in registry["groups"].items()
     ]
-    rows.append(("`all`", "`1D` and `2D`"))
-    rows += [
-        (f"{kind}, by name only", ", ".join(f"`{name}`" for name in names))
-        for kind, names in BY_NAME.items()
-    ]
+    rows.append(("By name only", listed(registry["byNameOnly"])))
     return "\n".join(f"| {left} | {right} |" for left, right in rows)
 
 
@@ -1146,9 +1046,7 @@ def generated_format_docs(registry: dict[str, Any]) -> dict[Path, str]:
     if set(scopes) != set(names):
         msg = "Format scope descriptions must match config/formats.json"
         raise ValueError(msg)
-    groups = registry["presets"] | {
-        "all": [name for name in names if name not in registry["optIn"]]
-    }
+    groups = format_groups(registry)
     rows = [
         ["Format identifier", *(f"`{group}`" for group in groups), "Scope"],
         ["---", *(":---:" for _ in groups), "---"],

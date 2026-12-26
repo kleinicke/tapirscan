@@ -59,7 +59,7 @@ export async function consumer(data: Uint8Array, imageData: ImageData) {
     // @ts-expect-error Creation formats remain immutable.
     formats[0] = "QRCode";
     await scan(imageData, { formats: ["EAN13"] });
-    await scan(imageData, { formats: ["gs1", "DotCode"] });
+    await scan(imageData, { formats: ["extended", "DotCode"] });
     // @ts-expect-error Neither a format nor a group.
     await scan(imageData, { formats: ["gs2"] });
     // @ts-expect-error Results are immutable, including nested coordinates.
@@ -184,7 +184,7 @@ export async function retailConsumer(video: HTMLVideoElement, image: PixelImage)
   const result: RetailResult = await scanRetail(image, oneShot);
   // @ts-expect-error Its WASM file has no QR Code reader.
   new RetailScanner({ formats: ["EAN13", "QRCode"] });
-  // @ts-expect-error Nor one for a wider preset.
+  // @ts-expect-error Nor one for a wider group.
   await scanRetail(image, { formats: "common" });
   const scanner = new RetailScanner({ formats: "retail" });
   await scanner.scan(image, { formats: "UPCE", transfer: true });

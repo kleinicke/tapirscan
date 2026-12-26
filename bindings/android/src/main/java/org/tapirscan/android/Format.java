@@ -39,84 +39,84 @@ public enum Format {
     DATA_BAR_EXPANDED(16384L, "DataBarExpanded"),
     /** {@code MaxiCode}. */
     MAXI_CODE(131072L, "MaxiCode"),
-    /** Italian pharmacy code: a Code 39 symbol reported as its 9-digit number (opt-in). */
+    /** Italian pharmacy code: a Code 39 symbol reported as its 9-digit number. */
     CODE32(262144L, "Code32"),
-    /** German pharmacy number: a Code 39 symbol reported as its 8- or 7-digit number (opt-in). */
+    /** German pharmacy number: a Code 39 symbol reported as its 8- or 7-digit number. */
     PZN(524288L, "PZN"),
-    /** MSI Plessey with a mod-10 check digit (opt-in). */
+    /** MSI Plessey with a mod-10 check digit. */
     MSI_PLESSEY(1048576L, "MSIPlessey"),
-    /** Industrial 2 of 5 (Standard 2 of 5), bars-only, digits as printed (opt-in). */
+    /** Industrial 2 of 5 (Standard 2 of 5), bars-only, digits as printed. */
     INDUSTRIAL25(2097152L, "Industrial25"),
-    /** Laetus Pharmacode (one-track), values 32 to 131069 (opt-in). */
+    /** Laetus Pharmacode (one-track), values 32 to 131069. */
     PHARMACODE(4194304L, "Pharmacode"),
     /** GS1 {@code DataBar} Limited. */
     DATA_BAR_LIMITED(8388608L, "DataBarLimited"),
     /** Micro QR Code, versions M1 to M4. */
     MICRO_QR_CODE(16777216L, "MicroQRCode"),
-    /** Extended (full-ASCII) Code 39: a Code 39 symbol with shift pairs expanded (opt-in). */
+    /** Extended (full-ASCII) Code 39: a Code 39 symbol with shift pairs expanded. */
     CODE39EXTENDED(33554432L, "Code39Extended"),
-    /** IATA 2 of 5, bars-only, digits as printed (opt-in). */
+    /** IATA 2 of 5, bars-only, digits as printed. */
     IATA25(67108864L, "IATA25"),
-    /** Matrix 2 of 5 (Zint: Standard 2 of 5), digits as printed (opt-in). */
+    /** Matrix 2 of 5 (Zint: Standard 2 of 5), digits as printed. */
     MATRIX25(134217728L, "Matrix25"),
-    /** Telepen ASCII and self-identifying AIM numeric/mixed modes (opt-in). */
+    /** Telepen ASCII and self-identifying AIM numeric/mixed modes. */
     TELEPEN(268435456L, "Telepen"),
-    /** Opt-in legacy numeric interpretation of Telepen ASCII-start labels. */
+    /** Legacy numeric interpretation of Telepen ASCII-start labels. */
     TELEPEN_NUMERIC(536870912L, "TelepenNumeric"),
-    /** {@code MicroPDF417} stacked barcode, all 34 sizes (opt-in). */
+    /** {@code MicroPDF417} stacked barcode, all 34 sizes. */
     MICRO_PDF417(1073741824L, "MicroPDF417"),
-    /** Rectangular Micro QR Code, all 32 sizes at M/H correction (opt-in). */
+    /** Rectangular Micro QR Code, all 32 sizes at M/H correction. */
     RMQR_CODE(2147483648L, "RMQRCode"),
-    /** Royal Mail 4-State Customer Code (RM4SCC, CBC), reported without its check character (opt-in). */
+    /** Royal Mail 4-State Customer Code (RM4SCC, CBC), reported without its check character. */
     RM4SCC(4294967296L, "RM4SCC"),
-    /** Dutch KIX 4-state code of the Netherlands post, read as a postcode, house number and suffix (opt-in). */
+    /** Dutch KIX 4-state code of the Netherlands post, read as a postcode, house number and suffix. */
     KIX(8589934592L, "KIX"),
-    /** Australia Post 4-State Customer Barcode, reported as FCC, DPID and customer information (opt-in). */
+    /** Australia Post 4-State Customer Barcode, reported as FCC, DPID and customer information. */
     AUSTRALIA_POST(17179869184L, "AustraliaPost"),
-    /** Japan Post 4-State Customer Code, reported without its check character and padding (opt-in). */
+    /** Japan Post 4-State Customer Code, reported without its check character and padding. */
     JAPAN_POST(34359738368L, "JapanPost"),
-    /** USPS Intelligent Mail barcode, reported as tracking code then routing ZIP (opt-in). */
+    /** USPS Intelligent Mail barcode, reported as tracking code then routing ZIP. */
     INTELLIGENT_MAIL(68719476736L, "IntelligentMail"),
-    /** Han Xin Code (ISO/IEC 20830), versions 1 to 84 (opt-in). */
+    /** Han Xin Code (ISO/IEC 20830), versions 1 to 84. */
     HAN_XIN(137438953472L, "HanXin"),
-    /** {@code DotCode} (AIM), dot matrix symbols (opt-in). */
+    /** {@code DotCode} (AIM), dot matrix symbols. */
     DOT_CODE(274877906944L, "DotCode"),
-    /** Royal Mail Mailmark 4-state barcodes C and L, read as format, version, class, supply chain, item and destination postcode (opt-in). */
+    /** Royal Mail Mailmark 4-state barcodes C and L, read as format, version, class, supply chain, item and destination postcode. */
     MAILMARK(549755813888L, "Mailmark"),
-    /** Code 11 (USD-8) with one or two modulo-11 check digits, reported with them (opt-in). */
+    /** Code 11 (USD-8) with one or two modulo-11 check digits, reported with them. */
     CODE11(1099511627776L, "Code11"),
-    /** Korea Post barcode, six digits and a modulo-10 check digit, reported with it (opt-in). */
+    /** Korea Post barcode, six digits and a modulo-10 check digit, reported with it. */
     KOREA_POST(2199023255552L, "KoreaPost"),
-    /** USPS POSTNET two-state code, read as the ZIP code digits and the check digit (opt-in). */
+    /** USPS POSTNET two-state code, read as the ZIP code digits and the check digit. */
     POSTNET(4398046511104L, "POSTNET"),
-    /** USPS PLANET two-state code, read as its digits and the check digit (opt-in). */
+    /** USPS PLANET two-state code, read as its digits and the check digit. */
     PLANET(8796093022208L, "PLANET"),
-    /** GS1 Composite: a linear GS1 symbol with its CC-A, CC-B or CC-C component, read as one combined GS1 element string (opt-in). */
+    /** GS1 Composite: a linear GS1 symbol with its CC-A, CC-B or CC-C component, read as one combined GS1 element string. */
     GS1_COMPOSITE(17592186044416L, "GS1Composite"),
-    /** Datalogic 2 of 5, digits as printed (opt-in). */
+    /** Datalogic 2 of 5, digits as printed. */
     DATALOGIC25(35184372088832L, "Datalogic25");
 
     /** EAN-13, UPC-A, EAN-8 and UPC-E. */
     public static final Set<Format> RETAIL =
         Collections.unmodifiableSet(EnumSet.of(EAN13, UPCA, EAN8, UPCE));
-    /** Retail formats plus Code 128, Code 39 and ITF. */
-    public static final Set<Format> COMMON_1D =
-        Collections.unmodifiableSet(EnumSet.of(EAN13, UPCA, EAN8, UPCE, CODE128, CODE39, ITF));
-    /** Common linear formats plus QR Code and Data Matrix. */
+    /** Retail formats, Code 128, Code 39, ITF, QR Code and Data Matrix: the default. */
     public static final Set<Format> COMMON =
         Collections.unmodifiableSet(EnumSet.of(EAN13, UPCA, EAN8, UPCE, CODE128, CODE39, ITF, QR_CODE, DATA_MATRIX));
-    /** All linear formats except the opt-in ones, including DataBar variants. */
-    public static final Set<Format> LINEAR =
-        Collections.unmodifiableSet(EnumSet.of(EAN13, UPCA, EAN8, UPCE, CODE128, CODE39, ITF, CODABAR, CODE93, DATA_BAR, DATA_BAR_EXPANDED, DATA_BAR_LIMITED));
-    /** QR Code, Data Matrix, PDF417, Aztec, MaxiCode and Micro QR. */
-    public static final Set<Format> MATRIX =
-        Collections.unmodifiableSet(EnumSet.of(QR_CODE, DATA_MATRIX, PDF417, AZTEC, MAXI_CODE, MICRO_QR_CODE));
-    /** GS1's formats, with the opt-in GS1 Composite; add DotCode by name. */
-    public static final Set<Format> GS1 =
-        Collections.unmodifiableSet(EnumSet.of(EAN13, UPCA, EAN8, UPCE, ITF, CODE128, DATA_BAR, DATA_BAR_EXPANDED, DATA_BAR_LIMITED, GS1_COMPOSITE, DATA_MATRIX, QR_CODE));
-    /** Every format except the opt-in formats, which are selected by name. */
+    /** Common formats and those of tickets, ID cards, parcels, hospitals and libraries. */
+    public static final Set<Format> EXTENDED =
+        Collections.unmodifiableSet(EnumSet.of(EAN13, UPCA, EAN8, UPCE, CODE128, CODE39, ITF, QR_CODE, DATA_MATRIX, CODABAR, CODE93, DATA_BAR, DATA_BAR_EXPANDED, DATA_BAR_LIMITED, PDF417, AZTEC, MAXI_CODE, MICRO_QR_CODE));
+    /** Every kind of barcode, without the formats that only give the text of another one differently. */
     public static final Set<Format> ALL =
-        Collections.unmodifiableSet(EnumSet.of(EAN13, UPCA, EAN8, UPCE, CODE128, CODE39, ITF, CODABAR, CODE93, DATA_BAR, DATA_BAR_EXPANDED, DATA_BAR_LIMITED, QR_CODE, DATA_MATRIX, PDF417, AZTEC, MAXI_CODE, MICRO_QR_CODE));
+        Collections.unmodifiableSet(EnumSet.of(EAN13, UPCA, EAN8, UPCE, CODE128, CODE39, ITF, QR_CODE, DATA_MATRIX, CODABAR, CODE93, DATA_BAR, DATA_BAR_EXPANDED, DATA_BAR_LIMITED, PDF417, AZTEC, MAXI_CODE, MICRO_QR_CODE, RM4SCC, KIX, MAILMARK, AUSTRALIA_POST, JAPAN_POST, KOREA_POST, INTELLIGENT_MAIL, POSTNET, PLANET, MSI_PLESSEY, CODE11, PHARMACODE, TELEPEN, INDUSTRIAL25, IATA25, MATRIX25, DATALOGIC25, MICRO_PDF417, RMQR_CODE, HAN_XIN, DOT_CODE, GS1_COMPOSITE));
+    /** The bar codes of the extended group. */
+    public static final Set<Format> ONE_D =
+        Collections.unmodifiableSet(EnumSet.of(EAN13, UPCA, EAN8, UPCE, CODE128, CODE39, ITF, CODABAR, CODE93, DATA_BAR, DATA_BAR_EXPANDED, DATA_BAR_LIMITED));
+    /** The 2D codes of the extended group. */
+    public static final Set<Format> TWO_D =
+        Collections.unmodifiableSet(EnumSet.of(QR_CODE, DATA_MATRIX, PDF417, AZTEC, MAXI_CODE, MICRO_QR_CODE));
+    /** The bar codes that post offices print on letters. */
+    public static final Set<Format> POSTAL =
+        Collections.unmodifiableSet(EnumSet.of(RM4SCC, KIX, MAILMARK, AUSTRALIA_POST, JAPAN_POST, KOREA_POST, INTELLIGENT_MAIL, POSTNET, PLANET));
 
     private final long bit;
     private final String schemaName;

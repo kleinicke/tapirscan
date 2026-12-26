@@ -423,6 +423,12 @@ void main() {
       Format.ean8,
       Format.upcE,
     });
-    expect(Format.gs1.difference(Format.all), {Format.gs1Composite});
+    expect({...Format.oneD, ...Format.twoD}, Format.extended);
+    expect(Format.values.toSet().difference(Format.all), {
+      Format.code32,
+      Format.pzn,
+      Format.code39Extended,
+      Format.telepenNumeric,
+    });
   });
 }

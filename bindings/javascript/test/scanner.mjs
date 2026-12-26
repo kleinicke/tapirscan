@@ -127,27 +127,28 @@ test("default Node loader, ImageData input and one-shot scan", async () => {
   assert.ok(result.barcodes[0].rect.width > 0);
   assert.equal(result.barcodes[0].polygon.length, 4);
 });
-test("format presets and invalid format validation", async () => {
-  const { retail, common1D, common, gs1 } = formatGroups;
+test("format groups and invalid format validation", async () => {
+  const { retail, common, extended, all, postal } = formatGroups;
   assert.deepEqual(retail, ["EAN13", "UPCA", "EAN8", "UPCE"]);
-  assert.deepEqual(common1D, [...retail, "Code128", "Code39", "ITF"]);
-  assert.deepEqual(common, [...common1D, "QRCode", "DataMatrix"]);
-  assert.deepEqual(formatGroups.all, [...formatGroups["1D"], ...formatGroups["2D"]]);
+  assert.deepEqual(common, [...retail, "Code128", "Code39", "ITF", "QRCode", "DataMatrix"]);
+  assert.deepEqual(new Set(extended), new Set([...formatGroups["1D"], ...formatGroups["2D"]]));
+  assert.deepEqual(all.slice(0, 27), [...extended, ...postal]);
+  assert.equal(all.length, 40);
   for (const [formats, members] of Object.entries(formatGroups)) {
     const scanner = await Scanner.create({ formats });
     try {
       assert.deepEqual(scanner.formats, members);
       const result = scanner.inspect(fixture().image);
-      assert.deepEqual(result.values, formats === "2D" ? [] : [fixture().text]);
+      assert.deepEqual(result.values, members.includes("EAN13") ? [fixture().text] : []);
     } finally {
       scanner.dispose();
     }
   }
-  const mixed = await Scanner.create({ formats: ["QRCode", "gs1", "DotCode"] });
-  assert.deepEqual(new Set(mixed.formats), new Set([...gs1, "DotCode"]));
-  assert.equal(mixed.formats.length, gs1.length + 1);
+  const mixed = await Scanner.create({ formats: ["QRCode", "common", "DotCode"] });
+  assert.deepEqual(new Set(mixed.formats), new Set([...common, "DotCode"]));
+  assert.equal(mixed.formats.length, common.length + 1);
   mixed.dispose();
-  for (const formats of ["typo", ["gs1", "typo"]])
+  for (const formats of ["typo", ["common", "typo"]])
     await assert.rejects(
       Scanner.create({
         formats,
@@ -155,7 +156,7 @@ test("format presets and invalid format validation", async () => {
           throw Error("must not load");
         },
       }),
-      /format or preset: typo/,
+      /format or group: typo/,
     );
 });
 
@@ -570,7 +571,7 @@ test("Codabar reports its start and stop characters beside the stripped text", a
   }
 });
 
-test("RM4SCC (format bit 32) is opt-in and survives masks, scans and results", async () => {
+test("RM4SCC (format bit 32) survives masks, scans and results", async () => {
   // "W1J0TR01" plus its check character: Ascender, Descender, Full or Tracker bars.
   const bars = "AAFDTTDAFADTFTTFFFDATFTADTTFFTDAFAFDTF";
   const width = 12 * bars.length + 40,
@@ -584,11 +585,11 @@ test("RM4SCC (format bit 32) is opt-in and survives masks, scans and results", a
   });
   const image = { data, width, height, channels: 1, stride: width };
   for (const mode of ["low", "medium", "high"]) {
-    for (const formats of ["all", ["RM4SCC", "EAN13"]]) {
+    for (const formats of ["extended", ["RM4SCC", "EAN13"]]) {
       const scanner = await Scanner.create({ mode, loadWasm, formats });
       try {
         const read = scanner.scan(image).barcodes.map((b) => [b.format, b.text]);
-        assert.deepEqual(read, formats === "all" ? [] : [["RM4SCC", "W1J0TR01"]], mode);
+        assert.deepEqual(read, formats === "extended" ? [] : [["RM4SCC", "W1J0TR01"]], mode);
         const only = scanner.scan(image, { formats: "RM4SCC" }).barcodes;
         assert.deepEqual(
           only.map((b) => [b.text, "symbologyIdentifier" in b]),
@@ -602,7 +603,7 @@ test("RM4SCC (format bit 32) is opt-in and survives masks, scans and results", a
   }
 });
 
-test("MSI Plessey is opt-in and read when selected", async () => {
+test("MSI Plessey is read when selected", async () => {
   // Start bit, 8052344 and its mod-10 check digit 2, stop bit and closing bar.
   let bits = "110";
   for (const digit of "80523442")
@@ -620,13 +621,13 @@ test("MSI Plessey is opt-in and read when selected", async () => {
   try {
     const [barcode] = scanner.scan(image).barcodes;
     assert.deepEqual([barcode.format, barcode.text], ["MSIPlessey", "80523442"]);
-    assert.deepEqual(scanner.scan(image, { formats: "all" }).barcodes, []);
+    assert.deepEqual(scanner.scan(image, { formats: "extended" }).barcodes, []);
   } finally {
     scanner.dispose();
   }
 });
 
-test("Industrial 2 of 5 and Pharmacode are opt-in and read when selected", async () => {
+test("Industrial 2 of 5 and Pharmacode are read when selected", async () => {
   const draw = (bits) => {
     const width = bits.length * 3 + 120,
       height = 90,
@@ -668,14 +669,14 @@ test("Industrial 2 of 5 and Pharmacode are opt-in and read when selected", async
     try {
       const [barcode] = scanner.scan(image).barcodes;
       assert.deepEqual([barcode.format, barcode.text], [format, text]);
-      assert.deepEqual(scanner.scan(image, { formats: "all" }).barcodes, []);
+      assert.deepEqual(scanner.scan(image, { formats: "extended" }).barcodes, []);
     } finally {
       scanner.dispose();
     }
   }
 });
 
-test("DataBar Limited and Micro QR are read with their presets", async () => {
+test("DataBar Limited and Micro QR are read with their groups", async () => {
   // DataBar Limited 0123456789012 (Zint 2.16): element widths from the first bar.
   const widths = [
     1, 1, 1, 6, 3, 2, 1, 1, 1, 4, 1, 1, 1, 2, 1, 1, 1, 2, 1, 1, 1, 1, 2, 1, 1, 2, 2, 1, 1, 3, 3, 2,
@@ -730,7 +731,7 @@ test("DataBar Limited and Micro QR are read with their presets", async () => {
   }
 });
 
-test("Extended Code 39, IATA 2 of 5 and Matrix 2 of 5 are opt-in", async () => {
+test("Extended Code 39, IATA 2 of 5 and Matrix 2 of 5 are read when selected", async () => {
   const draw = (bits) => {
     const width = bits.length * 3 + 120,
       height = 90,
@@ -778,8 +779,9 @@ test("Extended Code 39, IATA 2 of 5 and Matrix 2 of 5 are opt-in", async () => {
     try {
       const [barcode] = scanner.scan(image).barcodes;
       assert.deepEqual([barcode.format, barcode.text], [format, text]);
-      const all = scanner.scan(image, { formats: "all" }).barcodes.map((b) => b.format);
-      assert.deepEqual(all, format === "Code39Extended" ? ["Code39"] : []);
+      const { barcodes } = scanner.scan(image, { formats: "extended" });
+      const read = barcodes.map((b) => b.format);
+      assert.deepEqual(read, format === "Code39Extended" ? ["Code39"] : []);
     } finally {
       scanner.dispose();
     }
@@ -867,7 +869,7 @@ test("an engine trap fails one scan; the next scan starts a fresh engine", async
   );
 });
 
-test("HanXin (format bit 37) is opt-in and read by name", async () => {
+test("HanXin (format bit 37) is read by name", async () => {
   // Version 3 "Hello 123" (Zint 2.16 -b 116 --vers=3 --secure=3 --mask=3).
   const rows = [
     "#######.#.##.##.#...#######",
@@ -913,7 +915,7 @@ test("HanXin (format bit 37) is opt-in and read by name", async () => {
   );
   const image = { data, width: side, height: side, channels: 1, stride: side };
   for (const mode of ["low", "medium", "high"]) {
-    for (const formats of ["all", "2D", ["HanXin", "QRCode"]]) {
+    for (const formats of ["extended", ["HanXin", "QRCode"]]) {
       const scanner = await Scanner.create({ mode, loadWasm, formats });
       try {
         const read = scanner.scan(image).barcodes.map((b) => [b.format, b.text]);
@@ -927,7 +929,7 @@ test("HanXin (format bit 37) is opt-in and read by name", async () => {
   }
 });
 
-test("DotCode (format bit 38) is opt-in and read by name", async () => {
+test("DotCode (format bit 38) is read by name", async () => {
   // "Hello 123" (Zint 2.16 -b 115), one character per dot position.
   const rows = [
     "#.#...#.#...#.#.....#.",
@@ -966,7 +968,7 @@ test("DotCode (format bit 38) is opt-in and read by name", async () => {
   );
   const image = { data, width, height, channels: 1, stride: width };
   for (const mode of ["low", "medium", "high"]) {
-    for (const formats of ["all", "2D", ["DotCode", "QRCode"]]) {
+    for (const formats of ["extended", ["DotCode", "QRCode"]]) {
       const scanner = await Scanner.create({ mode, loadWasm, formats });
       try {
         const read = scanner.scan(image).barcodes.map((b) => [b.format, b.text]);

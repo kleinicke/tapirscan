@@ -1,37 +1,20 @@
 pub(crate) use crate::Format;
-use crate::format::{
-    ALL_FORMATS_MASK, COMMON_LINEAR_MASK, COMMON_MASK, GS1_MASK, LINEAR_MASK, MATRIX_MASK,
-    RETAIL_MASK, SUPPORTED_MASK,
-};
+use crate::format::SUPPORTED_MASK;
 use crate::multiformat::numeric::usize_f64;
 use serde::{Deserialize, Serialize};
 use std::{fmt, time::Duration};
 
-/// Nonempty format selection with presets and composable individual formats.
+/// A nonempty selection of formats, with a constant for each group.
 ///
-/// Use `Format::Ean13.into()` for one format, or combine formats/presets with `|`.
+/// Use `Format::Ean13.into()` for one format, or combine formats and groups with `|`.
 /// `Formats::try_from(u64)` accepts the enum's native bit mask and rejects empty
 /// masks and unknown bits with [`Error::InvalidOptions`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Formats(u64);
+pub struct Formats(pub(crate) u64);
 impl Formats {
     pub(crate) fn bits(self) -> u64 {
         self.0
     }
-    /// Retail formats plus Code 128, Code 39 and ITF.
-    pub const COMMON_1D: Self = Self(COMMON_LINEAR_MASK);
-    /// Common linear formats plus QR Code and Data Matrix.
-    pub const COMMON: Self = Self(COMMON_MASK);
-    /// EAN-13, UPC-A, EAN-8 and UPC-E.
-    pub const RETAIL: Self = Self(RETAIL_MASK);
-    /// All linear formats except the opt-in ones, including `DataBar` variants.
-    pub const LINEAR: Self = Self(LINEAR_MASK);
-    /// QR Code, Data Matrix, PDF417, Aztec, `MaxiCode` and Micro QR.
-    pub const MATRIX: Self = Self(MATRIX_MASK);
-    /// GS1's formats, with the opt-in GS1 Composite; add `DotCode` by name.
-    pub const GS1: Self = Self(GS1_MASK);
-    /// Every format except the opt-in formats, which are selected by name.
-    pub const ALL: Self = Self(ALL_FORMATS_MASK);
 }
 impl TryFrom<u64> for Formats {
     type Error = Error;

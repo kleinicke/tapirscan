@@ -575,6 +575,7 @@ class FormerNames(unittest.TestCase):
         former = {
             (tapirscan, "inspect"): "tapirscan.Scanner().inspect(image)",
             (tapirscan, "linear_formats"): 'tapirscan.FORMAT_GROUPS["1D"]',
+            (tapirscan, "Format"): "tapirscan.BarcodeFormat",
             (tapirscan.scan(IMAGE), "best"): "result[0] if result else None",
             (tapirscan.scan(IMAGE), "image"): "result.image_size",
         }
@@ -775,7 +776,7 @@ class Formats(unittest.TestCase):
             self.assertEqual(Scanner(formats=name).formats, formats)
         self.assertEqual({str(name) for name in BarcodeFormat}, set(FORMAT_BITS))
         self.assertEqual(
-            set(typing.get_args(tapirscan.Format)), {*map(str, BarcodeFormat)}
+            set(typing.get_args(tapirscan.FormatName)), {*map(str, BarcodeFormat)}
         )
 
     def test_messages(self) -> None:
@@ -786,6 +787,8 @@ class Formats(unittest.TestCase):
             (["EAN13", "EAN-8"], r"'EAN-8'\. Did you mean 'EAN8'\?"),
             ("Retail", r"Did you mean 'retail'\?"),
             ("Datamatrx", r"Did you mean 'DataMatrix'"),
+            (["EAN13", "gs1"], r"""'gs1'\. Use \["extended", "GS1Composite"\]"""),
+            ("common1D", r"""'common1D'\. Use \["retail", "Code128", """),
             ("nonsense", r"Unknown barcode format 'nonsense'\.$"),
             ([None], "Unknown barcode format None"),
             ([], "empty"),

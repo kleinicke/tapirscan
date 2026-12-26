@@ -1,4 +1,4 @@
-/** Format presets and validation of format selections. */
+/** Format groups and validation of format selections. */
 import { formatBits, formatGroups, type Format, type FormatGroup } from "./format-registry.js";
 
 export { formatGroups, type Format, type FormatGroup } from "./format-registry.js";
@@ -16,12 +16,18 @@ export function resolveFormats(input: readonly string[] | string = "common"): Fo
     if (typeof name !== "string") throw new TypeError("Barcode format must be a string.");
     if (hasKey(formatGroups, name)) return formatGroups[name as FormatGroup];
     if (hasKey(formatBits, name)) return [name as Format];
-    throw new TypeError(`Unsupported barcode format or preset: ${name}. ${hintFor(name)}`);
+    throw new TypeError(`Unknown barcode format or group: ${name}. ${hintFor(name)}`);
   });
   return [...new Set(formats)];
 }
+/** The groups that this version no longer has. */
+const removed: Record<string, string> = {
+  common1D: 'Use ["retail", "Code128", "Code39", "ITF"].',
+  gs1: 'Use ["extended", "GS1Composite"]; they read codes without GS1 data too.',
+};
 /** The known name that `name` most likely means: `qr`, `EAN-13` and `code_128` are common. */
 function hintFor(name: string): string {
+  if (hasKey(removed, name)) return removed[name]!;
   const plain = (text: string) => text.toLowerCase().replaceAll(/[^a-z\d]/g, "");
   const wanted = plain(name);
   const known = [...Object.keys(formatGroups), ...Object.keys(formatBits)];

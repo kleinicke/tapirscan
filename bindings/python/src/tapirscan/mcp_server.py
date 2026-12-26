@@ -167,12 +167,11 @@ def build_server(  # noqa: C901, PLR0915
 
         Give a file `path` (inside the allowed folder) or `image_base64`
         (PNG/JPEG/WebP/TIFF...). `formats` is comma-separated keywords (common,
-        retail, 1D, 2D, gs1, all) and names such as "QRCode,EAN13"; "common" is EAN/UPC,
-        Code 128/39, ITF, QR and Data Matrix, "all" adds PDF417, Aztec, MaxiCode,
-        DataBar and more (see list_barcode_formats), "gs1" is GS1's formats with
-        GS1 Composite. Other opt-in formats (postal, DotCode, Han Xin,
-        MicroPDF417...) must be named. `mode` trades speed for reads:
-        medium is the default; use high for blurry or tiny codes.
+        retail, extended, all, 1D, 2D, postal) and names such as "QRCode,EAN13".
+        "common" is EAN/UPC, Code 128/39, ITF, QR and Data Matrix; "extended" adds
+        PDF417, Aztec, MaxiCode, DataBar and more; "all" is every kind of barcode, for
+        a code of unknown format (see list_barcode_formats). `mode` trades speed for
+        reads: medium is the default; use high for blurry or tiny codes.
         Returns each code's text, format and position (polygon, rect in pixels of the
         image turned upright).
         """

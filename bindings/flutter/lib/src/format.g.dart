@@ -36,61 +36,61 @@ enum Format {
   dataBarExpanded('DataBarExpanded', 16384),
   /// `MaxiCode`.
   maxiCode('MaxiCode', 131072),
-  /// Italian pharmacy code: a Code 39 symbol reported as its 9-digit number (opt-in).
+  /// Italian pharmacy code: a Code 39 symbol reported as its 9-digit number.
   code32('Code32', 262144),
-  /// German pharmacy number: a Code 39 symbol reported as its 8- or 7-digit number (opt-in).
+  /// German pharmacy number: a Code 39 symbol reported as its 8- or 7-digit number.
   pzn('PZN', 524288),
-  /// MSI Plessey with a mod-10 check digit (opt-in).
+  /// MSI Plessey with a mod-10 check digit.
   msiPlessey('MSIPlessey', 1048576),
-  /// Industrial 2 of 5 (Standard 2 of 5), bars-only, digits as printed (opt-in).
+  /// Industrial 2 of 5 (Standard 2 of 5), bars-only, digits as printed.
   industrial25('Industrial25', 2097152),
-  /// Laetus Pharmacode (one-track), values 32 to 131069 (opt-in).
+  /// Laetus Pharmacode (one-track), values 32 to 131069.
   pharmacode('Pharmacode', 4194304),
   /// GS1 `DataBar` Limited.
   dataBarLimited('DataBarLimited', 8388608),
   /// Micro QR Code, versions M1 to M4.
   microQrCode('MicroQRCode', 16777216),
-  /// Extended (full-ASCII) Code 39: a Code 39 symbol with shift pairs expanded (opt-in).
+  /// Extended (full-ASCII) Code 39: a Code 39 symbol with shift pairs expanded.
   code39Extended('Code39Extended', 33554432),
-  /// IATA 2 of 5, bars-only, digits as printed (opt-in).
+  /// IATA 2 of 5, bars-only, digits as printed.
   iata25('IATA25', 67108864),
-  /// Matrix 2 of 5 (Zint: Standard 2 of 5), digits as printed (opt-in).
+  /// Matrix 2 of 5 (Zint: Standard 2 of 5), digits as printed.
   matrix25('Matrix25', 134217728),
-  /// Telepen ASCII and self-identifying AIM numeric/mixed modes (opt-in).
+  /// Telepen ASCII and self-identifying AIM numeric/mixed modes.
   telepen('Telepen', 268435456),
-  /// Opt-in legacy numeric interpretation of Telepen ASCII-start labels.
+  /// Legacy numeric interpretation of Telepen ASCII-start labels.
   telepenNumeric('TelepenNumeric', 536870912),
-  /// `MicroPDF417` stacked barcode, all 34 sizes (opt-in).
+  /// `MicroPDF417` stacked barcode, all 34 sizes.
   microPdf417('MicroPDF417', 1073741824),
-  /// Rectangular Micro QR Code, all 32 sizes at M/H correction (opt-in).
+  /// Rectangular Micro QR Code, all 32 sizes at M/H correction.
   rmQrCode('RMQRCode', 2147483648),
-  /// Royal Mail 4-State Customer Code (RM4SCC, CBC), reported without its check character (opt-in).
+  /// Royal Mail 4-State Customer Code (RM4SCC, CBC), reported without its check character.
   rm4scc('RM4SCC', 4294967296),
-  /// Dutch KIX 4-state code of the Netherlands post, read as a postcode, house number and suffix (opt-in).
+  /// Dutch KIX 4-state code of the Netherlands post, read as a postcode, house number and suffix.
   kix('KIX', 8589934592),
-  /// Australia Post 4-State Customer Barcode, reported as FCC, DPID and customer information (opt-in).
+  /// Australia Post 4-State Customer Barcode, reported as FCC, DPID and customer information.
   australiaPost('AustraliaPost', 17179869184),
-  /// Japan Post 4-State Customer Code, reported without its check character and padding (opt-in).
+  /// Japan Post 4-State Customer Code, reported without its check character and padding.
   japanPost('JapanPost', 34359738368),
-  /// USPS Intelligent Mail barcode, reported as tracking code then routing ZIP (opt-in).
+  /// USPS Intelligent Mail barcode, reported as tracking code then routing ZIP.
   intelligentMail('IntelligentMail', 68719476736),
-  /// Han Xin Code (ISO/IEC 20830), versions 1 to 84 (opt-in).
+  /// Han Xin Code (ISO/IEC 20830), versions 1 to 84.
   hanXin('HanXin', 137438953472),
-  /// `DotCode` (AIM), dot matrix symbols (opt-in).
+  /// `DotCode` (AIM), dot matrix symbols.
   dotCode('DotCode', 274877906944),
-  /// Royal Mail Mailmark 4-state barcodes C and L, read as format, version, class, supply chain, item and destination postcode (opt-in).
+  /// Royal Mail Mailmark 4-state barcodes C and L, read as format, version, class, supply chain, item and destination postcode.
   mailmark('Mailmark', 549755813888),
-  /// Code 11 (USD-8) with one or two modulo-11 check digits, reported with them (opt-in).
+  /// Code 11 (USD-8) with one or two modulo-11 check digits, reported with them.
   code11('Code11', 1099511627776),
-  /// Korea Post barcode, six digits and a modulo-10 check digit, reported with it (opt-in).
+  /// Korea Post barcode, six digits and a modulo-10 check digit, reported with it.
   koreaPost('KoreaPost', 2199023255552),
-  /// USPS POSTNET two-state code, read as the ZIP code digits and the check digit (opt-in).
+  /// USPS POSTNET two-state code, read as the ZIP code digits and the check digit.
   postnet('POSTNET', 4398046511104),
-  /// USPS PLANET two-state code, read as its digits and the check digit (opt-in).
+  /// USPS PLANET two-state code, read as its digits and the check digit.
   planet('PLANET', 8796093022208),
-  /// GS1 Composite: a linear GS1 symbol with its CC-A, CC-B or CC-C component, read as one combined GS1 element string (opt-in).
+  /// GS1 Composite: a linear GS1 symbol with its CC-A, CC-B or CC-C component, read as one combined GS1 element string.
   gs1Composite('GS1Composite', 17592186044416),
-  /// Datalogic 2 of 5, digits as printed (opt-in).
+  /// Datalogic 2 of 5, digits as printed.
   datalogic25('Datalogic25', 35184372088832);
 
   const Format(this.id, this._bit);
@@ -103,23 +103,23 @@ enum Format {
   /// EAN-13, UPC-A, EAN-8 and UPC-E.
   static const Set<Format> retail = {ean13, upcA, ean8, upcE};
 
-  /// Retail formats plus Code 128, Code 39 and ITF.
-  static const Set<Format> common1D = {ean13, upcA, ean8, upcE, code128, code39, itf};
-
-  /// Common linear formats plus QR Code and Data Matrix.
+  /// Retail formats, Code 128, Code 39, ITF, QR Code and Data Matrix: the default.
   static const Set<Format> common = {ean13, upcA, ean8, upcE, code128, code39, itf, qrCode, dataMatrix};
 
-  /// All linear formats except the opt-in ones, including DataBar variants.
-  static const Set<Format> linear = {ean13, upcA, ean8, upcE, code128, code39, itf, codabar, code93, dataBar, dataBarExpanded, dataBarLimited};
+  /// Common formats and those of tickets, ID cards, parcels, hospitals and libraries.
+  static const Set<Format> extended = {ean13, upcA, ean8, upcE, code128, code39, itf, qrCode, dataMatrix, codabar, code93, dataBar, dataBarExpanded, dataBarLimited, pdf417, aztec, maxiCode, microQrCode};
 
-  /// QR Code, Data Matrix, PDF417, Aztec, MaxiCode and Micro QR.
-  static const Set<Format> matrix = {qrCode, dataMatrix, pdf417, aztec, maxiCode, microQrCode};
+  /// Every kind of barcode, without the formats that only give the text of another one differently.
+  static const Set<Format> all = {ean13, upcA, ean8, upcE, code128, code39, itf, qrCode, dataMatrix, codabar, code93, dataBar, dataBarExpanded, dataBarLimited, pdf417, aztec, maxiCode, microQrCode, rm4scc, kix, mailmark, australiaPost, japanPost, koreaPost, intelligentMail, postnet, planet, msiPlessey, code11, pharmacode, telepen, industrial25, iata25, matrix25, datalogic25, microPdf417, rmQrCode, hanXin, dotCode, gs1Composite};
 
-  /// GS1's formats, with the opt-in GS1 Composite; add DotCode by name.
-  static const Set<Format> gs1 = {ean13, upcA, ean8, upcE, itf, code128, dataBar, dataBarExpanded, dataBarLimited, gs1Composite, dataMatrix, qrCode};
+  /// The bar codes of the extended group.
+  static const Set<Format> oneD = {ean13, upcA, ean8, upcE, code128, code39, itf, codabar, code93, dataBar, dataBarExpanded, dataBarLimited};
 
-  /// Every format except the opt-in formats, which are selected by name.
-  static const Set<Format> all = {ean13, upcA, ean8, upcE, code128, code39, itf, codabar, code93, dataBar, dataBarExpanded, dataBarLimited, qrCode, dataMatrix, pdf417, aztec, maxiCode, microQrCode};
+  /// The 2D codes of the extended group.
+  static const Set<Format> twoD = {qrCode, dataMatrix, pdf417, aztec, maxiCode, microQrCode};
+
+  /// The bar codes that post offices print on letters.
+  static const Set<Format> postal = {rm4scc, kix, mailmark, australiaPost, japanPost, koreaPost, intelligentMail, postnet, planet};
 
   @override
   String toString() => id;

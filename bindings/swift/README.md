@@ -42,15 +42,14 @@ for barcode in result.barcodes {
 `eanAddOnPolicy` (default `.ignore`) and `parallel`, fixed when the scanner is
 created. `parallel: false` keeps each scan on the calling thread, for apps that
 already [scan on several threads](../../docs/PERFORMANCE.md#threads-and-servers).
-`Formats` is an option set of the `Format` cases with the presets `retail`,
-`common1D`, `common`, `linear`, `matrix`, `gs1` and `all`; all of them are generated from
+`Formats` is an option set of the `Format` cases with the groups `retail`,
+`common`, `extended`, `all`, `oneD`, `twoD` and `postal`; all of them are generated from
 `config/formats.json`. A per-call `ScanOptions(formats:)` overrides the scanner's
 formats for that call only. Pass `ScanOptions(stopAfterFirst: true)` to return at most one accepted barcode.
 
 For example, `ScannerOptions(formats: .common)` selects the common group and
-`[.gs1, .dotCode]` the GS1 formats and DotCode.
-See the [format and keyword-group matrix](../../docs/FORMATS.md#format-matrix)
-for group membership and the opt-in formats, which `all` leaves out.
+`[.retail, .dataBar]` the EAN and UPC formats and DataBar.
+The [format guide](../../docs/FORMATS.md#format-matrix) lists the formats of each group.
 
 ```swift
 let qrOnly = try scanner.scan(cgImage, options: ScanOptions(formats: .qrCode))

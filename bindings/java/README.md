@@ -64,26 +64,24 @@ or use try-with-resources. Scans on one scanner serialize; separate scanners run
 concurrently.
 `Tapirscan.inspect(image, options)` uses a temporary scanner for one image.
 
-| Scanner option   | Default                 | Choices                                 |
-| ---------------- | ----------------------- | --------------------------------------- |
-| `mode`           | `Mode.MEDIUM`           | `LOW`, `MEDIUM`, `HIGH`                 |
-| `formats`        | `Format.COMMON`         | Any nonempty `Set<Format>`, or a preset |
-| `eanAddOnPolicy` | `EanAddOnPolicy.IGNORE` | `IGNORE`, `READ`, `REQUIRE`             |
-| `parallel`       | `true`                  | `true`, `false`                         |
+| Scanner option   | Default                 | Choices                                |
+| ---------------- | ----------------------- | -------------------------------------- |
+| `mode`           | `Mode.MEDIUM`           | `LOW`, `MEDIUM`, `HIGH`                |
+| `formats`        | `Format.COMMON`         | Any nonempty `Set<Format>`, or a group |
+| `eanAddOnPolicy` | `EanAddOnPolicy.IGNORE` | `IGNORE`, `READ`, `REQUIRE`            |
+| `parallel`       | `true`                  | `true`, `false`                        |
 
 `parallel` runs one scan's formats on separate threads where the host allows it;
 results are identical either way. Use `withParallel(false)` when you already run one
 scanner per core.
 
-Presets: `Format.RETAIL`, `COMMON_1D`, `COMMON`, `LINEAR`, `MATRIX`, `GS1` and
-`ALL`. `ALL` leaves out the opt-in formats, such as `DOT_CODE`, which are selected by
-name. Set the supplement policy with `withEanAddOnPolicy`. See
-[format and keyword-group matrix](https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md#format-matrix).
-Add formats to a group with a set of your own:
+Groups: `Format.RETAIL`, `COMMON`, `EXTENDED`, `ALL`, `ONE_D`, `TWO_D` and `POSTAL`, whose
+formats the [format guide](https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md#format-matrix)
+lists. Set the supplement policy with `withEanAddOnPolicy`. Add formats to a group with a set of your own:
 
 ```java
-Set<Format> formats = EnumSet.of(Format.DOT_CODE);
-formats.addAll(Format.GS1);
+Set<Format> formats = EnumSet.of(Format.DATA_BAR);
+formats.addAll(Format.RETAIL);
 ```
 
 | Per-scan option  | Default            | Meaning                                                           |

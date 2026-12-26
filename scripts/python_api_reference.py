@@ -41,7 +41,7 @@ Generating barcodes has [its own reference](API_WRITE.md).
                 "Results": "ScanResult Barcode Rect Point ImageSize StructuredAppend "
                 "Composite",
                 "Structured content": "Content parse_content ContentKind",
-                "Formats": "BarcodeFormat FORMAT_GROUPS FormatSelection Format "
+                "Formats": "BarcodeFormat FORMAT_GROUPS FormatSelection FormatName "
                 "FormatGroup",
                 "Images and options": "ImageInput PixelImage ColorOrder Mode "
                 "EanAddOnPolicy",
@@ -316,7 +316,7 @@ def alias_lines(attribute: griffe.Attribute, exports: set[str]) -> list[str]:
     if value.startswith("Literal["):
         names = value.removeprefix("Literal[").removesuffix("]").split(", ")
         text = "One of " + ", ".join(f"`{name}`" for name in names) + "."
-        if attribute.name == "Format":
+        if attribute.name == "FormatName":
             text = "The names are in the table of `BarcodeFormat`."
         lines += [textwrap.fill(text, WIDTH, break_on_hyphens=False), ""]
     elif value.startswith('"'):

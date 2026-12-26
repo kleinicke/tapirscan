@@ -337,7 +337,7 @@ impl Scanner {
         settings.include_regions = false;
         settings.retain_diagnostics = false;
         let mut pixels = std::borrow::Cow::Borrowed(source.data);
-        let matrix = |read: &&Barcode| read.format as u64 & Formats::MATRIX.bits() != 0;
+        let matrix = |read: &&Barcode| read.format as u64 & Formats::TWO_D.bits() != 0;
         let reads = result.barcodes.iter().filter(matrix);
         if reads.clone().count() <= copies::MOST_BLANKED {
             for read in reads {

@@ -92,10 +92,11 @@ once and reuse it. Results stay valid after `dispose`.
 
 `ScannerOptions` holds `mode` (default `Mode.medium`), `formats` (default
 `Format.common`), `eanAddOnPolicy` (default `EanAddOnPolicy.ignore`) and
-`parallel`. `Format` and its presets (`retail`, `common1D`, `common`, `linear`,
-`matrix`, `gs1`, `all`) are generated from `config/formats.json`. Mix them with
-`{...Format.gs1, Format.dotCode}`; see the
-[format matrix](https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md#format-matrix). New formats may be added
+`parallel`. `Format` and its groups (`retail`, `common`, `extended`, `all`, `oneD`,
+`twoD`, `postal`) are generated from `config/formats.json`. Mix them with
+`{...Format.retail, Format.dataBar}`; the
+[format guide](https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md#format-matrix) lists
+their formats. New formats may be added
 in minor releases. `scan(image, formats: {...})` replaces the formats for one
 call; an empty set throws `ArgumentError`. Use `scanner.scan(image, stopAfterFirst: true)` for one accepted item. `scanSync` accepts the same option.
 

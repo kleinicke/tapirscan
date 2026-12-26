@@ -19,7 +19,7 @@ so Tapirscan's average scan was slower at both sizes. See the
 1. **Enable only the formats you need.** The default is the common format group. Every
    enabled 2D reader (QR Code, Data Matrix, Aztec, PDF417, MaxiCode) adds its own
    search of the whole image. Use an exact list such as `["EAN13", "QRCode"]`, or
-   `retail` or `common1D`. Keep `all` for exploration.
+   `retail`. Keep `all` for finding out which format you have.
 2. **Create one scanner and reuse it.** The one-shot `scan()` helpers create and
    dispose a scanner on every call; in the browser that also starts a worker.
 3. **Pick the mode for the job.** `medium` for photos and camera frames, `low`

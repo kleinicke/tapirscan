@@ -202,7 +202,7 @@ test("errors keep their types, and disposal rejects queued work", async () => {
   assert.deepEqual(outcome.badModeScan, outcome.badMode);
   assert.match(
     outcome.badFormat.join(" "),
-    /^TypeError Unsupported barcode format or preset: QR\. Did you mean "QRCode"\?/,
+    /^TypeError Unknown barcode format or group: QR\. Did you mean "QRCode"\?/,
   );
   assert.equal(outcome.tiny[0], "TypeError");
   assert.deepEqual(outcome.notImage, ["TypeError", "Expected an image source"]);

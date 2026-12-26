@@ -183,7 +183,7 @@ candidate; the nearest Tapirscan equivalent is `scanner.inspect(video)`, whose
 
 ## Reader mapping
 
-`formats` takes an identifier, a keyword group such as `"retail"`, or an array
+`formats` takes an identifier, a group such as `"retail"`, or an array
 ([format guide](FORMATS.md)). Quagga's default reader is `code_128_reader`;
 Tapirscan's default, `common`, includes Code128 alongside retail formats,
 Code39, ITF, QRCode and DataMatrix. Select only the formats you need.
@@ -195,14 +195,14 @@ Code39, ITF, QRCode and DataMatrix. Select only the formats you need.
 | `upc_reader`                                           | `UPCA`. With `EAN13` also selected, a zero-prefixed EAN-13 is returned as 12-digit `UPCA`. |
 | `upc_e_reader`                                         | `UPCE`                                                                                     |
 | `code_128_reader`                                      | `Code128` (includes GS1-128)                                                               |
-| `code_39_reader`                                       | `Code39` (standard characters); `Code39Extended` (opt-in) expands full ASCII               |
+| `code_39_reader`                                       | `Code39` (standard characters); `Code39Extended` expands full ASCII                        |
 | `code_39_vin_reader`                                   | `Code39`; a VIN with a valid check digit has [content](CONTENT.md) of the kind `VIN`.      |
 | `code_93_reader`                                       | `Code93`                                                                                   |
 | `codabar_reader`                                       | `Codabar`; `text` omits the start/stop letters, `codabarStartStop` holds them.             |
 | `i2of5_reader`                                         | `ITF` (Interleaved 2 of 5)                                                                 |
-| `2of5_reader` (standard/industrial 2 of 5)             | `Industrial25` (opt-in).                                                                   |
-| `code_32_reader`                                       | `Code32`, opt-in: no keyword group includes it.                                            |
-| `pharmacode_reader`                                    | `Pharmacode` (opt-in). `PZN` (German pharmacy number in Code 39) is a different code.      |
+| `2of5_reader` (standard/industrial 2 of 5)             | `Industrial25`.                                                                            |
+| `code_32_reader`                                       | `Code32`, which no group includes.                                                         |
+| `pharmacode_reader`                                    | `Pharmacode`. `PZN` (German pharmacy number in Code 39) is a different code.               |
 | `config.supplements: ["ean_5_reader", "ean_2_reader"]` | `eanAddOnPolicy`: `"ignore"`, `"read"` or `"require"`.                                     |
 
 Quagga apps list a supplement reader and a plain `ean_reader`, because a reader

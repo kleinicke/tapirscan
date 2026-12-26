@@ -4,7 +4,7 @@ C, C++, Python, Java, Swift, Android and Dart share the public Rust `Scanner` th
 One shared library, built with `python3 scripts/build_native.py`, contains every
 effort mode; every binding selects the mode when it creates a scanner.
 The header is [`tapirscan.h`](../bindings/c/include/tapirscan.h). Format bits and
-presets are generated from `config/formats.json` into `tapirscan_formats.h`,
+groups are generated from `config/formats.json` into `tapirscan_formats.h`,
 the C++, Java, Swift, Android and Dart `Format` types; content kinds from
 `config/content_kinds.json` into `tapirscan_content_kinds.h` and the `ContentKind`
 of every binding that parses content (Dart does not).

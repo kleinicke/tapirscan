@@ -222,12 +222,12 @@ final class TapirscanTests: XCTestCase {
 
     func testGeneratedFormatsMatchTheCHeader() {
         XCTAssertEqual(Formats.retail.rawValue, TAPIRSCAN_FORMATS_RETAIL)
-        XCTAssertEqual(Formats.common1D.rawValue, TAPIRSCAN_FORMATS_COMMON_1D)
         XCTAssertEqual(Formats.common.rawValue, TAPIRSCAN_FORMATS_COMMON)
-        XCTAssertEqual(Formats.linear.rawValue, TAPIRSCAN_FORMATS_LINEAR)
-        XCTAssertEqual(Formats.matrix.rawValue, TAPIRSCAN_FORMATS_MATRIX)
-        XCTAssertEqual(Formats.gs1.rawValue, TAPIRSCAN_FORMATS_GS1)
+        XCTAssertEqual(Formats.extended.rawValue, TAPIRSCAN_FORMATS_EXTENDED)
         XCTAssertEqual(Formats.all.rawValue, TAPIRSCAN_FORMATS_ALL)
+        XCTAssertEqual(Formats.oneD.rawValue, TAPIRSCAN_FORMATS_1D)
+        XCTAssertEqual(Formats.twoD.rawValue, TAPIRSCAN_FORMATS_2D)
+        XCTAssertEqual(Formats.postal.rawValue, TAPIRSCAN_FORMATS_POSTAL)
         for format in Format.allCases {
             XCTAssertEqual(format.name, String(cString: tapirscan_format_name(format.rawValue)))
         }

@@ -61,12 +61,12 @@ Scans on one scanner serialize; separate scanners run concurrently.
 `tapirscan::inspect(image, scanner_options, scan_options)` creates a temporary
 scanner for one image.
 
-| Scanner option      | Default                  | Choices                                     |
-| ------------------- | ------------------------ | ------------------------------------------- |
-| `mode`              | `Mode::Medium`           | `Low`, `Medium`, `High`                     |
-| `formats`           | `Formats::common()`      | One format, combinations with `\|`, presets |
-| `ean_add_on_policy` | `EanAddOnPolicy::Ignore` | `Ignore`, `Read`, `Require`                 |
-| `parallel`          | `true`                   | `true`, `false`                             |
+| Scanner option      | Default                  | Choices                                    |
+| ------------------- | ------------------------ | ------------------------------------------ |
+| `mode`              | `Mode::Medium`           | `Low`, `Medium`, `High`                    |
+| `formats`           | `Formats::common()`      | One format, combinations with `\|`, groups |
+| `ean_add_on_policy` | `EanAddOnPolicy::Ignore` | `Ignore`, `Read`, `Require`                |
+| `parallel`          | `true`                   | `true`, `false`                            |
 
 `parallel` runs one scan's formats on separate threads where the host allows it;
 results are identical either way. Use `false` when you already run one scanner per
@@ -74,10 +74,9 @@ core.
 
 `Formats::from_bits` rejects empty or unknown bits with `std::invalid_argument`.
 
-Presets: `Formats::retail()`, `common_1d()`, `common()`, `linear()`,
-`matrix()`, `gs1()` and `all()`. Add formats to them, as in
-`Formats::gs1() | Format::DotCode`. `all()` leaves out the opt-in formats, such as
-DotCode, which are selected by name. See [format and keyword-group matrix](https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md#format-matrix).
+Groups: `Formats::retail()`, `common()`, `extended()`, `all()`, `one_d()`, `two_d()` and
+`postal()`. The [format guide](https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md#format-matrix)
+lists their formats. Add formats to them, as in `Formats::retail() | Format::DataBar`.
 
 | Per-scan option    | Default        | Meaning                                                           |
 | ------------------ | -------------- | ----------------------------------------------------------------- |

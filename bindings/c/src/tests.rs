@@ -383,7 +383,7 @@ fn formats_above_bit_31_round_trip() {
             assert_eq!(&text, b"W1J0TR01\0");
             assert_eq!(tapirscan_result_destroy(result), 0);
         }
-        // Common formats leave the opt-in postal code unread.
+        // Common formats leave the postal code unread.
         let (status, result) = scan(common, &image, std::ptr::null());
         assert_eq!((status, info(result).barcode_count), (0, 0));
         assert_eq!(tapirscan_result_destroy(result), 0);
@@ -1093,7 +1093,7 @@ fn parallel_setting_leaves_results_unchanged() {
         let scanner = create(&ScannerOptionsC {
             struct_size: SCANNER_OPTIONS,
             mode: 1,
-            formats: 25_329_663, // every format except the opt-in ones
+            formats: 25_329_663, // the extended formats
             ean_add_on_policy: 0,
             parallel,
         });

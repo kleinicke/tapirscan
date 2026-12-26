@@ -9,7 +9,7 @@ For [html5-qrcode](https://github.com/mebjas/html5-qrcode) 2.x: the
   you want ([full page below](#replacing-html5qrcodescanner)).
 - **Default formats are `common`** (retail, Code128, Code39, ITF, QR Code and
   Data Matrix). html5-qrcode reads all its formats unless `formatsToSupport`
-  is set. Pass `formats: "all"` to read all but the opt-in formats.
+  is set. `formats: "extended"` has all of these.
 - **Empty results are reported.** html5-qrcode calls the error callback for each
   frame without a code; `onScan` receives each scanned frame's result, with an
   empty `barcodes` array when nothing was read.
@@ -147,7 +147,7 @@ consecutive scans.
 | `UPC_EAN_EXTENSION`           | No format; `eanAddOnPolicy: "read"`, then `barcode.eanAddOn` |
 
 `formats` also takes groups: `"common"` (retail, Code128, Code39, ITF, QR Code,
-Data Matrix), `"2D"`, `"all"` ([format guide](FORMATS.md)). Each enabled 2D
+Data Matrix), `"extended"`, `"all"` ([format guide](FORMATS.md)). Each enabled 2D
 format searches the whole frame, so select only what you expect.
 
 ## Results

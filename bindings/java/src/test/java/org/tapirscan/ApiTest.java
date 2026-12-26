@@ -69,7 +69,7 @@ public final class ApiTest {
         for (Mode mode : Mode.values()) check(Mode.fromCode(mode.code()) == mode);
         for (Format format : Format.values()) check(Format.fromBit(format.bit()) == format);
         check(Format.RMQR_CODE.bit() == 1L << 31);
-        check(Format.GS1.contains(Format.GS1_COMPOSITE) && !Format.ALL.contains(Format.GS1_COMPOSITE));
+        check(Format.ALL.contains(Format.GS1_COMPOSITE) && !Format.EXTENDED.contains(Format.GS1_COMPOSITE));
         // Formats above bit 31 survive the mask, the native call and the result.
         check(Format.RM4SCC.bit() == 1L << 32 && Format.fromBit(1L << 32) == Format.RM4SCC);
         check(Format.mask(java.util.Set.of(Format.RM4SCC, Format.EAN13)) == (1L << 32 | Format.EAN13.bit()));

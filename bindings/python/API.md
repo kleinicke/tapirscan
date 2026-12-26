@@ -38,7 +38,7 @@ Generating barcodes has [its own reference](API_WRITE.md).
 - [`BarcodeFormat`](#barcodeformat): The format names as an enum, each member equal to its name.
 - [`FORMAT_GROUPS`](#format_groups): The formats of each group.
 - [`FormatSelection`](#formatselection): A format, a group such as `"1D"`, or any iterable of them.
-- [`Format`](#format): The name of one format.
+- [`FormatName`](#formatname): The name of one format.
 - [`FormatGroup`](#formatgroup): The name of a group in `FORMAT_GROUPS`.
 
 **[Images and options](#images-and-options)**
@@ -499,68 +499,67 @@ One of `"GS1"`, `"URL"`, `"Email"`, `"Phone"`, `"SMS"`, `"Geo"`, `"WiFi"`, `"Con
 
 The format names as an enum, each member equal to its name.
 
-| Member              | Name                | Groups                                             |
-| ------------------- | ------------------- | -------------------------------------------------- |
-| `EAN13`             | `"EAN13"`           | `retail`, `common1D`, `common`, `1D`, `gs1`, `all` |
-| `UPCA`              | `"UPCA"`            | `retail`, `common1D`, `common`, `1D`, `gs1`, `all` |
-| `EAN8`              | `"EAN8"`            | `retail`, `common1D`, `common`, `1D`, `gs1`, `all` |
-| `UPCE`              | `"UPCE"`            | `retail`, `common1D`, `common`, `1D`, `gs1`, `all` |
-| `CODE128`           | `"Code128"`         | `common1D`, `common`, `1D`, `gs1`, `all`           |
-| `CODE39`            | `"Code39"`          | `common1D`, `common`, `1D`, `all`                  |
-| `ITF`               | `"ITF"`             | `common1D`, `common`, `1D`, `gs1`, `all`           |
-| `CODABAR`           | `"Codabar"`         | `1D`, `all`                                        |
-| `CODE93`            | `"Code93"`          | `1D`, `all`                                        |
-| `QR_CODE`           | `"QRCode"`          | `common`, `2D`, `gs1`, `all`                       |
-| `DATA_MATRIX`       | `"DataMatrix"`      | `common`, `2D`, `gs1`, `all`                       |
-| `PDF417`            | `"PDF417"`          | `2D`, `all`                                        |
-| `AZTEC`             | `"Aztec"`           | `2D`, `all`                                        |
-| `DATA_BAR`          | `"DataBar"`         | `1D`, `gs1`, `all`                                 |
-| `DATA_BAR_EXPANDED` | `"DataBarExpanded"` | `1D`, `gs1`, `all`                                 |
-| `MAXI_CODE`         | `"MaxiCode"`        | `2D`, `all`                                        |
-| `CODE32`            | `"Code32"`          | only by name                                       |
-| `PZN`               | `"PZN"`             | only by name                                       |
-| `MSI_PLESSEY`       | `"MSIPlessey"`      | only by name                                       |
-| `INDUSTRIAL25`      | `"Industrial25"`    | only by name                                       |
-| `PHARMACODE`        | `"Pharmacode"`      | only by name                                       |
-| `DATA_BAR_LIMITED`  | `"DataBarLimited"`  | `1D`, `gs1`, `all`                                 |
-| `MICRO_QR_CODE`     | `"MicroQRCode"`     | `2D`, `all`                                        |
-| `CODE39EXTENDED`    | `"Code39Extended"`  | only by name                                       |
-| `IATA25`            | `"IATA25"`          | only by name                                       |
-| `MATRIX25`          | `"Matrix25"`        | only by name                                       |
-| `TELEPEN`           | `"Telepen"`         | only by name                                       |
-| `TELEPEN_NUMERIC`   | `"TelepenNumeric"`  | only by name                                       |
-| `MICRO_PDF417`      | `"MicroPDF417"`     | only by name                                       |
-| `RMQR_CODE`         | `"RMQRCode"`        | only by name                                       |
-| `RM4SCC`            | `"RM4SCC"`          | only by name                                       |
-| `KIX`               | `"KIX"`             | only by name                                       |
-| `AUSTRALIA_POST`    | `"AustraliaPost"`   | only by name                                       |
-| `JAPAN_POST`        | `"JapanPost"`       | only by name                                       |
-| `INTELLIGENT_MAIL`  | `"IntelligentMail"` | only by name                                       |
-| `HAN_XIN`           | `"HanXin"`          | only by name                                       |
-| `DOT_CODE`          | `"DotCode"`         | only by name                                       |
-| `MAILMARK`          | `"Mailmark"`        | only by name                                       |
-| `CODE11`            | `"Code11"`          | only by name                                       |
-| `KOREA_POST`        | `"KoreaPost"`       | only by name                                       |
-| `POSTNET`           | `"POSTNET"`         | only by name                                       |
-| `PLANET`            | `"PLANET"`          | only by name                                       |
-| `GS1_COMPOSITE`     | `"GS1Composite"`    | `gs1`                                              |
-| `DATALOGIC25`       | `"Datalogic25"`     | only by name                                       |
+| Member              | Name                | Groups                                      |
+| ------------------- | ------------------- | ------------------------------------------- |
+| `EAN13`             | `"EAN13"`           | `retail`, `common`, `extended`, `all`, `1D` |
+| `UPCA`              | `"UPCA"`            | `retail`, `common`, `extended`, `all`, `1D` |
+| `EAN8`              | `"EAN8"`            | `retail`, `common`, `extended`, `all`, `1D` |
+| `UPCE`              | `"UPCE"`            | `retail`, `common`, `extended`, `all`, `1D` |
+| `CODE128`           | `"Code128"`         | `common`, `extended`, `all`, `1D`           |
+| `CODE39`            | `"Code39"`          | `common`, `extended`, `all`, `1D`           |
+| `ITF`               | `"ITF"`             | `common`, `extended`, `all`, `1D`           |
+| `CODABAR`           | `"Codabar"`         | `extended`, `all`, `1D`                     |
+| `CODE93`            | `"Code93"`          | `extended`, `all`, `1D`                     |
+| `QR_CODE`           | `"QRCode"`          | `common`, `extended`, `all`, `2D`           |
+| `DATA_MATRIX`       | `"DataMatrix"`      | `common`, `extended`, `all`, `2D`           |
+| `PDF417`            | `"PDF417"`          | `extended`, `all`, `2D`                     |
+| `AZTEC`             | `"Aztec"`           | `extended`, `all`, `2D`                     |
+| `DATA_BAR`          | `"DataBar"`         | `extended`, `all`, `1D`                     |
+| `DATA_BAR_EXPANDED` | `"DataBarExpanded"` | `extended`, `all`, `1D`                     |
+| `MAXI_CODE`         | `"MaxiCode"`        | `extended`, `all`, `2D`                     |
+| `CODE32`            | `"Code32"`          | only by name                                |
+| `PZN`               | `"PZN"`             | only by name                                |
+| `MSI_PLESSEY`       | `"MSIPlessey"`      | `all`                                       |
+| `INDUSTRIAL25`      | `"Industrial25"`    | `all`                                       |
+| `PHARMACODE`        | `"Pharmacode"`      | `all`                                       |
+| `DATA_BAR_LIMITED`  | `"DataBarLimited"`  | `extended`, `all`, `1D`                     |
+| `MICRO_QR_CODE`     | `"MicroQRCode"`     | `extended`, `all`, `2D`                     |
+| `CODE39EXTENDED`    | `"Code39Extended"`  | only by name                                |
+| `IATA25`            | `"IATA25"`          | `all`                                       |
+| `MATRIX25`          | `"Matrix25"`        | `all`                                       |
+| `TELEPEN`           | `"Telepen"`         | `all`                                       |
+| `TELEPEN_NUMERIC`   | `"TelepenNumeric"`  | only by name                                |
+| `MICRO_PDF417`      | `"MicroPDF417"`     | `all`                                       |
+| `RMQR_CODE`         | `"RMQRCode"`        | `all`                                       |
+| `RM4SCC`            | `"RM4SCC"`          | `all`, `postal`                             |
+| `KIX`               | `"KIX"`             | `all`, `postal`                             |
+| `AUSTRALIA_POST`    | `"AustraliaPost"`   | `all`, `postal`                             |
+| `JAPAN_POST`        | `"JapanPost"`       | `all`, `postal`                             |
+| `INTELLIGENT_MAIL`  | `"IntelligentMail"` | `all`, `postal`                             |
+| `HAN_XIN`           | `"HanXin"`          | `all`                                       |
+| `DOT_CODE`          | `"DotCode"`         | `all`                                       |
+| `MAILMARK`          | `"Mailmark"`        | `all`, `postal`                             |
+| `CODE11`            | `"Code11"`          | `all`                                       |
+| `KOREA_POST`        | `"KoreaPost"`       | `all`, `postal`                             |
+| `POSTNET`           | `"POSTNET"`         | `all`, `postal`                             |
+| `PLANET`            | `"PLANET"`          | `all`, `postal`                             |
+| `GS1_COMPOSITE`     | `"GS1Composite"`    | `all`                                       |
+| `DATALOGIC25`       | `"Datalogic25"`     | `all`                                       |
 
 ### FORMAT_GROUPS
 
 `FORMAT_GROUPS: Mapping[FormatGroup, tuple[BarcodeFormat, ...]]`
 
-The formats of each group. `"common"` is the default, `"gs1"` is GS1's formats with
-the opt-in GS1 Composite but without DotCode, and `"all"` is `"1D"` and `"2D"`;
-`list(BarcodeFormat)` is every format, the opt-in ones too.
+The formats of each group. `"common"` is the default. `list(BarcodeFormat)` also has
+the formats that `"all"` leaves out: they only give the text of another one differently.
 
 ### FormatSelection
 
 A format, a group such as `"1D"`, or any iterable of them.
 
-Type: [`Format`](#format), [`BarcodeFormat`](#barcodeformat), [`FormatGroup`](#formatgroup) or [`Iterable[Format | BarcodeFormat | FormatGroup]`](#format).
+Type: [`FormatName`](#formatname), [`BarcodeFormat`](#barcodeformat), [`FormatGroup`](#formatgroup) or [`Iterable[FormatName | BarcodeFormat | FormatGroup]`](#formatname).
 
-### Format
+### FormatName
 
 The name of one format.
 
@@ -570,7 +569,7 @@ The names are in the table of [`BarcodeFormat`](#barcodeformat).
 
 The name of a group in [`FORMAT_GROUPS`](#format_groups).
 
-One of `"retail"`, `"common1D"`, `"common"`, `"1D"`, `"2D"`, `"gs1"`, `"all"`.
+One of `"retail"`, `"common"`, `"extended"`, `"all"`, `"1D"`, `"2D"`, `"postal"`.
 
 ## Images and options
 

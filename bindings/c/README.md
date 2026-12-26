@@ -103,11 +103,10 @@ run one scanner per core. `_DEFAULT` means on.
 Start from `TAPIRSCAN_SCANNER_OPTIONS_INIT`, which has these defaults, and change
 fields. In an initializer of your own, a `mode` that is left out is zero, which is Low.
 
-Presets: `TAPIRSCAN_FORMATS_RETAIL`, `_COMMON_1D`, `_COMMON`, `_LINEAR`,
-`_MATRIX`, `_GS1` and `_ALL`, from the generated `tapirscan_formats.h`. Add formats
-to them, as in `TAPIRSCAN_FORMATS_GS1 | TAPIRSCAN_FORMAT_DOT_CODE`. `_ALL` leaves out
-the opt-in formats, such as DotCode, which are selected by name. See
-[format and keyword-group matrix](https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md#format-matrix).
+Groups: `TAPIRSCAN_FORMATS_RETAIL`, `_COMMON`, `_EXTENDED`, `_ALL`, `_1D`, `_2D` and
+`_POSTAL`, from the generated `tapirscan_formats.h`. The
+[format guide](https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md#format-matrix) lists
+their formats. Add formats to them, as in `TAPIRSCAN_FORMATS_RETAIL | TAPIRSCAN_FORMAT_DATA_BAR`.
 
 | Per-scan option    | Default | Meaning                                                               |
 | ------------------ | ------- | --------------------------------------------------------------------- |

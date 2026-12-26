@@ -131,7 +131,7 @@ JavaScript as JSON.
 In JavaScript, `index.ts` exposes the API and `rust-session.ts` owns the WASM
 session. Keep scanner decisions in Rust so changes apply to every binding.
 
-Format names, native bits, ordered presets and reserved add-on flags are declared
+Format names, native bits, groups and reserved add-on flags are declared
 in `config/formats.json`. Run `python3 scripts/generate_formats.py` after changing
 it, then `python3 scripts/generate_formats.py --check`. The generated declarations
 of every binding are checked in; `verify_sources.py` also checks for drift.

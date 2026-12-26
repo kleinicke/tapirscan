@@ -39,22 +39,22 @@ formats, groups or both.
 | Selection | Formats |
 | --- | --- |
 | `retail` | `EAN13`, `UPCA`, `EAN8`, `UPCE` |
-| `common1D` | `retail` and `Code128`, `Code39`, `ITF` |
-| `common` (default) | `common1D` and `QRCode`, `DataMatrix` |
-| `1D` | `common1D` and `Codabar`, `Code93`, `DataBar`, `DataBarExpanded`, `DataBarLimited` |
+| `common` (default) | `retail`, `Code128`, `Code39`, `ITF`, `QRCode`, `DataMatrix` |
+| `extended` | `common`, `Codabar`, `Code93`, `DataBar`, `DataBarExpanded`, `DataBarLimited`, `PDF417`, `Aztec`, `MaxiCode`, `MicroQRCode` |
+| `all` | `extended`, `postal`, `MSIPlessey`, `Code11`, `Pharmacode`, `Telepen`, `Industrial25`, `IATA25`, `Matrix25`, `Datalogic25`, `MicroPDF417`, `RMQRCode`, `HanXin`, `DotCode`, `GS1Composite` |
+| `1D` | `retail`, `Code128`, `Code39`, `ITF`, `Codabar`, `Code93`, `DataBar`, `DataBarExpanded`, `DataBarLimited` |
 | `2D` | `QRCode`, `DataMatrix`, `PDF417`, `Aztec`, `MaxiCode`, `MicroQRCode` |
-| `gs1` | `retail` and `ITF`, `Code128`, `DataBar`, `DataBarExpanded`, `DataBarLimited`, `GS1Composite`, `DataMatrix`, `QRCode` |
-| `all` | `1D` and `2D` |
-| Linear, by name only | `Code11`, `Code39Extended`, `Code32`, `PZN`, `MSIPlessey`, `Pharmacode`, `Telepen`, `TelepenNumeric`, `Industrial25`, `IATA25`, `Matrix25`, `Datalogic25` |
-| 2D, by name only | `DotCode`, `HanXin`, `MicroPDF417`, `RMQRCode`, `GS1Composite` |
-| Postal, by name only | `AustraliaPost`, `IntelligentMail`, `JapanPost`, `KIX`, `KoreaPost`, `Mailmark`, `PLANET`, `POSTNET`, `RM4SCC` |
+| `postal` | `RM4SCC`, `KIX`, `Mailmark`, `AustraliaPost`, `JapanPost`, `KoreaPost`, `IntelligentMail`, `POSTNET`, `PLANET` |
+| By name only | `Code32`, `PZN`, `Code39Extended`, `TelepenNumeric` |
 
 <!-- END GENERATED FORMAT GROUPS -->
 
-The formats at the end are easier to misread or need a search of their own, so `all` leaves them
-out. Python and JavaScript take the names as strings, for example `formats=["gs1", "DotCode"]`
-in Python; the other languages have constants for them. The [format guide](docs/FORMATS.md)
-describes every format, its variants and EAN/UPC supplements.
+Use `all` to find out which format you have, then select that one: it takes longer, and some rare
+formats have no check, so that other stripes in a picture can pass for a code. The formats of the
+last row are in no group, as they only give the text of `Code39` or `Telepen` differently. Python and
+JavaScript take the names as strings, for example `formats=["retail", "DataBar"]` in Python; the
+other languages have constants for them. The [format guide](docs/FORMATS.md) describes every format,
+its variants and EAN/UPC supplements.
 
 ## Try it
 

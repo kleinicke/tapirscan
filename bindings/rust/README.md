@@ -103,19 +103,20 @@ Build `ScannerOptions` and `ScanOptions` from their defaults with
 releases may add option fields with default values; a literal that names every
 field stops compiling when one is added.
 
-| Scanner option      | Default                  | Choices                                     |
-| ------------------- | ------------------------ | ------------------------------------------- |
-| `mode`              | `Mode::Medium`           | `Low`, `Medium`, `High`                     |
-| `formats`           | `Formats::COMMON`        | One format, combinations with `\|`, presets |
-| `ean_add_on_policy` | `EanAddOnPolicy::Ignore` | `Ignore`, `Read`, `Require`                 |
-| `parallel`          | `true`                   | `false` keeps each scan on one thread       |
+| Scanner option      | Default                  | Choices                                    |
+| ------------------- | ------------------------ | ------------------------------------------ |
+| `mode`              | `Mode::Medium`           | `Low`, `Medium`, `High`                    |
+| `formats`           | `Formats::COMMON`        | One format, combinations with `\|`, groups |
+| `ean_add_on_policy` | `EanAddOnPolicy::Ignore` | `Ignore`, `Read`, `Require`                |
+| `parallel`          | `true`                   | `false` keeps each scan on one thread      |
 
 Results are identical with and without `parallel`, and WebAssembly ignores it.
 
-Presets: `Formats::RETAIL`, `COMMON_1D`, `COMMON`, `LINEAR`, `MATRIX`, `GS1`, `ALL`,
-also with other formats, such as `Formats::GS1 | Format::DotCode`. `Formats::ALL`
-leaves out the opt-in formats, which are selected by name; the list `Format::ALL` has every format
-(see [format and keyword-group matrix](https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md#format-matrix)). `Read` accepts a supplement when
+Groups: `Formats::RETAIL`, `COMMON`, `EXTENDED`, `ALL`, `ONE_D`, `TWO_D`, `POSTAL`, also with other
+formats, such as `Formats::RETAIL | Format::DataBar`. The
+[format guide](https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md#format-matrix) lists
+their formats. The list `Format::ALL` also has the four formats that `Formats::ALL` leaves out,
+which only give the text of another format differently. `Read` accepts a supplement when
 present; `Require` drops retail reads without one. Non-retail formats are
 unaffected.
 

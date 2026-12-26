@@ -53,7 +53,6 @@ async function pair(mode, addon) {
       instances.push(
         await host.Scanner.create({
           mode,
-          formats: "all",
           eanAddOnPolicy: addon,
           wasmBaseUrl: pathToFileURL(config[`${label}Assets`]),
         }),
