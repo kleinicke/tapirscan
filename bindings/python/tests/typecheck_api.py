@@ -153,7 +153,7 @@ def style_consumer() -> None:
     svg(BarcodeFormat.QR_CODE, "x")
     verify(BarcodeFormat.QR_CODE, "x")
     Code(BarcodeFormat.EAN13, "x")
-    logo = Logo(2, 2, bytes(16), size=0.2, round=True)
+    logo = Logo("logo.png", size=0.2, round=True)
     assert_type(
         svg("QRCode", "x", module_shape="dots", eye_shape="circle", logo=logo), str
     )
@@ -161,11 +161,11 @@ def style_consumer() -> None:
         "QRCode",
         "x",
         eye_color="cc0000",
-        logo={"width": 2, "height": 2, "data": bytes(16)},
+        logo=WrittenImage(1, 1, 4, bytes(4)),
     )
     assert_type(verify("QRCode", "x", module_shape="rounded", logo=logo), VerifyResult)
     assert_type(verify("QRCode", "x").failures[0]["module_size"], float)
-    assert_type(Logo.from_image(WrittenImage(1, 1, 4, bytes(4))), Logo)
+    Logo("logo.png", 0.2)  # type: ignore[call-arg]  # ty: ignore[too-many-positional-arguments]
     svg("QRCode", "x", module_shape="hexagon")  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
 

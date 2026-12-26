@@ -61,9 +61,16 @@ def check_options(color_order: object, value_range: ValueRange | None) -> None:
 
 
 def load(
-    image: object, color_order: ColorOrder, value_range: ValueRange | None
+    image: object,
+    color_order: ColorOrder,
+    value_range: ValueRange | None,
+    *,
+    alpha: bool = False,
 ) -> PixelImage:
-    """Return the pixels of any `ImageInput`, copied so that nobody can change them."""
+    """Return the pixels of any `ImageInput`, copied so that nobody can change them.
+
+    Transparent parts of a file or a Pillow image are on white, or kept with `alpha`.
+    """
     if hasattr(image, "pixel_image"):  # An image that `tapirscan.write` made.
         image = cast("Any", image).pixel_image()
     if isinstance(image, PixelImage):
@@ -73,13 +80,13 @@ def load(
         or (isinstance(image, memoryview) and image.ndim == 1)
         or hasattr(image, "read")
     ):
-        return _file(cast("Any", image), value_range)
+        return _file(cast("Any", image), value_range, alpha=alpha)
     if "PIL.Image" in sys.modules:
         from PIL.Image import Image
 
         if isinstance(image, Image):
             with _reading("the Pillow image"):
-                return _pillow(image, value_range)
+                return _pillow(image, value_range, alpha=alpha)
     if "torch" in sys.modules:
         import torch
 
@@ -127,6 +134,8 @@ def _not_an_image(image: object) -> TypeError:
 def _file(
     source: str | os.PathLike[str] | bytes | bytearray | memoryview | SupportsRead,
     value_range: ValueRange | None,
+    *,
+    alpha: bool,
 ) -> PixelImage:
     """Read an image file and turn it upright, as its EXIF orientation says."""
     from PIL import Image, ImageOps
@@ -156,7 +165,7 @@ def _file(
         upright: Any = image
         with suppress(Exception):  # Damaged EXIF data; the pixels are fine.
             upright = ImageOps.exif_transpose(image)
-        return _pillow(upright, value_range)
+        return _pillow(upright, value_range, alpha=alpha)
 
 
 @contextmanager
@@ -179,8 +188,10 @@ def _reading(name: str) -> Iterator[None]:
         raise ImageError(msg) from error
 
 
-def _pillow(image: PillowImage, value_range: ValueRange | None) -> PixelImage:
-    """Convert a Pillow image to gray or RGB, with transparent parts on white."""
+def _pillow(
+    image: PillowImage, value_range: ValueRange | None, *, alpha: bool
+) -> PixelImage:
+    """Convert a Pillow image to gray, RGB or, with `alpha`, RGBA."""
     from PIL.Image import alpha_composite, new
 
     if image.mode in ("I", "F") or image.mode.startswith("I;16"):
@@ -188,12 +199,14 @@ def _pillow(image: PillowImage, value_range: ValueRange | None) -> PixelImage:
     elif image.mode in ("RGBA", "RGBa", "LA", "La", "PA", "P"):
         # Clear pixels are often stored as black, which would hide a black code.
         image = image.convert("RGBA")
-        if image.getchannel("A").getextrema() != (WHITE, WHITE):
+        if not alpha and image.getchannel("A").getextrema() != (WHITE, WHITE):
             image = alpha_composite(new("RGBA", image.size, "white"), image)
     mode = "L" if image.mode in ("1", "L") else "RGB"
+    if alpha and image.mode == "RGBA":
+        mode = "RGBA"
     if image.mode != mode:
         image = image.convert(mode)
-    channels = 1 if mode == "L" else 3
+    channels = len(mode)
     width, height = image.size
     return PixelImage(image.tobytes(), width=width, height=height, channels=channels)
 

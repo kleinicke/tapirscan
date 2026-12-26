@@ -17,12 +17,14 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any, Literal, cast, get_args
 
+from PIL import Image
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(
     0, os.environ.get("BARCODE_PYTHON_PACKAGE", str(ROOT / "bindings/python/src"))
 )
 import tapirscan
-from tapirscan import FormatName, _library
+from tapirscan import FormatName, ImageInput, PixelImage, _library
 from tapirscan.write import (
     Code,
     CodeTruth,
@@ -725,9 +727,9 @@ class WriteTest(unittest.TestCase):
 LONG_URL = "https://example.com/tapirscan/styled/qr/codes?with=a-long-payload"
 
 
-def logo_pixels(side: int = 16) -> Logo:
+def blue_logo(**options: Any) -> Logo:  # noqa: ANN401
     """Build a solid blue RGBA square."""
-    return Logo(side, side, bytes([20, 120, 190, 255]) * side * side, size=0.15)
+    return Logo(Image.new("RGBA", (16, 16), (20, 120, 190)), size=0.15, **options)
 
 
 class StyledQrTest(unittest.TestCase):
@@ -751,22 +753,43 @@ class StyledQrTest(unittest.TestCase):
                 base = image("QRCode", "styled")
                 self.assertEqual((img.width, img.height), (base.width, base.height))
                 self.assertEqual(len(img.data), img.width * img.height)
-        logo = logo_pixels()
+        logo = blue_logo()
         self.assertIn("<image ", svg("QRCode", LONG_URL, version=20, logo=logo))
-        same = {"width": 16, "height": 16, "data": logo.data, "size": 0.15}
-        a = image("QRCode", LONG_URL, version=20, logo=logo, channels=4)
-        b = image("QRCode", LONG_URL, version=20, logo=same, ecc=3, channels=4)
-        self.assertEqual(a, b)
+        a = image("QRCode", LONG_URL, version=20, logo=logo)
+        self.assertEqual(a.channels, 4)
+        self.assertEqual(a, image("QRCode", LONG_URL, version=20, logo=logo, ecc=3))
         with self.assertRaisesRegex(WriteError, "logo"):
             image("QRCode", LONG_URL, version=20, logo=logo, ecc=0)
-        rgba = Logo.from_image(
-            image("QRCode", "x", channels=4), size=0.15, round=True, margin=2
-        )
-        self.assertIn("<image ", svg("QRCode", LONG_URL, version=20, logo=rgba))
+        ellipse = Logo(image("QRCode", "x"), size=0.15, round=True, margin=2)
+        self.assertIn("<image ", svg("QRCode", LONG_URL, version=20, logo=ellipse))
+
+    def test_pictures(self) -> None:
+        """A logo and a scene's background are given like an image to scan."""
+        picture = Image.new("RGBA", (6, 4), (200, 30, 30))
+        picture.putpixel((0, 0), (0, 0, 0, 0))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "logo.png"
+            picture.save(path)
+            pixels = PixelImage(picture.tobytes(), width=6, height=4, channels=4)
+            kinds: list[ImageInput] = [str(path), path, path.read_bytes(), pixels]
+            kinds += [picture, Logo(picture).image]
+            options = {"version": 10, "module_size": 2}
+            logos = [image("QRCode", "x", logo=kind, **options) for kind in kinds]  # type: ignore[arg-type]
+            wrapped = image(
+                "QRCode", "x", logo=Logo(picture), version=10, module_size=2
+            )
+            for kind in kinds:
+                drawn = scene(6, 4, [], background={"type": "image", "image": kind})
+                self.assertEqual(drawn.image.data[1], 81)  # The luma of the red.
+                if kind is not pixels:  # Clear parts are white.
+                    self.assertEqual(drawn.image.data[0], 255)
+        self.assertTrue(all(logo == wrapped for logo in logos))
+        with self.assertRaises(FileNotFoundError):
+            image("QRCode", "x", logo="missing.png")
 
     def test_invalid_options(self) -> None:
         """Bad values and styles on other formats are invalid_option."""
-        good = logo_pixels()
+        good = blue_logo()
         cases: list[dict[str, Any]] = [
             {"module_shape": "hexagon"},
             {"module_shape": 3},
@@ -774,14 +797,11 @@ class StyledQrTest(unittest.TestCase):
             {"eye_color": "red"},
             {"eye_color": "#aaaaaa"},
             {"module_shape": "dots", "foreground": "777777", "background": "808080"},
-            {"logo": {}},
-            {"logo": "logo.png"},
-            {"logo": {**good.__dict__, "speed": 1}},
-            {"logo": Logo(16, 16, b"\x00" * 5)},
-            {"logo": Logo(0, 16, b"")},
-            {"logo": Logo(16, 16, good.data, round=1)},  # type: ignore[arg-type]
-            {"logo": Logo(16, 16, good.data, size=2.0)},
-            {"logo": good},  # too big for a version 1 code
+            {"logo": {"image": good.image}},
+            {"logo": b"no picture"},
+            {"logo": blue_logo(round=1)},
+            {"logo": Logo(good.image, size=2.0)},
+            {"logo": good, "version": 1},  # too big for this code
         ]
         for case in cases:
             with self.subTest(case=case), self.assertRaises(WriteError) as caught:
@@ -831,7 +851,7 @@ class StyledQrTest(unittest.TestCase):
             eye_shape="circle",
             eye_color="#aa0000",
             version=20,
-            logo=logo_pixels(),
+            logo=blue_logo(),
         )
         self.assertTrue(result.ok, result.failures)
         self.assertEqual((result.passed, result.tried, result.failures), (12, 12, []))

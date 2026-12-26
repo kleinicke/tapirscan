@@ -206,6 +206,8 @@ def build_server(  # noqa: C901, PLR0915
         """
         fmt: Any = format
         opts: Any = dict(options or {})
+        if opts.get("logo") is not None:  # Files only through the allowed folders.
+            opts["logo"] = _read_image(files, opts["logo"], None)
         verification: dict[str, Any] | None = None
         if check_readable:
             style = {k: v for k, v in opts.items() if k not in _FIXED_BY_VERIFY}

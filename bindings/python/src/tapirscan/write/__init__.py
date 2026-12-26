@@ -18,13 +18,14 @@ import os  # noqa: TC003 - typing.get_type_hints() resolves these annotations.
 import re
 import sys
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, fields
+from dataclasses import KW_ONLY, dataclass, field, fields
 from numbers import Integral, Real
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypedDict, cast
 
+from tapirscan import _images
 from tapirscan._format_registry import BarcodeFormat  # noqa: TC001 - like `os`.
-from tapirscan._inputs import PixelImage
+from tapirscan._inputs import ImageError, ImageInput, PixelImage
 
 from . import payload
 from ._native import WriteError, run
@@ -227,39 +228,34 @@ class RenderOptions(SymbolOptions, total=False):
     eye_color: str
     """QR Code only: hex color of the finder patterns (default `foreground`);
     at least 3:1 against `background`."""
-    logo: Logo | Mapping[str, Any]
-    """QR Code only: a picture in the middle, as `Logo` or a dict with the same
-    keys. Makes the error correction level H unless `ecc` is given."""
+    logo: Logo | ImageInput
+    """QR Code only: a picture in the middle, such as `"logo.png"`, or a `Logo` with
+    its size. Makes the error correction level H unless `ecc` is given."""
 
 
 @dataclass(frozen=True)
 class Logo:
-    """A picture for the middle of a QR Code, as raw RGBA pixels.
+    """A picture for the middle of a QR Code, and its size.
 
     A logo that would hide function patterns or too much of the error correction raises
     `WriteError` when the code is drawn.
+
+    Example:
+        >>> logo = Logo("logo.png", size=0.25, round=True)
+        >>> image("QRCode", "https://example.com", logo=logo).save("code.png")
+
     """
 
-    width: int
-    """Width of the picture in pixels."""
-    height: int
-    """Height of the picture in pixels."""
-    data: bytes | bytearray | memoryview = field(repr=False)
-    """Raw RGBA pixels, row by row."""
-    size: float | None = None
-    """Share of the symbol's width the logo covers; None means 0.2."""
-    margin: float | None = None
-    """Clear space around the logo in modules; None means 1."""
+    image: ImageInput
+    """A path, a file, a Pillow image or an array, as for `tapirscan.scan`; its
+    transparent parts show the code."""
+    _: KW_ONLY
+    size: float = 0.2
+    """Its longer side as a share of the symbol's side, up to 1."""
+    margin: float = 1
+    """Clear space around the logo in modules."""
     round: bool = False
     """Cut the logo to a circle."""
-
-    @classmethod
-    def from_image(cls, img: WrittenImage, **options: Any) -> Logo:  # noqa: ANN401
-        """Use an RGBA `WrittenImage` (`channels=4`) as the logo."""
-        if img.channels != 4:  # noqa: PLR2004
-            msg = "a logo needs an RGBA image (channels=4)"
-            raise _invalid(msg)
-        return cls(img.width, img.height, img.data, **options)
 
 
 @dataclass(frozen=True)
@@ -779,9 +775,8 @@ class ImageBackground(TypedDict):
 
     type: Literal["image"]
     """Discriminator; always "image"."""
-    image: Any
-    """A `WrittenImage`, a `uint8` NumPy array (H x W, H x W x 3 or 4) or a
-    Pillow image, scaled to cover."""
+    image: ImageInput
+    """A path, a file, a Pillow image or an array, as for `tapirscan.scan`."""
 
 
 SceneBackground = (
@@ -1354,13 +1349,13 @@ def _background(bg: SceneBackground) -> tuple[list[str], bytes]:
         raise _invalid(msg)
     _known(b, _BACKGROUNDS[kind], "background option")
     if kind == "image":
-        w, h, ch, pixels = _photo(b["image"])
+        photo = _picture(b.get("image"), "background")
         return [
             "background=image",
-            f"image_width={w}",
-            f"image_height={h}",
-            f"image_channels={ch}",
-        ], pixels
+            f"image_width={photo.width}",
+            f"image_height={photo.height}",
+            f"image_channels={photo.channels}",
+        ], bytes(photo.data)
     try:
         if kind == "solid":
             value = f"solid:{_color(b['color'])}"
@@ -1417,23 +1412,17 @@ def _color(value: object) -> str:
     return value.lstrip("#")
 
 
-def _photo(image: Any) -> tuple[int, int, int, bytes]:  # noqa: ANN401
-    """Width, height, channels and bytes of a scene background image."""
-    if isinstance(image, WrittenImage):
-        return image.width, image.height, image.channels, bytes(image.data)
-    if hasattr(image, "mode") and hasattr(image, "tobytes"):  # Pillow
-        if image.mode not in ("L", "RGB", "RGBA"):
-            image = image.convert("RGBA" if "A" in image.mode else "RGB")
-        ch = {"L": 1, "RGB": 3, "RGBA": 4}[image.mode]
-        return int(image.width), int(image.height), ch, bytes(image.tobytes())
-    shape = getattr(image, "shape", None)
-    if shape is not None and len(shape) in (2, 3) and str(image.dtype) == "uint8":
-        ch = 1 if len(shape) == 2 else shape[2]  # noqa: PLR2004
-        if ch in (1, 3, 4):
-            pixels = bytes(image.tobytes(order="C"))
-            return int(shape[1]), int(shape[0]), int(ch), pixels
-    msg = "background image must be a WrittenImage, uint8 array or Pillow image"
-    raise _invalid(msg)
+def _picture(image: object, option: str, *, alpha: bool = False) -> PixelImage:
+    """Open the picture of an option, on white or with its `alpha`."""
+    if alpha and isinstance(image, WrittenImage):
+        return PixelImage(
+            image.data, width=image.width, height=image.height, channels=image.channels
+        )
+    try:
+        return _images.load(image, "RGB", None, alpha=alpha)
+    except (TypeError, ImageError) as error:
+        msg = f"`{option}`: {error}"
+        raise _invalid(msg) from error
 
 
 def _symbol(format: str, data: Payload, o: SymbolOptions) -> list[str]:  # noqa: A002
@@ -1524,7 +1513,6 @@ def _render(o: RenderOptions) -> list[str]:
 
 _MODULE_SHAPES = ("square", "rounded", "dots")
 _EYE_SHAPES = ("square", "rounded", "circle")
-_LOGO_KEYS = frozenset({"width", "height", "data", "size", "margin", "round"})
 
 
 def _choice(value: object, name: str, allowed: tuple[str, ...]) -> str:
@@ -1551,38 +1539,26 @@ def _style(o: RenderOptions) -> tuple[list[str], bytes]:
     return lines + more, raw
 
 
-def _logo(logo: object) -> tuple[list[str], bytes]:
+def _logo(logo: Logo | ImageInput) -> tuple[list[str], bytes]:
     """Logo request lines and its RGBA bytes."""
-    if isinstance(logo, Logo):
-        fields_ = {f: getattr(logo, f) for f in _LOGO_KEYS}
-    elif isinstance(logo, Mapping):
-        _known(logo, _LOGO_KEYS, "logo option")
-        fields_ = dict(logo)
-    else:
-        msg = f"logo must be a Logo or a dict, got {type(logo).__name__}"
-        raise _invalid(msg)
-    width, height = fields_.get("width"), fields_.get("height")
-    pixels = fields_.get("data")
-    if not isinstance(pixels, (bytes, bytearray, memoryview)):
-        msg = "logo needs `data`: RGBA bytes"
-        raise _invalid(msg)
-    raw = bytes(pixels)
-    for name, v in (("width", width), ("height", height)):
-        if isinstance(v, bool) or not isinstance(v, Integral) or v < 1:
-            msg = f"logo `{name}` must be a whole number above 0, got {v!r}"
-            raise _invalid(msg)
-    if len(raw) != int(cast("int", width)) * int(cast("int", height)) * 4:
-        msg = f"logo `data` must be width * height * 4 RGBA bytes, got {len(raw)}"
-        raise _invalid(msg)
-    lines = [f"logo_width={_num(width)}", f"logo_height={_num(height)}"]
-    lines += [
-        f"logo_{k}={_num(v)}"
-        for k in ("size", "margin")
-        if (v := fields_.get(k)) is not None
+    from PIL import Image  # noqa: PLC0415
+
+    if not isinstance(logo, Logo):
+        logo = Logo(logo)
+    picture = _picture(logo.image, "logo", alpha=True)
+    size = (picture.width, picture.height)
+    mode = {1: "L", 3: "RGB", 4: "RGBA"}[picture.channels]
+    layout = ("raw", mode, picture.stride or 0)
+    pixels = Image.frombytes(mode, size, picture.data, *layout).convert("RGBA")
+    lines = [
+        f"logo_width={picture.width}",
+        f"logo_height={picture.height}",
+        f"logo_size={_num(logo.size)}",
+        f"logo_margin={_num(logo.margin)}",
     ]
-    if _flag(fields_.get("round"), "logo round"):
+    if _flag(logo.round, "round"):
         lines.append("logo_round=1")
-    return lines, raw
+    return lines, pixels.tobytes()
 
 
 def _print(human_readable: object, guard_bars: object, asterisks: object) -> list[str]:

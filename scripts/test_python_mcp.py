@@ -176,6 +176,25 @@ class McpServerTest(unittest.TestCase):
         found = scan(self.server, path="s.png", mode="high")
         self.assertEqual({b["text"] for b in found}, {"one", "TWO"})
 
+    def test_logo(self) -> None:
+        """A logo is a file inside the allowed root."""
+        write.image("QRCode", "logo").save(self.root / "logo.png")
+        arguments = {"format": "QRCode", "data": "https://example.com"}
+        for name in ("logo.png", str(self.root / "logo.png")):
+            options = {"options": {"logo": name}, "check_readable": True}
+            blocks = call(self.server, "generate_barcode", {**arguments, **options})
+            self.assertTrue(meta(blocks)["verification"]["ok"])
+        with tempfile.TemporaryDirectory() as elsewhere:
+            outside = str(Path(elsewhere) / "secret.png")
+            write.image("QRCode", "secret").save(outside)
+            for path in (outside, "../logo.png"):
+                options = {"options": {"logo": path}}
+                with self.assertRaisesRegex(Exception, "outside the allowed"):
+                    call(self.server, "generate_barcode", {**arguments, **options})
+            with self.assertRaisesRegex(Exception, "--root"):
+                options = {"options": {"logo": outside}}
+                call(build_server(), "generate_barcode", {**arguments, **options})
+
     def test_paths_outside_root_rejected(self) -> None:
         """Paths outside the allowed root are refused."""
         for path in ("../escape.png", "/etc/passwd"):

@@ -376,7 +376,7 @@ code, byte for byte.
 | `moduleShape` / `module_shape` | `"square"` (default), `"rounded"`, `"dots"`                 | shape of the data modules                                                                                 |
 | `eyeShape` / `eye_shape`       | `"square"` (default), `"rounded"`, `"circle"`               | shape of the finder and alignment patterns; `"square"` is the only shape every reader handles (see below) |
 | `eyeColor` / `eye_color`       | hex `RRGGBB` or `RRGGBBAA`, default the foreground          | color of the finder patterns                                                                              |
-| `logo`                         | `{ image, size?, margin?, round? }` / `Logo(...)` or a dict | a picture in the middle; the modules under it are left out                                                |
+| `logo`                         | `{ image, size?, margin?, round? }` / a picture or `Logo`   | a picture in the middle; the modules under it are left out                                                |
 
 ```js
 const logo = { image: { width: 64, height: 64, data: rgba }, size: 0.18, round: true };
@@ -393,8 +393,7 @@ const doc = writer.svg("QRCode", "https://example.com/menu", {
 ```python
 from tapirscan.write import Logo, image, svg
 
-# or {"width": 64, "height": 64, "data": rgba, ...}
-logo = Logo(64, 64, rgba, size=0.18, round=True)
+logo = Logo("logo.png", size=0.18, round=True)  # or just logo="logo.png"
 doc = svg(
     "QRCode",
     "https://example.com/menu",
@@ -407,11 +406,11 @@ doc = svg(
 )
 ```
 
-`rgba` is straight (not premultiplied) RGBA, `width * height * 4` bytes, for
-example `ImageData.data` in a browser or `Image.convert("RGBA").tobytes()` in
-Pillow (Python `Logo.from_image` takes a `WrittenImage` with `channels=4`).
-Invalid values, a logo that is not RGBA of the stated size and unknown keys are
-`invalid_option`.
+In JavaScript, `rgba` is straight (not premultiplied) RGBA, `width * height * 4`
+bytes, for example `ImageData.data` in a browser. Python takes the pictures that
+`tapirscan.scan` takes: a path, an open file, a Pillow image, an array or the
+result of `image`. Transparent parts show the code. Invalid values, a logo that is
+not RGBA of the stated size and unknown keys are `invalid_option`.
 
 **Logo rules.**
 
