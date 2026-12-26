@@ -13,6 +13,7 @@ import tempfile
 import threading
 import unittest
 from collections.abc import Callable
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
@@ -952,6 +953,36 @@ class StyledQrTest(unittest.TestCase):
             summary="Party", start="2026-12-24T18:00:00Z", duration="PT2H"
         )
         self.assertIn("BEGIN:VEVENT", ev)
+        berlin = timezone(timedelta(hours=1))
+        start = datetime(2026, 12, 24, 19, 0, 0, 999, tzinfo=berlin)
+        for length, text in (
+            (timedelta(hours=2), "PT2H0M0S"),
+            (timedelta(days=1, minutes=5), "P1DT0H5M0S"),
+            (timedelta(days=2), "P2D"),
+        ):
+            same = {"summary": "Party", "timestamp": start}
+            self.assertEqual(
+                payload.event(start=start, duration=length, **same),
+                payload.event(
+                    start="2026-12-24T18:00:00Z",
+                    duration=text,
+                    summary="Party",
+                    timestamp="2026-12-24T18:00:00Z",
+                ),
+            )
+        day = date(2026, 12, 24)
+        whole = payload.event(summary="x", start=day, end=date(2026, 12, 25))
+        self.assertIn("DTSTART;VALUE=DATE:20261224", whole)
+        local = payload.event(summary="x", start=start.replace(tzinfo=None))
+        self.assertIn("DTSTART:20261224T190000\r\n", local)
+        for build in (payload.vcard, payload.mecard):
+            self.assertEqual(
+                build(last_name="Ada", birthday=day),
+                build(last_name="Ada", birthday="2026-12-24"),
+            )
+        for wrong, reason in ((start, "without a time"), (timedelta(1), "wrong type")):
+            with self.assertRaisesRegex(WriteError, reason):
+                payload.mecard(last_name="Ada", birthday=cast("Any", wrong))
         epc = payload.epc(
             name="Red Cross of Belgium",
             iban="BE68 5390 0754 7034",
@@ -995,8 +1026,10 @@ class StyledQrTest(unittest.TestCase):
             reference="SI121234-5-67890",
             creditor_name="Podjetje d.o.o.",
             creditor_town="2000 Maribor",
+            due_date=day,
         )
         self.assertEqual(upn.split("\n")[0], "UPNQR")
+        self.assertIn("\n24.12.2026\n", upn)
         self.assertNotEqual(
             svg("QRCode", bill, variant="SwissQR", swiss_cross=True),
             svg("QRCode", bill, variant="SwissQR"),

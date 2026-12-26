@@ -133,6 +133,7 @@ export interface GeoPayload {
 export interface EventPayload {
   summary: string;
   start: string;
+  /** For whole days, the day after the last one. */
   end?: string;
   /** ISO 8601 duration such as `PT1H30M`; not with `end`. */
   duration?: string;

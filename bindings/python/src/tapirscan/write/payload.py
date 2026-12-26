@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Iterable, Mapping, Sequence
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from numbers import Real
 from typing import TYPE_CHECKING, Literal, NoReturn, TypedDict, cast
@@ -119,7 +120,36 @@ def _scalar(name: str, value: object) -> str:
         return _number(name, value)
     if isinstance(value, bool) and name in _FLAGS:
         return "true" if value else "false"
+    if isinstance(value, date) and (text := _date(name, value)):
+        return text
+    if isinstance(value, timedelta) and name == "duration":
+        return _duration(value)
     _fail("invalid_option", f"`{name}` has the wrong type: {value!r}")
+
+
+def _date(name: str, value: date) -> str | None:
+    """Write a date, or a time to the second, as its field wants it."""
+    if isinstance(value, datetime):
+        if name in {"birthday", "payment_date", "due_date"}:
+            _fail("invalid_option", f"`{name}` needs a `date` without a time")
+        if name not in {"start", "end", "timestamp"}:
+            return None
+        if value.tzinfo is None:
+            return value.isoformat(timespec="seconds")
+        utc = value.astimezone(timezone.utc).replace(tzinfo=None)
+        return utc.isoformat(timespec="seconds") + "Z"
+    if name in {"payment_date", "due_date"}:
+        return value.strftime("%d.%m.%Y")
+    return value.isoformat() if name in {"start", "end", "birthday"} else None
+
+
+def _duration(value: timedelta) -> str:
+    """Write a length of time in ISO 8601."""
+    minutes, seconds = divmod(value.seconds, 60)
+    days = f"P{value.days}D" if value.days else "P"
+    if value.days and not value.seconds:
+        return days
+    return f"{days}T{minutes // 60}H{minutes % 60}M{seconds}S"
 
 
 def _number(name: str, value: object) -> str:
@@ -301,7 +331,7 @@ def vcard(  # noqa: PLR0913
     urls: Sequence[str] | None = None,
     address: PostalAddress | None = None,
     note: str | None = None,
-    birthday: str | None = None,
+    birthday: str | date | None = None,
 ) -> str:
     r"""Build a contact as a vCard 3.0, the format that most address books import.
 
@@ -320,7 +350,7 @@ def vcard(  # noqa: PLR0913
         urls: Web addresses.
         address: One postal address.
         note: Free text.
-        birthday: The date as `YYYY-MM-DD`.
+        birthday: A `date`, or text as `YYYY-MM-DD`.
 
     Raises:
         WriteError: The names and the organization are all missing, or a value has the
@@ -375,12 +405,12 @@ def mecard(  # noqa: PLR0913
     urls: Sequence[str] | None = None,
     address: PostalAddress | None = None,
     note: str | None = None,
-    birthday: str | None = None,
+    birthday: str | date | None = None,
 ) -> str:
     """Build a contact as a MECARD, a Japanese format shorter than `vcard`.
 
     It needs a `last_name`. Phone numbers have only digits, spaces and `+-.()/*#`, and
-    `birthday` is `YYYY-MM-DD`.
+    `birthday` is a `date`, or text as `YYYY-MM-DD`.
     """
     into = _fields(
         {
@@ -486,21 +516,30 @@ def geo(
 def event(  # noqa: PLR0913
     *,
     summary: str,
-    start: str,
-    end: str | None = None,
-    duration: str | None = None,
+    start: str | date,
+    end: str | date | None = None,
+    duration: str | timedelta | None = None,
     location: str | None = None,
     description: str | None = None,
     organizer: str | None = None,
     url: str | None = None,
     uid: str | None = None,
-    timestamp: str | None = None,
+    timestamp: str | datetime | None = None,
 ) -> str:
     """Build a calendar entry (a `VEVENT` in a `VCALENDAR`, RFC 5545).
 
-    Dates are `YYYY-MM-DD` for a whole day, `YYYY-MM-DDTHH:MM[:SS]Z` for UTC, or the
-    same without `Z` for local time. `end` comes after `start` and has the same form.
-    Instead of `end`, `duration` takes a length in ISO 8601, such as `PT1H30M`.
+    `start` and `end` are a `date` for whole days or a `datetime`, which is written in
+    UTC if it has a time zone and as local time if not. As text, they are `YYYY-MM-DD`,
+    `YYYY-MM-DDTHH:MM[:SS]Z` for UTC, or the same without `Z`. `end` has the
+    same form as `start`; for whole days, it is the day after the last one. Instead of
+    `end`, `duration` takes a `timedelta`, or a length in ISO 8601 such as `PT1H30M`.
+    `timestamp` needs a time zone.
+
+    Example:
+        >>> from datetime import datetime, timedelta, timezone
+        >>> start = datetime(2027, 3, 1, 18, 30, tzinfo=timezone.utc)
+        >>> party = event(summary="Party", start=start, duration=timedelta(hours=3))
+
     """
     return _run_payload(
         "event",
@@ -635,19 +674,20 @@ def upn_qr(  # noqa: PLR0913
     payer_street: str | None = None,
     payer_town: str | None = None,
     amount: Number | None = None,
-    payment_date: str | None = None,
+    payment_date: str | date | None = None,
     urgent: bool | None = None,
     purpose_code: str | None = None,
     purpose: str | None = None,
-    due_date: str | None = None,
+    due_date: str | date | None = None,
     reference: str | None = None,
 ) -> str:
     """Build a UPN QR, the Slovenian payment order.
 
     Draw it with `variant="UPNQR"`.
 
-    Dates are `DD.MM.YYYY`. `reference` and `payer_reference` hold the model and the
-    number together, at most 26 characters without spaces, such as `SI121234-5-67890`.
+    Dates are a `date`, or text as `DD.MM.YYYY`. `reference` and `payer_reference` hold
+    the model and the number together, at most 26 characters without spaces, such as
+    `SI121234-5-67890`.
     Names, addresses and `purpose` may not start or end with a space. Layout and control
     sum follow the ZBS technical standard, but no official example of a whole payload
     was available to test against.

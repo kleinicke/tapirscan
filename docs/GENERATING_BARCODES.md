@@ -604,6 +604,8 @@ UTF-8>`; a repeated key is a repeated field.
   keys are 5 or 13 ASCII characters or 10 or 26 hex digits. The quoting of
   all-hex values follows the ZXing convention; it is not verified on real Android
   or iOS devices.
+- **Dates.** Python takes `date`, `datetime` and `timedelta` objects as well as text;
+  a `datetime` with a time zone is written in UTC.
 - **Times.** Event times are fixed-width: `HH:MM` or `HH:MM:SS` (colons optional
   in the compact form), so `12:345Z` is rejected.
 - **Amounts.** Integer and decimal amounts are both accepted. A JavaScript
