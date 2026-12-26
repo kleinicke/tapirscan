@@ -235,23 +235,33 @@ class WriteTest(unittest.TestCase):
         scn: Any = scene
         code: Any = Code
         invalid = "invalid_option"
-        fails(invalid, "unknown format", lambda: enc("Nope", "x"))
+        fails(invalid, "unknown format 'Nope'.$", lambda: enc("Nope", "x"))
+        fails(invalid, "Did you mean 'QRCode'", lambda: enc("QR", "x"))
         fails("invalid_data", "", lambda: encode("EAN13", "12ab"))
         fails("data_too_long", "", lambda: encode("QRCode", "x" * 8000))
-        fails(invalid, "color", lambda: image("QRCode", "x", foreground="red"))
+        fails(invalid, "`foreground`", lambda: image("QRCode", "x", foreground="red"))
         fails(invalid, "line breaks", lambda: encode("EAN13", "1", add_on="1\nx=2"))
         fails(invalid, "data must be str or bytes", lambda: enc("QRCode", 5))
         fails(invalid, "must be True or False", lambda: enc("QRCode", "x", gs1=1))
-        fails(invalid, "finite number", lambda: enc("QRCode", "x", version="3"))
+        fails(
+            invalid,
+            "`version` must be a number",
+            lambda: enc("QRCode", "x", version="3"),
+        )
         fails(invalid, "decoys", lambda: scn(100, 100, [], decoys=1.9))
         fails(invalid, "seed", lambda: scn(100, 100, [], seed=1.5))
         fails(invalid, "effect 'blurr'", lambda: scn(1, 1, [], effects={"blurr": 1}))
-        fails(invalid, "option 'verison'", lambda: enc("QRCode", "x", verison=3))
+        fails(
+            invalid,
+            "option 'verison'. Did you mean 'version'. The names are add_on, bearer",
+            lambda: enc("QRCode", "x", verison=3),
+        )
+        fails(invalid, "mean 'module_size'", lambda: img("QRCode", "x", moduleSize=3))
         fails(
             invalid, "option 'module_size'", lambda: enc("QRCode", "x", module_size=3)
         )
         fails(
-            invalid, "channels must be 1 or 4", lambda: img("QRCode", "x", channels=3)
+            invalid, "`channels` must be 1 or 4", lambda: img("QRCode", "x", channels=3)
         )
         typo = code("QRCode", "x", options={"verison": 3})
         fails(invalid, "unknown option", lambda: scene(100, 100, [typo]))
@@ -396,7 +406,7 @@ class WriteTest(unittest.TestCase):
         bad_code: list[tuple[dict[str, Any], str]] = [
             ({"damage": 5}, "`damage` must be between 0 and 1, got 5"),
             ({"damage": -1}, "`damage`"),
-            ({"damage": float("nan")}, "finite number"),
+            ({"damage": float("nan")}, "`damage` must be a number"),
             ({"curve": 170}, "`curve` must be between 0 and 80"),
             ({"warp": -2}, "`warp`"),
             ({"distance": -1}, "`distance`"),
@@ -425,7 +435,7 @@ class WriteTest(unittest.TestCase):
             with self.assertRaisesRegex(WriteError, message):
                 render(change)
         bad_effects: list[tuple[Any, str]] = [
-            ({"noise": float("nan")}, "finite number"),
+            ({"noise": float("nan")}, "`noise` must be a number"),
             ({"blur": -3}, "`blur`"),
             ({"salt_pepper": 5}, "`salt_pepper`"),
             ({"jpeg_quality": 200}, "`jpeg_quality` must be between 0 and 100"),
@@ -1271,7 +1281,7 @@ class StyledQrTest(unittest.TestCase):
                 code.save(Path(folder) / name)
                 self.assertEqual((Path(folder) / name).read_bytes(), code.png())
             for name in ("x.jpg", "x"):
-                with self.assertRaisesRegex(ValueError, rf"to_pil\(\)\.save\('{name}'"):
+                with self.assertRaisesRegex(ValueError, r"svg\(\).*flatten\(\)"):
                     code.save(Path(folder) / name)
                 self.assertFalse((Path(folder) / name).exists())
 

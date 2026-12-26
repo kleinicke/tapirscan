@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any, Literal, TypedDict, cast
 
 from tapirscan import _images
 from tapirscan._format_registry import BarcodeFormat  # noqa: TC001 - like `os`.
+from tapirscan._formats import plain_name, suggestion
 from tapirscan._inputs import ImageError, ImageInput, PixelImage
 
 from . import payload
@@ -299,7 +300,7 @@ class EncodedSymbol:
 class WrittenImage:
     """A drawn image, gray or RGBA.
 
-    `img.save("code.png")` writes a PNG, `img.to_pil().save("code.jpg")` any other type,
+    `img.save("code.png")` writes a PNG, `img.to_pil().save("code.webp")` other types,
     and Jupyter shows the image inline. NumPy takes it as an array, and `tapirscan.scan`
     reads it with its transparent parts on white.
     """
@@ -335,11 +336,13 @@ class WrittenImage:
             f"channels={self.channels}",
         ]
         if self.dpi is not None:
-            lines.append(f"dpi={_num(self.dpi)}")
+            lines.append(f"dpi={_num(self.dpi, 'dpi')}")
         return run(lines, self.data)[1]
 
     def save(self, path: str | os.PathLike[str]) -> None:
-        """Write a PNG file. Use `to_pil().save` for JPEG and other types.
+        """Write a PNG file.
+
+        Use `svg` for an SVG and `flatten().to_pil().convert("RGB").save` for JPEG.
 
         Raises:
             ValueError: The name doesn't end in `.png`.
@@ -347,7 +350,10 @@ class WrittenImage:
         """
         path = Path(path)
         if path.suffix.lower() != ".png":
-            msg = f"save() writes PNG files; use to_pil().save({path.name!r})"
+            msg = (
+                "save() writes PNG files; use svg() for SVG, or "
+                'flatten().to_pil().convert("RGB").save() for JPEG'
+            )
             raise ValueError(msg)
         path.write_bytes(self.png())
 
@@ -372,7 +378,7 @@ class WrittenImage:
 
         Gray and fully opaque images are returned as they are.
         """
-        value = _color(background)
+        value = _color(background, "background")
         rgba = bytes.fromhex(value)
         if rgba[3:] not in (b"", b"\xff"):
             msg = f"flatten needs an opaque color: {background!r}"
@@ -875,7 +881,7 @@ def image(
     """
     _known(options, RenderOptions.__optional_keys__)
     if isinstance(channels, bool) or channels not in (None, 1, 4):
-        msg = f"channels must be 1 or 4, got {channels!r}"
+        msg = f"`channels` must be 1 or 4, got {channels!r}"
         raise _invalid(msg)
     op = {None: "op=image", 1: "op=gray", 4: "op=rgba"}[channels]
     style, pixels = _style(options)
@@ -1073,7 +1079,7 @@ def _gray(img: WrittenImage, *, blur: bool) -> PixelImage:
 
 def _over(color: object, base: tuple[float, ...]) -> tuple[float, ...]:
     """Composite a hex color over `base` (RGB 0-255)."""
-    raw = bytes.fromhex(_color(color).ljust(8, "f"))
+    raw = bytes.fromhex(_color(color, "color").ljust(8, "f"))
     a = raw[3] / 255
     return tuple(v * a + b * (1 - a) for v, b in zip(raw[:3], base, strict=True))
 
@@ -1248,13 +1254,12 @@ def random_scene(  # noqa: PLR0913
     """
     lines, pixels = _scene_head("random_scene", width, height, seed, channels, decoys)
     lines, pixels = _scene_parts(lines, pixels, background, effects, random=True)
-    lines.append(
-        f"random_effects={_num(random if random_effects is None else random_effects)}"
-    )
+    level = random if random_effects is None else random_effects
+    lines.append(f"random_effects={_num(level, 'random_effects')}")
     for code in codes:
         lines += ["code", *_code(code, random=True)]
         if getattr(code, "random", None) is None:
-            lines.append(f"random={_num(random)}")
+            lines.append(f"random={_num(random, 'random')}")
     meta, _ = run(lines, pixels)
     drawn = [_drawn(code, d) for code, d in zip(codes, meta["codes"], strict=True)]
     return RandomScene(
@@ -1282,13 +1287,13 @@ def _scene_head(  # noqa: PLR0913, PLR0917
         raise _invalid(msg)
     lines = [
         f"op={op}",
-        f"width={_num(width)}",
-        f"height={_num(height)}",
+        f"width={_num(width, 'width')}",
+        f"height={_num(height, 'height')}",
         f"seed={_seed(seed)}",
         f"channels={channels}",
     ]
     if decoys != 0:
-        lines.append(f"decoys={_num(decoys)}")
+        lines.append(f"decoys={_num(decoys, 'decoys')}")
     return lines, b""
 
 
@@ -1309,7 +1314,8 @@ def _scene_parts(
             if key == "glare":
                 lines.append(f"glare={_parts(value, 'glare', _GLARE)}")
             else:
-                lines.append(f"{key}={_draw(value) if random else _num(value)}")
+                draw = _draw if random else _num
+                lines.append(f"{key}={draw(value, key)}")
     return lines, pixels
 
 
@@ -1364,12 +1370,14 @@ def _background(bg: SceneBackground) -> tuple[list[str], bytes]:
         ], bytes(photo.data)
     try:
         if kind == "solid":
-            value = f"solid:{_color(b['color'])}"
+            value = f"solid:{_color(b['color'], 'color')}"
         elif kind == "gradient":
-            angle = _num(b.get("angle", 0))
-            value = f"gradient:{_color(b['from'])},{_color(b['to'])},{angle}"
+            angle = _num(b.get("angle", 0), "angle")
+            ends = f"{_color(b['from'], 'from')},{_color(b['to'], 'to')}"
+            value = f"gradient:{ends},{angle}"
         elif kind == "texture":
-            value = f"texture:{_color(b['color'])},{_num(b.get('amount', 0.3))}"
+            amount = _num(b.get("amount", 0.3), "amount")
+            value = f"texture:{_color(b['color'], 'color')},{amount}"
         else:
             value = kind
     except KeyError as missing:
@@ -1378,17 +1386,22 @@ def _background(bg: SceneBackground) -> tuple[list[str], bytes]:
     return [f"background={value}"], b""
 
 
-def _num(value: object) -> str:
+def _num(value: object, name: str) -> str:
     # NumPy scalars and fractions are Real too; bools and strings are not numbers.
     if (
         isinstance(value, bool)
         or not isinstance(value, Real)
         or not math.isfinite(value)
     ):
-        msg = f"expected a finite number, got {value!r}"
+        msg = f"`{name}` must be a number, got {value!r}"
         raise _invalid(msg)
     # Integral as an integer, else a float the library rejects where it wants one.
     return str(int(value)) if isinstance(value, Integral) else repr(float(value))
+
+
+def _numbers(options: Mapping[str, object], *names: str) -> list[str]:
+    """Lines of the numbers among the options."""
+    return [f"{n}={_num(v, n)}" for n in names if (v := options.get(n)) is not None]
 
 
 def _flag(value: object, name: str) -> bool:
@@ -1398,12 +1411,12 @@ def _flag(value: object, name: str) -> bool:
     return value is True
 
 
-def _text(value: str) -> str:
+def _text(value: object, name: str) -> str:
     if not isinstance(value, str):
-        msg = f"expected a string, got {value!r}"
+        msg = f"`{name}` must be a string, got {value!r}"
         raise _invalid(msg)
     if "\n" in value or "\r" in value:
-        msg = "option values cannot contain line breaks"
+        msg = f"`{name}` cannot contain line breaks"
         raise _invalid(msg)
     return value
 
@@ -1411,9 +1424,9 @@ def _text(value: str) -> str:
 _COLOR = re.compile(r"#?[0-9a-fA-F]{6}([0-9a-fA-F]{2})?")
 
 
-def _color(value: object) -> str:
+def _color(value: object, name: str) -> str:
     if not isinstance(value, str) or not _COLOR.fullmatch(value):
-        msg = f"color must be RRGGBB or RRGGBBAA: {value!r}"
+        msg = f"`{name}` must be a color as RRGGBB or RRGGBBAA, got {value!r}"
         raise _invalid(msg)
     return value.lstrip("#")
 
@@ -1431,6 +1444,23 @@ def _picture(image: object, option: str, *, alpha: bool = False) -> PixelImage:
         raise _invalid(msg) from error
 
 
+_SYMBOL_NUMBERS = (
+    "ecc",
+    "version",
+    "layers",
+    "rows",
+    "columns",
+    "mask",
+    "check_digits",
+    "eci",
+    "mode",
+    "composite_type",
+    "bearer",
+)
+_SYMBOL_FLAGS = ("gs1", "gs1_strict", "dmre", "reader_init", "multibyte")
+_SYMBOL_TEXTS = ("shape", "add_on", "primary", "composite", "variant")
+
+
 def _symbol(format: str, data: Payload, o: SymbolOptions) -> list[str]:  # noqa: A002
     if isinstance(data, str):
         raw = data.encode()
@@ -1439,81 +1469,45 @@ def _symbol(format: str, data: Payload, o: SymbolOptions) -> list[str]:  # noqa:
     else:  # bytes(5) would be five NUL bytes
         msg = f"data must be str or bytes, got {type(data).__name__}"
         raise _invalid(msg)
-    lines = [f"format={_text(format)}", f"data={raw.hex()}"]
+    if plain_name(_text(format, "format")) not in map(plain_name, WRITE_FORMATS):
+        msg = f"unknown format {format!r}.{suggestion(format, WRITE_FORMATS)}"
+        raise _invalid(msg)
+    lines = [f"format={format}", f"data={raw.hex()}"]
     if isinstance(data, str):  # text, not bytes: ECI 26 (Code 128: Latin-1) as needed
         lines.append("text=1")
-    numbers = {
-        "ecc": o.get("ecc"),
-        "version": o.get("version"),
-        "layers": o.get("layers"),
-        "rows": o.get("rows"),
-        "columns": o.get("columns"),
-        "mask": o.get("mask"),
-        "check_digits": o.get("check_digits"),
-        "eci": o.get("eci"),
-        "mode": o.get("mode"),
-        "composite_type": o.get("composite_type"),
-        "bearer": o.get("bearer"),
-    }
-    lines += [f"{k}={_num(v)}" for k, v in numbers.items() if v is not None]
-    flags = {
-        "gs1": o.get("gs1"),
-        "gs1_strict": o.get("gs1_strict"),
-        "dmre": o.get("dmre"),
-        "reader_init": o.get("reader_init"),
-        "multibyte": o.get("multibyte"),
-    }
-    lines += [f"{k}=1" for k, v in flags.items() if _flag(v, k)]
+    lines += _numbers(o, *_SYMBOL_NUMBERS)
+    lines += [f"{k}=1" for k in _SYMBOL_FLAGS if _flag(o.get(k), k)]
     if (compact := o.get("compact")) is not None:
         lines.append(f"compact={int(_flag(compact, 'compact'))}")
-    texts = {
-        "shape": o.get("shape"),
-        "add_on": o.get("add_on"),
-        "primary": o.get("primary"),
-        "composite": o.get("composite"),
-        "variant": o.get("variant"),
-    }
-    lines += [f"{k}={_text(v)}" for k, v in texts.items() if v is not None]
+    lines += [
+        f"{k}={_text(v, k)}" for k in _SYMBOL_TEXTS if (v := o.get(k)) is not None
+    ]
     if (sa := o.get("structured_append")) is not None:
         if not isinstance(sa, (tuple, list)):
-            msg = f"structured_append must be (index, count, id), got {sa!r}"
+            msg = f"`structured_append` must be (index, count, id), got {sa!r}"
             raise _invalid(msg)
-        lines.append("structured_append=" + ",".join(_num(v) for v in sa))
+        lines.append("structured_append=" + _sides(sa, "structured_append"))
     return lines
 
 
-def _sides(value: QuietZone | Padding) -> str:
-    return ",".join(
-        _num(v) for v in (value if isinstance(value, (tuple, list)) else (value,))
-    )
-
-
-def _quiet_zone(q: QuietZone) -> str:
-    return "quiet_zone=" + _sides(q)
+def _sides(value: object, name: str) -> str:
+    """Join one number or several."""
+    values = value if isinstance(value, (tuple, list)) else (value,)
+    return ",".join(_num(v, name) for v in values)
 
 
 def _render(o: RenderOptions) -> list[str]:
-    lines = []
-    if (size := o.get("module_size")) is not None:
-        lines.append(f"module_size={_num(size)}")
-    lines += [
-        f"{k}={_num(v)}"
-        for k in ("module_mm", "dpi", "width", "height")
-        if (v := o.get(k)) is not None
-    ]
+    lines = _numbers(
+        o, "module_size", "module_mm", "dpi", "width", "height", "bar_height", "rotate"
+    )
     if _flag(o.get("snap"), "snap"):
         lines.append("snap=1")
-    if (p := o.get("padding")) is not None:
-        lines.append("padding=" + _sides(p))
-    if (q := o.get("quiet_zone")) is not None:
-        lines.append(_quiet_zone(q))
-    if (h := o.get("bar_height")) is not None:
-        lines.append(f"bar_height={_num(h)}")
+    for key in ("padding", "quiet_zone"):
+        if (sides := o.get(key)) is not None:
+            lines.append(f"{key}={_sides(sides, key)}")
     lines += _print(o.get("human_readable"), o.get("guard_bars"), o.get("asterisks"))
-    if (r := o.get("rotate")) is not None:
-        lines.append(f"rotate={_num(r)}")
     colors = ("foreground", "background")
-    lines += [f"{k}={_color(v)}" for k in colors if (v := o.get(k)) is not None]
+    lines += [f"{k}={_color(v, k)}" for k in colors if (v := o.get(k)) is not None]
     return lines
 
 
@@ -1536,7 +1530,7 @@ def _style(o: RenderOptions) -> tuple[list[str], bytes]:
     if (eye := o.get("eye_shape")) is not None:
         lines.append("eye_shape=" + _choice(eye, "eye_shape", _EYE_SHAPES))
     if (eye_color := o.get("eye_color")) is not None:
-        lines.append(f"eye_color={_color(eye_color)}")
+        lines.append(f"eye_color={_color(eye_color, 'eye_color')}")
     if _flag(o.get("swiss_cross"), "swiss_cross"):
         lines.append("swiss_cross=1")
     if (logo := o.get("logo")) is None:
@@ -1559,8 +1553,8 @@ def _logo(logo: Logo | ImageInput) -> tuple[list[str], bytes]:
     lines = [
         f"logo_width={picture.width}",
         f"logo_height={picture.height}",
-        f"logo_size={_num(logo.size)}",
-        f"logo_margin={_num(logo.margin)}",
+        f"logo_size={_num(logo.size, 'size')}",
+        f"logo_margin={_num(logo.margin, 'margin')}",
     ]
     if _flag(logo.round, "round"):
         lines.append("logo_round=1")
@@ -1606,34 +1600,34 @@ def _seed(value: object) -> str:
     ):
         number = int(value)
     else:
-        msg = f"seed must be a whole number or decimal digits: {value!r}"
+        msg = f"`seed` must be a whole number or decimal digits: {value!r}"
         raise _invalid(msg)
     if not 0 <= number <= _U64_MAX:
-        msg = f"seed must be between 0 and 2**64 - 1: {value!r}"
+        msg = f"`seed` must be between 0 and 2**64 - 1: {value!r}"
         raise _invalid(msg)
     return str(number)
 
 
-def _draw(value: object) -> str:
+def _draw(value: object, name: str) -> str:
     """Spell an open option: a number, `"auto"` or a `(lo, hi)` range."""
     if isinstance(value, str):
         if value != "auto":
-            msg = f'expected a number, "auto" or a (lo, hi) range, got {value!r}'
+            msg = f'`{name}` must be a number, "auto" or (lo, hi), got {value!r}'
             raise _invalid(msg)
         return value
     if isinstance(value, (tuple, list)):
         if len(value) != 2:  # noqa: PLR2004
-            msg = "a range takes two numbers (lo, hi)"
+            msg = f"`{name}` takes two numbers as a range (lo, hi), got {value!r}"
             raise _invalid(msg)
-        return f"{_num(value[0])}:{_num(value[1])}"
-    return _num(value)
+        return f"{_num(value[0], name)}:{_num(value[1], name)}"
+    return _num(value, name)
 
 
-def _label_color(value: object) -> str:
-    return "transparent" if value == "transparent" else _color(value)
+def _label_color(value: object, name: str) -> str:
+    return "transparent" if value == "transparent" else _color(value, name)
 
 
-_CODE_STRINGS: tuple[tuple[str, Callable[[Any], str]], ...] = (
+_CODE_STRINGS: tuple[tuple[str, Callable[[object, str], str]], ...] = (
     ("foreground", _color),
     ("background", _label_color),
     ("damage_kind", _text),
@@ -1663,7 +1657,7 @@ def _parts(value: Mapping[str, object], what: str, names: tuple[str, ...]) -> st
         if name not in value:
             msg = f"`{what}` needs `{name}`"
             raise _invalid(msg)
-        out.append(_num(value[name]))
+        out.append(_num(value[name], name))
     return ",".join(out)
 
 
@@ -1671,7 +1665,7 @@ def _list(values: object, length: int, name: str) -> str:
     if not isinstance(values, (tuple, list)) or len(values) != length:
         msg = f"`{name}` takes {length} numbers"
         raise _invalid(msg)
-    return ",".join(_num(v) for v in values)
+    return _sides(values, name)
 
 
 def _occluders(value: object, *, random: bool) -> list[str]:
@@ -1690,22 +1684,23 @@ def _occluders(value: object, *, random: bool) -> list[str]:
                 msg = "an occluder needs `kind` and `at`"
                 raise _invalid(msg)
             x, y = o["at"]
-            size = _num(o.get("size", 1))
-            lines.append(f"occluder={_text(o['kind'])},{_num(x)},{_num(y)},{size}")
+            size = _num(o.get("size", 1), "size")
+            at = _sides((x, y), "at")
+            lines.append(f"occluder={_text(o['kind'], 'kind')},{at},{size}")
         if random and not lines:
             lines.append("occluders=0")
         return lines
     if not random:
         msg = "`occluders` must be a list; use random_scene() to draw them"
         raise _invalid(msg)
-    return [f"occluders={_draw(value)}"]
+    return [f"occluders={_draw(value, 'occluders')}"]
 
 
 def _bottle(value: object) -> list[str]:
     if value is None:
         return []
     if isinstance(value, str):
-        return [f"bottle={_color(value)}"]
+        return [f"bottle={_color(value, 'bottle')}"]
     if not isinstance(value, Mapping):
         msg = "`bottle` must be a color or a mapping"
         raise _invalid(msg)
@@ -1717,11 +1712,11 @@ def _bottle(value: object) -> list[str]:
     if "color" not in value:
         msg = "`bottle` needs `color`"
         raise _invalid(msg)
-    lines = [f"bottle={_color(value['color'])}"]
+    lines = [f"bottle={_color(value['color'], 'color')}"]
     if "cap" in value:
-        lines.append(f"cap={_color(value['cap'])}")
+        lines.append(f"cap={_color(value['cap'], 'cap')}")
     lines += [
-        f"{name}={_num(value[key])}" for key, name in _BOTTLE_KEYS if key in value
+        f"{name}={_num(value[key], key)}" for key, name in _BOTTLE_KEYS if key in value
     ]
     return lines
 
@@ -1732,7 +1727,9 @@ def _known(
     """Reject misspelt options, which would otherwise be ignored."""
     for key in options:
         if key not in allowed:
-            msg = f"unknown {what} {key!r}"
+            names = ", ".join(sorted(allowed))
+            hint = suggestion(str(key), allowed)
+            msg = f"unknown {what} {key!r}.{hint} The names are {names}."
             raise _invalid(msg)
 
 
@@ -1747,7 +1744,7 @@ def _structured(code: Code, *, random: bool) -> list[str]:
             sp = code.specular
             _known(sp, frozenset(_SPECULAR), "specular option")
             lines.append(
-                "specular=" + ",".join(_draw(sp.get(n, "auto")) for n in _SPECULAR)
+                "specular=" + ",".join(_draw(sp.get(n, "auto"), n) for n in _SPECULAR)
             )
         else:
             lines.append(f"specular={_parts(code.specular, 'specular', _SPECULAR)}")
@@ -1757,7 +1754,7 @@ def _structured(code: Code, *, random: bool) -> list[str]:
 def _placement(code: Code, *, random: bool) -> list[str]:
     lines = []
     if code.at is not None:
-        lines.append(f"at={_num(code.at[0])},{_num(code.at[1])}")
+        lines.append(f"at={_sides(code.at, 'at')}")
     elif not random:
         msg = "a code in a scene needs `at`; random_scene() places it"
         raise _invalid(msg)
@@ -1766,33 +1763,27 @@ def _placement(code: Code, *, random: bool) -> list[str]:
             msg = "`tilt` takes 2 values"
             raise _invalid(msg)
         draw = _draw if random else _num
-        lines.append(f"tilt={draw(code.tilt[0])},{draw(code.tilt[1])}")
+        lines.append("tilt=" + ",".join(draw(v, "tilt") for v in code.tilt))
     return lines
 
 
 def _random_only(code: Code) -> list[str]:
     """Lines of the options only the random layer knows."""
-    lines = [
-        f"{key}={_num(v)}"
-        for key in _RANDOM_NUMBERS
-        if (v := getattr(code, key, None)) is not None
-    ]
+    lines = _numbers(vars(code), *_RANDOM_NUMBERS)
     if (kind := getattr(code, "occluder_kind", None)) is not None:
-        lines.append(f"occluder_kind={_text(kind)}")
+        lines.append(f"occluder_kind={_text(kind, 'occluder_kind')}")
     return lines
 
 
-def _code(code: Code, *, random: bool) -> list[str]:  # noqa: C901
+def _code(code: Code, *, random: bool) -> list[str]:
     _known(code.options, SymbolOptions.__optional_keys__)
     lines = _symbol(code.format, code.data, code.options)
     lines += _placement(code, random=random)
     lines += _structured(code, random=random)
     for key in _CODE_DRAWS:
         if (v := getattr(code, key)) is not None:
-            lines.append(f"{key}={_draw(v) if random else _num(v)}")
-    for key in _CODE_NUMBERS:
-        if (v := getattr(code, key)) is not None:
-            lines.append(f"{key}={_num(v)}")
+            lines.append(f"{key}={_draw(v, key) if random else _num(v, key)}")
+    lines += _numbers(vars(code), *_CODE_NUMBERS)
     if code.seed is not None:
         lines.append(f"seed={_seed(code.seed)}")
     if random:
@@ -1804,9 +1795,9 @@ def _code(code: Code, *, random: bool) -> list[str]:  # noqa: C901
         lines.append("invert=1")
     for key, convert in _CODE_STRINGS:
         if (v := getattr(code, key)) is not None:
-            lines.append(f"{key}={convert(v)}")
+            lines.append(f"{key}={convert(v, key)}")
     if code.quiet_zone is not None:
-        lines.append(_quiet_zone(code.quiet_zone))
+        lines.append(f"quiet_zone={_sides(code.quiet_zone, 'quiet_zone')}")
     return lines
 
 

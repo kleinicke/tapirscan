@@ -74,10 +74,11 @@ OTHER_NAMES = {
 }
 
 
-def suggestion(name: str) -> str:
-    """Return " Did you mean ...?" for a misspelled format or group, or ""."""
-    known, plain = known_names(), plain_name(name)
-    if plain in OTHER_NAMES:
+def suggestion(name: str, names: Iterable[str] | None = None) -> str:
+    """Return " Did you mean ...?" for a misspelled name, or ""."""
+    known = {plain_name(n): str(n) for n in names} if names else known_names()
+    plain = plain_name(name)
+    if not names and plain in OTHER_NAMES:
         return f" {OTHER_NAMES[plain]}"
     close = [plain] if plain in known else get_close_matches(plain, known)
     if not close and plain:  # An abbreviation, such as "QR".
