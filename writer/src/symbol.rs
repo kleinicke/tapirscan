@@ -223,9 +223,9 @@ pub struct Symbol {
     pub format: Format,
     /// Geometry.
     pub kind: SymbolKind,
-    /// What the symbol says: the encoded data as text, as a reader reports it
-    /// (for retail codes, the digits including the check digit; separators of
-    /// GS1 data and add-on digits have their own rules, see the format).
+    /// What a reader returns: retail codes with their check digit but without
+    /// the add-on, GS1 element strings without brackets and with U+001D between
+    /// them where the symbol has a separator.
     pub text: String,
     /// The line [`crate::RenderOptions::human_readable`] prints, which can
     /// differ from [`text`](Self::text): grouped retail digits (with the

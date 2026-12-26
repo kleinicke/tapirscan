@@ -10,6 +10,7 @@ fn scan(format: Format, data: &str, options: &Options) -> tapirscan::Barcode {
         .unwrap_or_else(|error| panic!("{format} {data}: {error}"));
     let mut reads = read(&symbol, 3.0);
     assert_eq!(reads.len(), 1, "{format} {data}: {reads:?}");
+    assert_eq!(reads[0].text, symbol.text, "{format}");
     reads.remove(0)
 }
 

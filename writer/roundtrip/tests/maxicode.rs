@@ -248,6 +248,18 @@ fn modes_2_3() {
 }
 
 #[test]
+fn text_has_the_address() {
+    for primary in ["152382802 840 001", "B10500,016,001"] {
+        for data in ["Parcel 7", "[)>\x1e01\x1d96Parcel 7", "[)>\x1e01\x1dA6"] {
+            let mut options = Options::default();
+            options.primary = Some(primary.into());
+            let symbol = encode(Format::MaxiCode, data.as_bytes(), &options).unwrap();
+            assert_eq!(read(&symbol, 4.0)[0].text, symbol.text, "{primary} {data}");
+        }
+    }
+}
+
+#[test]
 fn eci_append_and_init() {
     let mut rng = Rng::new(13);
     // The reader converts only the ECIs of its decoder; others make it

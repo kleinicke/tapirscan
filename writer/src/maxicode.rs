@@ -279,10 +279,7 @@ pub(crate) fn encode(data: &[u8], o: &Options) -> Result<Encoded> {
         (Some(_), _) => return Err(Error::InvalidOption("MaxiCode mode is 2-6".into())),
         (None, Some(p)) => {
             let postcode = p.split([' ', ',']).find(|f| !f.is_empty()).unwrap_or("");
-            if !postcode.is_empty()
-                && postcode.len() <= 9
-                && postcode.bytes().all(|b| b.is_ascii_digit())
-            {
+            if postcode.len() <= 9 && postcode.bytes().all(|b| b.is_ascii_digit()) {
                 2
             } else {
                 3
@@ -364,10 +361,16 @@ pub(crate) fn encode(data: &[u8], o: &Options) -> Result<Encoded> {
     for (row, col) in MARKERS {
         m.set(col, row, true);
     }
-    Ok((
-        SymbolKind::Hexagonal(m),
-        String::from_utf8_lossy(data).into_owned(),
-    ))
+    let mut text = String::from_utf8_lossy(data).into_owned();
+    if let (2 | 3, Some(primary)) = (mode, &o.primary) {
+        // A reader puts the address first, or after the header of a transport message.
+        let digits = |year: &[u8]| year.iter().all(u8::is_ascii_digit);
+        let header = data.starts_with(b"[)>\x1e01\x1d") && data.get(7..9).is_some_and(digits);
+        let fields = primary.split([' ', ',']).filter(|f| !f.is_empty());
+        let address: String = fields.flat_map(|f| [f, "\x1d"]).collect();
+        text.insert_str(if header { 9 } else { 0 }, &address);
+    }
+    Ok((SymbolKind::Hexagonal(m), text))
 }
 
 #[cfg(test)]

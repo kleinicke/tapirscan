@@ -564,6 +564,7 @@ test("prints text and guard bars", async () => {
   assert.equal(writer.encode("QRCode", "x").printed, "");
   const gs1 = writer.encode("Code128", "(01)09501101530003", { gs1: true });
   assert.equal(gs1.printed, "(01)09501101530003");
+  assert.equal(gs1.text, "0109501101530003");
 
   const size = (options) => {
     const { width, height } = writer.image("EAN13", "400638133393", { moduleSize: 2, ...options });
@@ -1004,6 +1005,7 @@ test("verify reads a styled code back and reports contrast", async () => {
   assert.ok(result.contrast.eye > 5 && result.contrast.eye < 8, String(result.contrast.eye));
   assert.equal(result.warnings.length, 1);
   assert.match(result.warnings[0], /OpenCV/);
+  assert.ok((await writer.verify("DataMatrix", "(01)09501101530003", { gs1: true })).ok);
   const plain = await writer.verify("QRCode", "plain", { scanner: { mode: "high" } });
   assert.deepEqual([plain.ok, plain.tried, plain.warnings], [true, 12, []]);
   // Ink with alpha is composited over the background, which is over white:

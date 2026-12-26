@@ -167,12 +167,14 @@ pub fn encode(format: Format, data: &[u8], options: &Options) -> Result<Symbol> 
 /// Encode with checked options, without the variant rules or bearer box.
 pub(crate) fn encode_plain(format: Format, data: &[u8], options: &Options) -> Result<Symbol> {
     if options.composite.is_some() {
-        let (kind, text) = composite::encode(format, data, options)?;
-        let mut symbol = Symbol::new(format, kind, text);
-        hrt::complete(&mut symbol, data, options);
-        return Ok(symbol);
+        return finish(
+            format,
+            composite::encode(format, data, options)?,
+            data,
+            options,
+        );
     }
-    let kind_text = match format {
+    let encoded = match format {
         Format::Ean13 | Format::Upca | Format::Ean8 | Format::Upce => {
             ean::encode(format, data, options)?
         }
@@ -213,8 +215,16 @@ pub(crate) fn encode_plain(format: Format, data: &[u8], options: &Options) -> Re
         Format::Code11 => code11::encode(data, options)?,
         Format::DxFilmEdge => dxfilmedge::encode(data, options)?,
     };
-    let (kind, text) = kind_text;
+    finish(format, encoded, data, options)
+}
+
+/// Add the common [`Symbol`] fields to the output of an encoder.
+fn finish(format: Format, (kind, text): Encoded, data: &[u8], options: &Options) -> Result<Symbol> {
     let mut symbol = Symbol::new(format, kind, text);
+    if options.gs1 {
+        // A reader returns the element strings without their brackets.
+        symbol.text = String::from_utf8_lossy(&gs1::parse(data)?).into_owned();
+    }
     hrt::complete(&mut symbol, data, options);
     Ok(symbol)
 }
@@ -251,10 +261,7 @@ pub fn encode_str(format: Format, text: &str, options: &Options) -> Result<Symbo
                 })
             })
             .collect::<Result<Vec<u8>>>()?;
-        let mut symbol = encode(format, &latin1, options)?;
-        text.clone_into(&mut symbol.text);
-        symbol.printed = hrt::printed(format, text);
-        return Ok(symbol);
+        return encode(format, &latin1, options);
     }
     if options::takes_eci(format) && options.eci.is_none() && !options.multibyte {
         let utf8 = Options {
@@ -369,7 +376,7 @@ mod text_tests {
         let o = Options::default();
         let text = encode_str(Format::Code128, "café", &o).unwrap();
         let bytes = encode(Format::Code128, b"caf\xe9", &o).unwrap();
-        assert_eq!(text.kind, bytes.kind);
+        assert_eq!(text, bytes);
         assert_eq!(text.text, "café");
         assert_eq!(text.printed, "café");
         let error = encode_str(Format::Code128, "5 €", &o).unwrap_err();

@@ -258,7 +258,7 @@ pub(crate) fn encode(data: &[u8], options: &Options) -> Result<Encoded> {
         return Err(Error::DataTooLong);
     }
     let widths = widths(all);
-    let text = String::from_utf8_lossy(data).into_owned();
+    let text = data.iter().copied().map(char::from).collect();
     Ok((
         SymbolKind::Linear(Linear::new(widths, Linear::DEFAULT_HEIGHT)),
         text,

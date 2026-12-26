@@ -116,6 +116,10 @@ class WriteTest(unittest.TestCase):
         self.assertEqual(len(qr.grid()), 29)
         dm = encode("DataMatrix", "rect", shape="rectangular")
         self.assertLess(dm.grid_height, dm.grid_width)
+        elements = "(01)09501101530003(10)AB12(21)7"
+        gs1 = encode("Code128", elements, gs1=True)
+        self.assertEqual(gs1.text, "010950110153000310AB12\x1d217")
+        self.assertEqual(gs1.printed, elements)
         bad = "(01)09501101530004"
         self.assertTrue(encode("QRCode", bad, gs1=True))
         with self.assertRaisesRegex(Exception, "check digit"):
@@ -835,6 +839,7 @@ class StyledQrTest(unittest.TestCase):
         self.assertAlmostEqual(result.contrast.eye, 6.5, delta=1.5)
         self.assertEqual(len(result.warnings), 1)
         self.assertIn("OpenCV", result.warnings[0])
+        self.assertTrue(verify("DataMatrix", "(01)09501101530003", gs1=True).ok)
         plain = verify("QRCode", "plain", scanner_mode="high")
         self.assertTrue(plain.ok)
         self.assertEqual(plain.warnings, [])
