@@ -432,12 +432,12 @@ fn detections(
     let mut results: Vec<Detection> = Vec::new();
     groups.sort_by_key(|g| std::cmp::Reverse(g.support));
     for g in groups {
-        // The unchecked opt-in bar codes and MSI Plessey, whose check digit is
+        // The rare unchecked bar codes and MSI Plessey, whose check digit is
         // optional, need a third agreeing line, as in the localized recovery.
         let linear::Read {
             format, decoded, ..
         } = g.read;
-        let weak = linear::is_unchecked_opt_in(format) || format == Format::MsiPlessey;
+        let weak = linear::is_rare_unchecked(format) || format == Format::MsiPlessey;
         let needed = if weak || !decoded {
             3
         } else if width.min(height) > 4 {

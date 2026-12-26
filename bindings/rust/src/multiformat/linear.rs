@@ -16,14 +16,14 @@ pub use formats::{
     PHARMACODE, TELEPEN, UPCA, UPCE,
 };
 
-/// The opt-in bar codes with no check or only a weak one. Their reads need a
+/// The rare bar codes with no check or only a weak one. Their reads need a
 /// third agreeing line.
-pub const UNCHECKED_OPT_IN_MASK: u64 =
+pub const RARE_UNCHECKED_MASK: u64 =
     INDUSTRIAL25 | IATA25 | MATRIX25 | DATALOGIC25 | PHARMACODE | CODE11 | KOREA_POST;
 
-/// Whether `format` is an opt-in bar code with no check or only a weak one.
-pub fn is_unchecked_opt_in(format: Format) -> bool {
-    format as u64 & UNCHECKED_OPT_IN_MASK != 0
+/// Whether `format` is a rare bar code with no check or only a weak one.
+pub fn is_rare_unchecked(format: Format) -> bool {
+    format as u64 & RARE_UNCHECKED_MASK != 0
 }
 
 /// Whether runs sampled along image direction `(dx, dy)` (y downward) are in
@@ -1837,8 +1837,8 @@ fn msi_finish(r: &[f32], s: usize, end: usize, digits: &[u8]) -> Option<Read> {
     Some(Read::new(Format::MsiPlessey, text, [s, end], error))
 }
 
-/// The first read at `s` of the selected opt-in bar codes with no check or only a weak one.
-fn unchecked_opt_in(r: &[f32], s: usize, mask: u64) -> Option<Read> {
+/// The first read at `s` of the selected rare bar codes with no check or only a weak one.
+fn rare_unchecked(r: &[f32], s: usize, mask: u64) -> Option<Read> {
     type Reader = fn(&[f32], usize) -> Option<Read>;
     const READERS: [(u64, Reader); 8] = [
         (MSI_PLESSEY, msi),
@@ -1937,7 +1937,7 @@ fn decode_impl(r: &[f32], first_black: bool, mask: u64, retain_failed: bool) -> 
             // These start with a wide bar and check their own quiet zone.
             let wide_start = MSI_PLESSEY | INDUSTRIAL25 | MATRIX25;
             let mask = if quiet { mask } else { mask & wide_start };
-            found = unchecked_opt_in(r, s, mask);
+            found = rare_unchecked(r, s, mask);
         }
         if let Some(read) = found {
             s = read.end;

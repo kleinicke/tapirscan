@@ -92,7 +92,7 @@ struct Observation {
     dense: bool,
 }
 /// Linear formats without a check that restored profiles must not add.
-const UNCHECKED_BARS: u64 = linear::CODE39 | linear::UNCHECKED_OPT_IN_MASK;
+const UNCHECKED_BARS: u64 = linear::CODE39 | linear::RARE_UNCHECKED_MASK;
 fn required_support(format: Format) -> u64 {
     // Checkless or weakly checked symbologies need a third agreeing row.
     const WEAK: u64 = UNCHECKED_BARS | ITF | CODABAR | MSI_PLESSEY;

@@ -358,7 +358,7 @@ fn itf_on_the_bars_of_a_code39_read_yields_to_it() {
     assert_eq!(scan(&pixels, itf).len(), 2);
 }
 #[test]
-fn opt_in_bar_code_reads_of_one_symbol_merge() {
+fn rare_bar_code_reads_of_one_symbol_merge() {
     let mut pixels = vec![220; 320 * 260];
     for y in 20..240 {
         for x in 60..252 {

@@ -1,4 +1,4 @@
-//! Lazy frame-wide threshold cache shared by opt-in matrix localizers.
+//! Lazy frame-wide threshold cache shared by the matrix localizers.
 //! A disabled format adds no thresholding work.
 use crate::multiformat::numeric::{f32_isize, f32_usize, f64_f32, u64_f64, usize_f64, usize_u32};
 use crate::multiformat::patches::{Patch, patches};

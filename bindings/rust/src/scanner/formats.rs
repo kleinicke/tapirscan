@@ -494,12 +494,12 @@ fn drop_unchecked_fragments(reads: &mut Vec<Read>) {
         .collect();
     let mut fragment = fragments.into_iter();
     reads.retain(|_| !fragment.next().unwrap_or(false));
-    // Reads of the same opt-in bar code from rows of the same bars that the outline
+    // Reads of the same rare bar code from rows of the same bars that the outline
     // merge left apart (small symbols give it little evidence): keep the first,
     // best-ranked one.
     let mut kept: Vec<Read> = Vec::with_capacity(reads.len());
     for read in reads.drain(..) {
-        let duplicate = linear::is_unchecked_opt_in(read.format)
+        let duplicate = linear::is_rare_unchecked(read.format)
             && kept.iter().any(|other| {
                 other.format == read.format
                     && other.text == read.text
