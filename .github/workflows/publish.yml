@@ -11,6 +11,10 @@ on:
         default: none
         type: choice
         options: [none, pypi, npm, crates, pub, all]
+      bundle_run:
+        description: "Only with crates: ID of the approved run whose crate failed to upload, to upload it without a new build"
+        default: ""
+        type: string
 permissions:
   contents: read
   actions: read
@@ -19,6 +23,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   preflight:
+    if: inputs.bundle_run == ''
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -82,6 +87,12 @@ jobs:
           mkdir -p build/release-install
           npm install --prefix build/release-install --ignore-scripts ./build/release/npm/tapirscan-*.tgz
           node --input-type=module -e 'const api = await import("./build/release-install/node_modules/tapirscan/dist/index.js"); if (typeof api.scan !== "function") throw Error("Missing scan API")'
+      - name: Verify that the packed crate can be uploaded
+        run: |
+          crate="$RUNNER_TEMP/crate"
+          mkdir "$crate"
+          tar -xzf build/release/crates/tapirscan-*.crate -C "$crate" --strip-components 1 --exclude Cargo.toml.orig
+          cargo publish --dry-run --no-verify --locked --manifest-path "$crate/Cargo.toml"
       - uses: actions/upload-artifact@v4
         with:
           name: release-bundle
@@ -202,13 +213,29 @@ jobs:
       - run: npm publish release/npm/tapirscan-*.tgz --access public
   crates:
     needs: approve
-    if: inputs.publish == 'crates' || inputs.publish == 'all'
+    if: >-
+      !cancelled() && (inputs.bundle_run != '' && inputs.publish == 'crates' ||
+      needs.approve.result == 'success' && (inputs.publish == 'crates' || inputs.publish == 'all'))
     runs-on: ubuntu-24.04
     environment: crates
     permissions:
       id-token: write
       contents: read
+      actions: read
     steps:
+      - name: Accept the bundle of another run only if it was approved and is the tagged commit
+        if: inputs.bundle_run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          BUNDLE_RUN: ${{ inputs.bundle_run }}
+        run: |
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$BUNDLE_RUN"
+          commit=$(gh api "$run" --jq .head_sha)
+          tagged=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$RELEASE_VERSION" --jq .object.sha)
+          approved=$(gh api "$run/jobs?per_page=100" --jq '.jobs[] | select(.name == "approve") | .conclusion')
+          echo "Run $BUNDLE_RUN: commit $commit, tag $tagged, approval $approved"
+          [ "$commit" = "$tagged" ] && [ "$approved" = success ]
       - uses: actions/checkout@v4
         with:
           sparse-checkout: rust-toolchain.toml
@@ -218,6 +245,8 @@ jobs:
         with:
           name: release-bundle
           path: release
+          run-id: ${{ inputs.bundle_run || github.run_id }}
+          github-token: ${{ github.token }}
       - run: cd release && sha256sum --check SHA256SUMS
       - name: Install the Rust compiler from rust-toolchain.toml
         run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
@@ -228,10 +257,11 @@ jobs:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
         # Unpack outside the checkout: inside it, cargo inspects the sparse
         # partial clone and fails on blobs it does not have.
+        # Cargo adds Cargo.toml.orig itself and refuses a source that has one.
         run: |
           crate="$RUNNER_TEMP/crate"
           mkdir "$crate"
-          tar -xzf release/crates/tapirscan-*.crate -C "$crate" --strip-components 1
+          tar -xzf release/crates/tapirscan-*.crate -C "$crate" --strip-components 1 --exclude Cargo.toml.orig
           cargo publish --locked --manifest-path "$crate/Cargo.toml"
   pub:
     needs: github-release

@@ -162,7 +162,11 @@ maintainer's instruction for that version, in the browser or with
 
 If one registry fails after others succeed, use GitHub's **Re-run failed jobs**
 to retry the failed publisher without rebuilding or republishing successful jobs.
-Do not rerun successful publishers for an already published version. Release
+Do not rerun successful publishers for an already published version. A rerun keeps the
+workflow of the released commit. If the crate can't be uploaded because of the workflow itself,
+repair it on `main` and run it there with the same version, `crates` and the failed run's ID
+as `bundle_run`: it uploads the crate of that run, provided that the run was approved
+and built the tagged commit. Release
 numbers are immutable; corrections require a new patch version. A `none` run
 ends after preparation and never creates a tag or requests publication approval.
 
