@@ -234,6 +234,12 @@ pub fn decode_grid(dots: &[f32], width: usize, height: usize) -> Option<Read> {
             *value = corrected;
         }
     }
+    // In a grid that is too large the smaller symbol often passes the checks, too: the words that
+    // nobody printed come out as zeros, and its first check words as data.
+    let last = code.len() - 1;
+    if code[last] == 0 && !has_dots(&stream, last, 0) {
+        return None;
+    }
     let is_damaged =
         |&i: &usize| code[i] != words[i].value && !(i > 0 && has_dots(&stream, i, code[i]));
     let corrected = (0..code.len()).filter(is_damaged).count();
@@ -745,6 +751,37 @@ pub(crate) mod tests {
             noise[at] = f32::from(u8::from(i * 7 % 13 < 6));
         }
         assert!(decode_grid(&noise, width, height).is_none());
+    }
+
+    #[test]
+    fn a_grid_with_columns_that_nobody_printed_reads_nothing() {
+        // `zint -d C7O53` passes the checks two columns wider as well, as "C7O53$".
+        let rows = [
+            "8A 0A 2", "14 51 4", "82 02 2", "55 04 4", "0A AA A", "40 55 0", "A8 A2 8", "45 55 0",
+            "20 08 0", "51 00 4", "82 20 A", "45 40 4",
+        ];
+        assert_eq!(read((19, rows)).text, "C7O53");
+        assert!(decode_grid(&grid((21, rows)), 21, rows.len()).is_none());
+        // The last word of `zint --mask=5 -d 1N62H4557N00S` is a zero with printed corners.
+        let rows = [
+            "A2 80 8A 8",
+            "44 54 40 0",
+            "02 02 2A 8",
+            "51 51 41 0",
+            "AA 8A A2 0",
+            "50 15 10 0",
+            "8A 28 A0 0",
+            "15 40 55 0",
+            "00 20 08 8",
+            "05 04 45 0",
+            "28 2A A0 0",
+            "40 55 14 0",
+            "AA 8A 2A 8",
+            "15 05 05 0",
+            "A2 A0 0A 8",
+            "40 50 51 0",
+        ];
+        assert_eq!(read((25, rows)).text, "1N62H4557N00S");
     }
 
     #[test]
