@@ -185,10 +185,10 @@ class WriteTest(unittest.TestCase):
         gray = image("Code128", "ABC", module_size=2.5, quiet_zone=4)
         self.assertEqual(gray.channels, 1)
         self.assertEqual(len(gray.data), gray.width * gray.height)
-        rgba = image(
-            "Aztec", "x", channels=4, foreground="#204080", background="ffffff00"
-        )
+        rgba = image("Aztec", "x", foreground="#204080", background="ffffff00")
         self.assertEqual(len(rgba.data), rgba.width * rgba.height * 4)
+        fixed = image("Aztec", "x", channels=1, foreground="#204080")
+        self.assertEqual(fixed.channels, 1)
         fraction = image("Code128", "ABC", module_size=Fraction(5, 2), quiet_zone=4)  # type: ignore[arg-type]
         self.assertEqual(fraction.width, gray.width)
         doc = svg("PDF417", "svg", columns=2, module_size=2)

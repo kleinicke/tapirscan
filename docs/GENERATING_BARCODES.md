@@ -23,7 +23,7 @@ import { createWriter } from "tapirscan/write";
 
 const writer = await createWriter();
 const svg = writer.svg("QRCode", "https://example.com", { moduleSize: 4 });
-const img = writer.image("EAN13", "400638133393", { moduleSize: 2.5, channels: 4 });
+const img = writer.image("EAN13", "400638133393", { moduleSize: 2.5 });
 const grid = writer.encode("DataMatrix", "Tapirscan", { shape: "rectangular" });
 ```
 
@@ -31,7 +31,7 @@ const grid = writer.encode("DataMatrix", "Tapirscan", { shape: "rectangular" });
 from tapirscan.write import encode, image, svg
 
 doc = svg("QRCode", "https://example.com", module_size=4)
-img = image("EAN13", "400638133393", module_size=2.5, channels=4)
+img = image("EAN13", "400638133393", module_size=2.5)
 grid = encode("DataMatrix", "Tapirscan", shape="rectangular")
 ```
 
@@ -51,8 +51,9 @@ let img = render::rgba(&symbol, &RenderOptions { module_size: Some(2.5), ..Rende
   symbol size, fractional for MaxiCode hexagons. They are not the `rows`/`columns`
   options. Only images have a `width` and `height`, always in
   pixels.
-- `image` returns gray (1 channel) or RGBA (4 channels) pixels. The module size
-  may be fractional; edges are anti-aliased by exact area coverage.
+- `image` returns gray pixels (1 channel), or RGBA (4 channels) if a color isn't
+  gray or is transparent, or if there is a logo. `channels` fixes it to 1 or 4.
+  The module size may be fractional; edges are anti-aliased by exact area coverage.
 - `svg` returns a standalone SVG document.
 - `rotate` (clockwise degrees) works for `image` and `svg`. The canvas grows to
   the rotated bounding box and the corners take the background color.
@@ -775,7 +776,7 @@ marks, occluder, clutter and decoy shapes) use random numbers, each from its own
 seed. A code's `seed` (a number, a `bigint` or decimal digits up to 2^64 - 1)
 defaults to the scene `seed` mixed with a key of its format and text (identical
 codes are numbered in order), so adding, removing or reordering other codes
-never changes it. `channels` is 1 (gray, default) or 4 (RGBA); a transparent
+never changes it. `channels` is 1 (gray, the default, also with colors) or 4 (RGBA); a transparent
 background needs 4.
 
 JavaScript and Python differ only in naming and in how per-code symbol options are passed:

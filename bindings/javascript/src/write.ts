@@ -159,10 +159,7 @@ export interface QrLogo {
   round?: boolean;
 }
 
-/**
- * Colors are hex `RRGGBB` or `RRGGBBAA`, with or without `#`. Gray images use
- * the luma of the color and ignore alpha.
- */
+/** Colors are hex `RRGGBB` or `RRGGBBAA`, with or without `#`. */
 export interface RenderOptions {
   /** Pixels per module; fractional sizes are anti-aliased. Default 4. Must be above 0. */
   moduleSize?: number;
@@ -671,7 +668,10 @@ export interface Writer {
   readonly payload: PayloadBuilders;
   /** Encode to a module grid. */
   encode(format: WriteFormat, data: Payload, options?: SymbolOptions): EncodedSymbol;
-  /** Encode and draw (gray unless `channels: 4`). */
+  /**
+   * Encode and draw: gray, or RGBA if a color isn't gray or is transparent, or if
+   * there is a logo. `channels` fixes it: 1 (the luma of the colors) or 4.
+   */
   image(
     format: WriteFormat,
     data: Payload,
@@ -853,9 +853,10 @@ class WasmWriter implements Writer {
     options: SymbolOptions & RenderOptions & { channels?: 1 | 4 } = {},
   ): WriterImage {
     known(options, "option", SYMBOL, RENDER, { channels: true });
-    const channels: unknown = options.channels ?? 1;
-    if (channels !== 1 && channels !== 4) throw invalid("channels must be 1 or 4");
-    const op = channels === 4 ? "rgba" : "gray";
+    const channels: unknown = options.channels;
+    if (channels !== undefined && channels !== 1 && channels !== 4)
+      throw invalid("channels must be 1 or 4");
+    const op = channels === undefined ? "image" : channels === 4 ? "rgba" : "gray";
     const style = styleLines(options);
     const lines = [
       `op=${op}`,

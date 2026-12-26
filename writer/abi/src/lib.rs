@@ -311,7 +311,7 @@ const RENDER_KEYS: &[&str] = &[
 /// Run a request. Lines are `key=value`; blank lines are ignored. The `op` key
 /// (default `encode`) selects the operation:
 ///
-/// - `encode`, `gray`, `rgba`, `svg`: one symbol from the symbol keys
+/// - `encode`, `image`, `gray`, `rgba`, `svg`: one symbol from the symbol keys
 ///   (`format`, `data` as hex, `text=1` when the data is UTF-8 text, which
 ///   adds ECI 26 or Latin-1 as `encode_str` documents, and the [`Options`]
 ///   fields), drawn with
@@ -423,7 +423,7 @@ pub fn run(request: &[u8], pixels: &[u8]) -> Res<Out> {
             ))
         }
         "payload" => payload(&head),
-        op @ ("encode" | "gray" | "rgba" | "svg") => {
+        op @ ("encode" | "image" | "gray" | "rgba" | "svg") => {
             head.check(&[SYMBOL_KEYS, RENDER_KEYS])?;
             let symbol = symbol(&head)?;
             let options = render_options(&head, pixels)?;
@@ -667,6 +667,13 @@ fn render_options(k: &Keys, pixels: &[u8]) -> Res<RenderOptions> {
     Ok(o)
 }
 
+/// Whether a gray image would lose a color, transparency or the logo.
+fn needs_rgba(o: &RenderOptions) -> bool {
+    let eyes = o.style.eye_color.unwrap_or(o.foreground);
+    let gray = |[r, g, b, a]: [u8; 4]| r == g && g == b && a == 255;
+    o.style.logo.is_some() || ![o.foreground, o.background, eyes].into_iter().all(gray)
+}
+
 fn output(op: &str, symbol: &Symbol, options: &RenderOptions) -> Res<Out> {
     let mut meta = format!(
         "{{\"format\":{},\"text\":{},\"printed\":{},\"modules_wide\":{},\"modules_high\":{}",
@@ -687,11 +694,11 @@ fn output(op: &str, symbol: &Symbol, options: &RenderOptions) -> Res<Out> {
     );
     let data = match op {
         "svg" => svg::to_svg(symbol, options)?.into_bytes(),
-        "gray" | "rgba" => {
-            let img = if op == "gray" {
-                render::gray(symbol, options)?
-            } else {
+        "image" | "gray" | "rgba" => {
+            let img = if op == "rgba" || op == "image" && needs_rgba(options) {
                 render::rgba(symbol, options)?
+            } else {
+                render::gray(symbol, options)?
             };
             let _ = write!(
                 meta,
@@ -1447,6 +1454,24 @@ mod tests {
         assert!(png.starts_with(b"\x89PNG") && data.len() > 12);
         assert!(run(b"op=png\nwidth=4\nheight=3\nchannels=1", &[7; 11]).is_err());
         assert!(run(b"format=QRCode\ndata=41\nrotate=inf", &[]).is_err());
+    }
+
+    #[test]
+    fn image_gets_the_channels_its_colors_need() {
+        let channels = |colors: &str| {
+            let req = format!("op=image\nformat=QRCode\ndata=41{colors}");
+            let (meta, _) = run(req.as_bytes(), &[]).unwrap();
+            if meta.contains("\"channels\":1") {
+                1
+            } else {
+                4
+            }
+        };
+        assert_eq!(channels(""), 1);
+        assert_eq!(channels("\nforeground=333333\nbackground=eeeeeeff"), 1);
+        assert_eq!(channels("\nforeground=ff0000"), 4);
+        assert_eq!(channels("\nbackground=ffffff80"), 4);
+        assert_eq!(channels("\neye_color=000080"), 4);
     }
 
     #[test]

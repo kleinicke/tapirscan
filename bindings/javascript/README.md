@@ -480,8 +480,9 @@ import { createWriter } from "tapirscan/write";
 
 const writer = await createWriter();
 const svg = writer.svg("QRCode", "https://example.com", { moduleSize: 4 });
-const png = writer.image("EAN13", "400638133393", { moduleSize: 2.5, channels: 4 });
-// png: { width, height, channels: 4, data } for an ImageData or canvas
+const image = writer.image("EAN13", "400638133393", { moduleSize: 2.5 });
+// image: { width, height, channels, data }; gray, or RGBA with colors or a logo
+const png = writer.png(image); // the bytes of a PNG file
 const grid = writer.encode("DataMatrix", "Tapirscan", { shape: "rectangular" });
 // grid.modules: one byte per module, 1 = dark
 ```

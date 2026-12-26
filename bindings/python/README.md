@@ -339,7 +339,7 @@ page = svg("QRCode", "https://example.com", foreground="1a3a6b")
 ```
 
 `image` returns a `WrittenImage` with `save` (PNG), `to_pil`, `to_numpy` and its `width`,
-`height` and `data`. Jupyter shows it, and `tapirscan.scan(label)` reads it back. `encode`
+`height` and `data`. It is gray, or RGBA if a color isn't gray. Jupyter shows it, and `tapirscan.scan(label)` reads it back. `encode`
 returns the plain grid of modules.
 A payload or option that the format can't carry raises `WriteError`, a `ValueError` whose
 `code` is the same in every language; nothing is changed silently.

@@ -51,7 +51,10 @@ test("encodes, draws and reads back", async () => {
       ["QRCode", kanji, { multibyte: true }, "日".repeat(40)],
     ]) {
       for (const channels of [1, 4]) {
-        const image = writer.image(format, data, { ...options, moduleSize: 3, channels });
+        // Without `channels`, a color that isn't gray makes the image RGBA.
+        const foreground = channels === 4 ? "000040" : "000000";
+        const image = writer.image(format, data, { ...options, moduleSize: 3, foreground });
+        assert.equal(image.channels, channels);
         assert.equal(image.data.length, image.width * image.height * channels);
         const values = scanner.scan(image).values;
         const expected = text ?? (format === "EAN13" ? "4006381333931" : data);
@@ -886,7 +889,7 @@ test("styled QR Codes: shapes, eye color and logo in SVG and pixels", async () =
   assert.notDeepEqual(gray.data, plainPixels.data);
   // Gray output works too.
   assert.equal(
-    writer.image("QRCode", LONG_URL, { version: 20, logo }).data.length,
+    writer.image("QRCode", LONG_URL, { version: 20, logo, channels: 1 }).data.length,
     gray.width * gray.height,
   );
 });

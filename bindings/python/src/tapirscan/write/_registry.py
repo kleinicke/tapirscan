@@ -110,4 +110,4 @@ WriteErrorCode: TypeAlias = Literal[
     "internal",
 ]
 """The cause of a `WriteError`."""
-WRITE_ABI_VERSION = 11
+WRITE_ABI_VERSION = 12

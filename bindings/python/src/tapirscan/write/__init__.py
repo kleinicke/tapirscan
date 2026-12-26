@@ -162,8 +162,7 @@ class SymbolOptions(TypedDict, total=False):
 class RenderOptions(SymbolOptions, total=False):
     """Encoder and drawing options.
 
-    Colors are hex, `RRGGBB` or `RRGGBBAA`. Gray images use the luma of the color and
-    ignore alpha.
+    Colors are hex, `RRGGBB` or `RRGGBBAA`.
     """
 
     module_size: float
@@ -852,7 +851,7 @@ def image(
     format: WriteFormat | BarcodeFormat,  # noqa: A002
     data: Payload,
     *,
-    channels: Literal[1, 4] = 1,
+    channels: Literal[1, 4] | None = None,
     **options: Unpack[RenderOptions],
 ) -> WrittenImage:
     """Draw a barcode as an image.
@@ -860,7 +859,9 @@ def image(
     Args:
         format: A name in `WRITE_FORMATS`, such as `"EAN13"`.
         data: What to encode; `payload` builds the texts of logins and contacts.
-        channels: 1 for a gray image or 4 for RGBA, with colors and transparency.
+        channels: 1 for a gray image, which has the brightness of the colors, or 4 for
+            RGBA. None takes RGBA if a color isn't gray or is transparent, or if there
+            is a `logo`: give a number if the shape of the array must not change.
         options: The `RenderOptions`, such as `module_size=3` pixels per module.
 
     Raises:
@@ -872,10 +873,10 @@ def image(
 
     """
     _known(options, RenderOptions.__optional_keys__)
-    if isinstance(channels, bool) or channels not in (1, 4):
+    if isinstance(channels, bool) or channels not in (None, 1, 4):
         msg = f"channels must be 1 or 4, got {channels!r}"
         raise _invalid(msg)
-    op = "op=gray" if channels == 1 else "op=rgba"
+    op = {None: "op=image", 1: "op=gray", 4: "op=rgba"}[channels]
     style, pixels = _style(options)
     meta, out = run(
         [op, *_symbol(format, data, options), *_render(options), *style], pixels
@@ -1111,8 +1112,8 @@ def scene(  # noqa: PLR0913
         height: Height of the image in pixels.
         codes: The barcodes, each with its place `at`.
         seed: Seed of the textures (noise, grain, warp waves, creases), up to 2**64 - 1.
-        channels: 1 for a gray image or 4 for RGBA, which a transparent background or
-            color needs.
+        channels: 1 for a gray image, also if there are colors, or 4 for RGBA, which a
+            transparent background or color needs.
         background: Such as `{"type": "solid", "color": "f4f1ea"}` or, to draw on a
             photo, `{"type": "image", "image": photo}`. None means white.
         effects: Effects on the whole image, such as `{"blur": 1.2, "noise": 6}`.
