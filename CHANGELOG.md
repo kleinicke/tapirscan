@@ -38,15 +38,17 @@ which were kept apart while the scanner was developed:
 - **Light on dark**: every mode reads bar codes printed light on dark; Low did not read them at all.
   A light QR Code is also read beside a dark one.
 - **Curved and tilted labels**: bar codes on bottles and jars or photographed at a steep angle,
-  QR Codes and Data Matrix symbols on bent surfaces, and Aztec Codes on bottles are read more often.
+  QR Codes and Data Matrix symbols on bent surfaces, and Aztec Codes and stacked DataBar labels on
+  bottles are read more often.
 - **Trimmed labels**: Code 39, Code 93, Code 128, Codabar, ITF, MSI Plessey, Telepen and 2 of 5
-  codes need a margin of only one to four modules where dark ground follows on both sides.
+  codes need a margin of only one to four modules where dark ground follows on both sides, and Code
+  128 also where a line is printed close to one end.
 - **Sheets**: equal labels close above each other are counted one by one, dense sheets take about
   half the time, small labels in large photos are found, and PDF417 sheets no longer lose
   most codes when the picture shifts by a few pixels. In return, a label that a stripe of
   glare, ink or tape cuts in two is counted twice more often.
-- **Damaged codes**: a scratched or partly covered Code 128, Code 93, Data Matrix, Micro QR or rMQR
-  symbol is read more often, as are large bar codes in worn print. One hidden character of a Code 128
+- **Damaged codes**: a scratched or partly covered Code 128, Code 93, Data Matrix, MicroPDF417, Micro QR
+  or rMQR symbol is read more often, as are large bar codes in worn print. One hidden character of a Code 128
   or Code 93 is computed from the check characters if all others read clearly.
 - **Noisy pictures**, such as those a camera takes in little light: codes of every kind are read more
   often, because the noise is removed before the readers start.
