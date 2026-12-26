@@ -313,6 +313,7 @@ fn option_errors() {
         o
     };
     assert!(encode(Format::MaxiCode, b"A", &o(Some(2), None)).is_err());
+    assert!(encode(Format::MaxiCode, b"A", &o(Some(4), Some("ABC 840 001"))).is_err());
     assert!(encode(Format::MaxiCode, b"A", &o(Some(7), None)).is_err());
     assert!(encode(Format::MaxiCode, b"A", &o(None, Some("ABC 840 001"))).is_ok());
     assert!(encode(Format::MaxiCode, b"A", &o(Some(2), Some("ABC 840 001"))).is_err());

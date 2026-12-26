@@ -730,15 +730,15 @@ def _background(bg: SceneBackground) -> tuple[list[str], bytes]:
         msg = f"unknown background: {bg!r}"
         raise _invalid(msg)
     _known(b, _BACKGROUNDS[kind], "background option")
-    if kind == "image":
-        photo = _picture(b.get("image"), "background")
-        return [
-            "background=image",
-            f"image_width={photo.width}",
-            f"image_height={photo.height}",
-            f"image_channels={photo.channels}",
-        ], bytes(photo.data)
     try:
+        if kind == "image":
+            photo = _picture(b["image"], "background")
+            return [
+                "background=image",
+                f"image_width={photo.width}",
+                f"image_height={photo.height}",
+                f"image_channels={len(photo.getbands())}",
+            ], photo.tobytes()
         if kind == "solid":
             value = f"solid:{_color(b['color'], 'color')}"
         elif kind == "gradient":

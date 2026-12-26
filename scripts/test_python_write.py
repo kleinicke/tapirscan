@@ -786,9 +786,11 @@ class StyledQrTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "logo.png"
             picture.save(path)
-            pixels = PixelImage(picture.tobytes(), width=6, height=4, channels=4)
+            rows = [picture.crop((0, y, 6, y + 1)).tobytes() for y in range(4)]
+            padded = (b"-" * 8).join(rows)
+            pixels = PixelImage(padded, width=6, height=4, channels=4, stride=32)
             kinds: list[ImageInput] = [str(path), path, path.read_bytes(), pixels]
-            kinds += [picture, Logo(picture).image]
+            kinds.append(picture)
             options = {"version": 10, "module_size": 2}
             logos = [image("QRCode", "x", logo=kind, **options) for kind in kinds]  # type: ignore[arg-type]
             wrapped = image(
@@ -802,6 +804,12 @@ class StyledQrTest(unittest.TestCase):
         self.assertTrue(all(logo == wrapped for logo in logos))
         with self.assertRaises(FileNotFoundError):
             image("QRCode", "x", logo="missing.png")
+        for channels in (2, 3):  # No such pixels, and too few bytes.
+            wrong = PixelImage(b"1234", width=2, height=1, channels=channels)
+            with self.assertRaisesRegex(WriteError, "`logo`"):
+                image("QRCode", "x", logo=wrong)
+        with self.assertRaisesRegex(WriteError, "needs 'image'"):
+            scene(6, 4, [], background=cast("Any", {"type": "image"}))
 
     def test_invalid_options(self) -> None:
         """Bad values and styles on other formats are invalid_option."""

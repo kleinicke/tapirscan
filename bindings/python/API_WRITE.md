@@ -212,7 +212,7 @@ the printed or displayed code with the phones and scanners that it is meant for.
 
 - `format` ([`WriteFormat`](#writeformat) or [`BarcodeFormat`](API.md#barcodeformat)): As in [`image`](#image).
 - `data` ([`Payload`](#payload)): As in [`image`](#image). The scanner has to return the same text, or the same bytes
-  if this is bytes; some formats, such as Code 128, don't return bytes.
+  if this is bytes.
 - `scanner_mode` ([`Mode`](API.md#mode)): The effort of the scans.
 - `options` ([`Unpack[RenderOptions]`](#renderoptions)): As in [`image`](#image), without those that set the scale: `module_size`,
   `module_mm`, `dpi`, `width`, `height`, `snap` and `rotate`.
@@ -264,7 +264,7 @@ WrittenImage.save(path: str | os.PathLike[str])
 
 Write a PNG file.
 
-Use [`svg`](#svg) for an SVG and `to_pil().convert("RGB").save` for JPEG.
+Use [`svg`](#svg) for an SVG and `flatten().to_pil().convert("RGB").save` for JPEG.
 
 **Raises**
 
@@ -481,7 +481,8 @@ A logo that would hide function patterns or too much of the error correction rai
 
 - `image` ([`ImageInput`](API.md#imageinput)): A path, a file, a Pillow image or an array, as for [`tapirscan.scan`](API.md#scan); its
   transparent parts show the code.
-- `size` (`float`, default `0.2`): Its longer side as a share of the symbol's side, up to 1.
+- `size` (`float`, default `0.2`): Its longer side as a share of the symbol's side. A square logo fits up to about
+  0.3, or 0.2 with `ecc="M"` and 0.15 with `ecc="L"`.
 - `margin` (`float`, default `1`): Clear space around the logo in modules.
 - `round` (`bool`, default `False`): Cut the logo to a circle.
 
@@ -1257,9 +1258,10 @@ Build a calendar entry (a `VEVENT` in a `VCALENDAR`, RFC 5545).
 
 `start` and `end` are a `date` for whole days or a `datetime`, which is written in
 UTC if it has a time zone and as local time if not. As text, they are `YYYY-MM-DD`,
-`YYYY-MM-DDTHH:MM[:SS]Z` for UTC, or the same without `Z`. `end` comes after `start`
-and has the same form. Instead of `end`, `duration` takes a `timedelta`, or a length
-in ISO 8601 such as `PT1H30M`. `timestamp` needs a time zone.
+`YYYY-MM-DDTHH:MM[:SS]Z` for UTC, or the same without `Z`. `end` has the
+same form as `start`; for whole days, it is the day after the last one. Instead of
+`end`, `duration` takes a `timedelta`, or a length in ISO 8601 such as `PT1H30M`.
+`timestamp` needs a time zone.
 
 ```python
 >>> from datetime import datetime, timedelta, timezone
@@ -1297,11 +1299,11 @@ Draw it with `variant="EPCQR"`.
   are given.
 
 ```python
->>> from tapirscan.write import svg
+>>> from tapirscan import write
 >>> transfer = epc(
 ...     name="Red Cross", iban="DE89370400440532013000", amount="12.50"
 ... )
->>> page = svg("QRCode", transfer, variant="EPCQR")
+>>> page = write.svg("QRCode", transfer, variant="EPCQR")
 ```
 
 ### swiss_qr

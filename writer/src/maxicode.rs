@@ -270,10 +270,10 @@ fn primary_words(mode: u8, primary: &str) -> Result<[u8; 10]> {
 
 pub(crate) fn encode(data: &[u8], o: &Options) -> Result<Encoded> {
     let mode = match (o.mode, &o.primary) {
-        (Some(m @ (2 | 3)), Some(_)) | (Some(m @ 4..=6), _) => m,
-        (Some(2 | 3), None) => {
+        (Some(m @ (2 | 3)), Some(_)) | (Some(m @ 4..=6), None) => m,
+        (Some(2..=6), _) => {
             return Err(Error::InvalidOption(
-                "MaxiCode modes 2 and 3 need a primary message".into(),
+                "MaxiCode modes 2 and 3 need a `primary`, the others have none".into(),
             ));
         }
         (Some(_), _) => return Err(Error::InvalidOption("MaxiCode mode is 2-6".into())),

@@ -585,11 +585,11 @@ def epc(  # noqa: PLR0913
             are given.
 
     Example:
-        >>> from tapirscan.write import svg
+        >>> from tapirscan import write
         >>> transfer = epc(
         ...     name="Red Cross", iban="DE89370400440532013000", amount="12.50"
         ... )
-        >>> page = svg("QRCode", transfer, variant="EPCQR")
+        >>> page = write.svg("QRCode", transfer, variant="EPCQR")
 
     """
     return _run_payload(

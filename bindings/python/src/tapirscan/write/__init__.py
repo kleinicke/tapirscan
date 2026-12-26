@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any, Literal, TypedDict, cast
 from tapirscan import _images
 from tapirscan._format_registry import FORMAT_BITS, BarcodeFormat
 from tapirscan._formats import plain_name, suggestion
-from tapirscan._inputs import ImageError, ImageInput, PixelImage
+from tapirscan._inputs import ImageInput, PixelImage
 
 from . import payload
 from ._native import WriteError, run
@@ -749,15 +749,18 @@ def _color(value: object, name: str) -> str:
     return value.lstrip("#")
 
 
-def _picture(image: object, option: str, *, alpha: bool = False) -> PixelImage:
+def _picture(image: object, option: str, *, alpha: bool = False) -> PIL.Image.Image:
     """Open the picture of an option, on white or with its `alpha`."""
+    from PIL import Image  # noqa: PLC0415
+
     if alpha and isinstance(image, WrittenImage):
-        return PixelImage(
-            image.data, width=image.width, height=image.height, channels=image.channels
-        )
+        return image.to_pil()
     try:
-        return _images.load(image, "RGB", None, alpha=alpha)
-    except (TypeError, ImageError) as error:
+        raw = _images.load(image, "RGB", None, alpha=alpha)
+        mode = {1: "L", 3: "RGB", 4: "RGBA"}.get(raw.channels, "")
+        layout = ("raw", mode, raw.stride or 0)
+        return Image.frombytes(mode, (raw.width, raw.height), raw.data, *layout)
+    except (TypeError, ValueError) as error:
         msg = f"`{option}`: {error}"
         raise _invalid(msg) from error
 
@@ -864,15 +867,9 @@ def _style(o: RenderOptions) -> tuple[list[str], bytes]:
 
 def _logo(logo: Logo | ImageInput) -> tuple[list[str], bytes]:
     """Logo request lines and its RGBA bytes."""
-    from PIL import Image  # noqa: PLC0415
-
     if not isinstance(logo, Logo):
         logo = Logo(logo)
-    picture = _picture(logo.image, "logo", alpha=True)
-    size = (picture.width, picture.height)
-    mode = {1: "L", 3: "RGB", 4: "RGBA"}[picture.channels]
-    layout = ("raw", mode, picture.stride or 0)
-    pixels = Image.frombytes(mode, size, picture.data, *layout).convert("RGBA")
+    picture = _picture(logo.image, "logo", alpha=True).convert("RGBA")
     lines = [
         f"logo_width={picture.width}",
         f"logo_height={picture.height}",
@@ -881,7 +878,7 @@ def _logo(logo: Logo | ImageInput) -> tuple[list[str], bytes]:
     ]
     if _flag(logo.round, "round"):
         lines.append("logo_round=1")
-    return lines, pixels.tobytes()
+    return lines, picture.tobytes()
 
 
 def _print(human_readable: object, guard_bars: object, asterisks: object) -> list[str]:
