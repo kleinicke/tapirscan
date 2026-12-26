@@ -33,7 +33,7 @@ which were kept apart while the scanner was developed:
   compared with a drawn, blurred copy of themselves instead of being cut into black and white first.
   Low, which reads fewer of them than Medium, also takes the strongest unread places this way.
 - **EAN and UPC** codes are read on bent or creased packages, under glare, behind plastic, in little
-  light and with one damaged digit: Medium reads 4,980 instead of 4,244 codes on 6,175 test
+  light and with one damaged digit: Medium reads 4,984 instead of 4,244 codes on 6,175 test
   photos.
 - **Light on dark**: every mode reads bar codes printed light on dark; Low did not read them at all.
   A light QR Code is also read beside a dark one.
@@ -46,7 +46,8 @@ which were kept apart while the scanner was developed:
   most codes when the picture shifts by a few pixels. In return, a label that a stripe of
   glare, ink or tape cuts in two is counted twice more often.
 - **Damaged codes**: a scratched or partly covered Code 128, Code 93, Data Matrix, Micro QR or rMQR
-  symbol is read more often, as are large bar codes in worn print.
+  symbol is read more often, as are large bar codes in worn print. One hidden character of a Code 128
+  or Code 93 is computed from the check characters if all others read clearly.
 - **Noisy pictures**: large 2D codes in noisy pictures, such as those a phone takes in little light,
   are read more often in Medium.
 - **Uneven light**: codes in a shadow, at its edge or in uneven light are read more often, above all
@@ -55,7 +56,8 @@ which were kept apart while the scanner was developed:
   and ink-jet Data Matrix symbols in large photos.
 - **Wide gaps**: Code 39, Codabar and Code 11 are read with wide gaps between the characters.
 - **Postal codes** that are blurred, seen at an angle or crossed by the edge of a shadow are read more
-  often in Medium, and searching for all of them takes less work.
+  often in Medium, and as often with all postal formats selected as with one. Searching for all of
+  them takes less work.
 - **Add-ons** of two or five digits beside EAN and UPC codes are read more often at steep angles, on
   curved labels and in small print, far less often wrongly where they are cut off, and in about two
   thirds of the time. In return, those under glare, on wavy paper or much paler than the code are
@@ -91,7 +93,7 @@ Processor instructions for a picture, compared with 1.8.1 on 74 photos:
 
 - With all formats, Medium takes about half the time or less for frames without a code, such as a
   camera pointed at a wall; frames with strong noise gain less. With the retail formats alone, a
-  blank frame takes slightly longer than before.
+  blank frame takes about as long as before, and a structured one, such as a wall, 40 % less.
 - The time varies less between nearly equal images, such as frames turned by a fraction of a degree.
 - Packed gray images are scanned in place and are the cheapest input.
 - Stopping at the first code (`stop_after_first`, in Python `scan_first`) ends sooner, and threads
