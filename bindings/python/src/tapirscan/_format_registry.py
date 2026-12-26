@@ -275,4 +275,4 @@ FORMAT_GROUPS: Mapping[FormatGroup, tuple[BarcodeFormat, ...]] = {
     ),
 }
 """The formats of each group. `"common"` is the default. `list(BarcodeFormat)` also has
-the formats that `"all"` leaves out: they only give the text of another one differently."""
+those that `"all"` leaves out, which only give the text of another one differently."""

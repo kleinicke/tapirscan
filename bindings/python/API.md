@@ -142,7 +142,8 @@ the next image arrives.
 - `workers` (`int` or `None`): Number of threads. None means one for each CPU that this process may
   use.
 - `return_exceptions` (`bool`): Yield the exception of an image that can't be scanned instead
-  of raising it, which ends the scan.
+  of raising it, which ends the scan. Without it, every result is a
+  [`ScanResult`](#scanresult).
 
 **Returns** [`Iterator[tuple[ImageInput, ScanResult | Exception]]`](#imageinput)
 
@@ -551,7 +552,7 @@ The format names as an enum, each member equal to its name.
 `FORMAT_GROUPS: Mapping[FormatGroup, tuple[BarcodeFormat, ...]]`
 
 The formats of each group. `"common"` is the default. `list(BarcodeFormat)` also has
-the formats that `"all"` leaves out: they only give the text of another one differently.
+those that `"all"` leaves out, which only give the text of another one differently.
 
 ### FormatSelection
 
@@ -640,6 +641,8 @@ A place that looks like a barcode but could not be read.
 
 - `polygon` ([`tuple[Point, Point, Point, Point]`](#point)): The corners, in pixels of the scanned image.
 - `format` ([`BarcodeFormat`](#barcodeformat) or `None`): The likely format, or None.
+- `rect` ([`Rect`](#rect)): The upright rectangle around the corners, cut at the left and top edge.
+- `center` ([`Point`](#point)): The mean of the corners.
 
 ## Errors and version
 

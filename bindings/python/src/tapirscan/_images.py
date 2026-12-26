@@ -7,7 +7,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from inspect import iscoroutinefunction
-from io import BytesIO
+from io import BytesIO, TextIOBase
 from math import inf, isfinite
 from typing import TYPE_CHECKING, Any, TypeAlias, cast
 
@@ -15,12 +15,12 @@ from ._inputs import ImageError, PixelImage
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-    from typing import BinaryIO
 
     import numpy as np
     from numpy.typing import NDArray
     from PIL.Image import Image as PillowImage
 
+    from ._inputs import SupportsRead
     from ._results import ColorOrder
 
 ValueRange: TypeAlias = tuple[float, float]
@@ -67,13 +67,7 @@ def load(
     if hasattr(image, "pixel_image"):  # An image that `tapirscan.write` made.
         image = cast("Any", image).pixel_image()
     if isinstance(image, PixelImage):
-        return PixelImage(
-            bytes(image.data),
-            width=image.width,
-            height=image.height,
-            channels=image.channels,
-            stride=image.stride,
-        )
+        return _raw(image, color_order)
     if (
         isinstance(image, (str, os.PathLike, bytes, bytearray))
         or (isinstance(image, memoryview) and image.ndim == 1)
@@ -104,6 +98,19 @@ def load(
     raise _not_an_image(image)
 
 
+def _raw(image: PixelImage, color_order: ColorOrder) -> PixelImage:
+    if color_order == "BGR" and image.channels > 1:
+        msg = "color_order is for arrays; a PixelImage holds RGB or RGBA"
+        raise ValueError(msg)
+    return PixelImage(
+        bytes(image.data),
+        width=image.width,
+        height=image.height,
+        channels=image.channels,
+        stride=image.stride,
+    )
+
+
 def _not_an_image(image: object) -> TypeError:
     if image is None:
         msg = "image is None; cv2.imread() returns None if it can't read a file"
@@ -118,7 +125,7 @@ def _not_an_image(image: object) -> TypeError:
 
 
 def _file(
-    source: str | os.PathLike[str] | bytes | bytearray | memoryview | BinaryIO,
+    source: str | os.PathLike[str] | bytes | bytearray | memoryview | SupportsRead,
     value_range: ValueRange | None,
 ) -> PixelImage:
     """Read an image file and turn it upright, as its EXIF orientation says."""
@@ -132,9 +139,12 @@ def _file(
     elif iscoroutinefunction(source.read):
         msg = f"{type(source).__name__}.read() is async; pass `await file.read()`"
         raise TypeError(msg)
+    elif isinstance(source, TextIOBase):
+        msg = 'The file is open for text; use open(path, "rb")'
+        raise TypeError(msg)
     else:
         with suppress(AttributeError, OSError):  # It can't seek.
-            source.seek(0)
+            cast("Any", source).seek(0)
         source = BytesIO(source.read())
     with _reading(name), Image.open(source) as image:
         image.load()  # Here, as the EXIF step below would hide its errors.

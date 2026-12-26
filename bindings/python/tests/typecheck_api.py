@@ -2,6 +2,8 @@
 
 from collections.abc import Iterator
 from pathlib import Path
+from tempfile import NamedTemporaryFile, SpooledTemporaryFile
+from zipfile import ZipFile
 
 import numpy as np
 import PIL.Image
@@ -35,12 +37,19 @@ def inputs() -> None:
     tapirscan.scan(b"data of a file")
     with Path("label.png").open("rb") as file:
         tapirscan.scan(file)
+    with ZipFile("labels.zip") as labels, labels.open("a.png") as member:
+        tapirscan.scan(member)
+    with NamedTemporaryFile() as temporary, SpooledTemporaryFile() as spooled:
+        tapirscan.scan(temporary)
+        tapirscan.scan(spooled)
     tapirscan.scan(PIL.Image.new("L", (9, 9)))
     tapirscan.scan(np.zeros((9, 9), np.uint16), value_range=(0, 4095))
     tapirscan.scan(memoryview(bytes(81)).cast("B", (9, 9)))
     tapirscan.scan(PixelImage(bytes(81), width=9, height=9))
     tapirscan.scan(WrittenImage(1, 1, 4, bytes(4)))
     tapirscan.scan(None)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+    with Path("label.txt").open() as text:
+        tapirscan.scan(text)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
     tapirscan.scan(object())  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
 
 

@@ -108,6 +108,9 @@ while True:
         print(barcode.text, barcode.rect)
 ```
 
+`cv2.polylines(frame, [np.int32(barcode.polygon)], True, (0, 255, 0), 2)` draws the outline of a
+code.
+
 ### TIFF with tifffile
 
 `tapirscan.scan("label.tif")` reads the first page. This reads every page:

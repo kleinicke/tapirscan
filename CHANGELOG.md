@@ -103,7 +103,8 @@ Processor instructions for a picture, compared with 1.8.1 on 74 photos:
     installed with the package.
   - A result is a sequence: `for barcode in result`, `len(result)`, `result[0]`, `if result`.
     `Barcode` has a `center`, `Rect` has `right`, `bottom` and `box` for cropping, and
-    structured content is a mapping: `barcode.content["ssid"]`.
+    structured content is a mapping: `barcode.content["ssid"]`. A place that `inspect` could not
+    read has a `rect` and a `center`, too.
   - `scan_many` yields each image with its result as soon as it is due instead of returning a
     list at the end, takes generators of any length, stops when the loop is left, and can return the
     errors of single images with `return_exceptions=True`.

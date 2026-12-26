@@ -361,6 +361,13 @@ class Scanners(unittest.TestCase):
         report = scanner.inspect(PixelImage(gray, width=480, height=180))
         self.assertFalse(report)
         self.assertIn(None, [region.format for region in report.undecoded])
+        for region, plain in zip(
+            report.undecoded, report.as_dict()["undecoded"], strict=True
+        ):
+            left, top, right, bottom = region.rect.box
+            self.assertTrue(left < region.center.x < right)
+            self.assertTrue(top < region.center.y < bottom)
+            self.assertEqual(plain["rect"], region.rect._asdict())
         self.assertEqual(
             [region.polygon for region in report.undecoded],
             [

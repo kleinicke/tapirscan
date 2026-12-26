@@ -106,6 +106,24 @@ class Composite:
     """Characters of `Barcode.text` that belong to the linear symbol."""
 
 
+def _rect(polygon: tuple[Point, ...]) -> Rect:
+    """Return the upright rectangle around the corners, cut at the left and top edge."""
+    # In array[top:bottom, left:right], a negative index counts from the other end.
+    left = max(0, floor(min(x for x, _ in polygon)))
+    top = max(0, floor(min(y for _, y in polygon)))
+    right = max(left, ceil(max(x for x, _ in polygon)))
+    bottom = max(top, ceil(max(y for _, y in polygon)))
+    return Rect(left, top, right - left, bottom - top)
+
+
+def _center(polygon: tuple[Point, ...]) -> Point:
+    """Return the mean of the corners."""
+    return Point(
+        sum(x for x, _ in polygon) / len(polygon),
+        sum(y for _, y in polygon) / len(polygon),
+    )
+
+
 @dataclass(frozen=True, slots=True, repr=False, kw_only=True)
 class Barcode:
     """One barcode that was read."""
@@ -143,20 +161,12 @@ class Barcode:
     @property
     def rect(self) -> Rect:
         """The upright rectangle around the corners, cut at the left and top edge."""
-        # In array[top:bottom, left:right], a negative index counts from the other end.
-        left = max(0, floor(min(x for x, _ in self.polygon)))
-        top = max(0, floor(min(y for _, y in self.polygon)))
-        right = max(left, ceil(max(x for x, _ in self.polygon)))
-        bottom = max(top, ceil(max(y for _, y in self.polygon)))
-        return Rect(left, top, right - left, bottom - top)
+        return _rect(self.polygon)
 
     @property
     def center(self) -> Point:
         """The mean of the corners."""
-        return Point(
-            sum(x for x, _ in self.polygon) / len(self.polygon),
-            sum(y for _, y in self.polygon) / len(self.polygon),
-        )
+        return _center(self.polygon)
 
     def __repr__(self) -> str:
         """Return the text, format, place and kind of content."""
@@ -247,6 +257,16 @@ class UndecodedRegion:
     format: BarcodeFormat | None
     """The likely format, or None."""
 
+    @property
+    def rect(self) -> Rect:
+        """The upright rectangle around the corners, cut at the left and top edge."""
+        return _rect(self.polygon)
+
+    @property
+    def center(self) -> Point:
+        """The mean of the corners."""
+        return _center(self.polygon)
+
 
 @dataclass(frozen=True, slots=True, repr=False)
 class InspectionResult(ScanResult):
@@ -277,6 +297,6 @@ def _plain(value: object) -> object:
         return value
     names = [f.name for f in fields(value) if f.name != "diagnostics"]
     plain = {name: _plain(getattr(value, name)) for name in names}
-    if isinstance(value, Barcode):
+    if isinstance(value, (Barcode, UndecodedRegion)):
         plain["rect"] = _plain(value.rect)
     return plain

@@ -40,7 +40,12 @@ def main(arguments: list[str] | None = None) -> int:
         epilog="Exit status: 0 if a barcode was read, 1 if none was, 2 after an error.",
     )
     add = parser.add_argument
-    add("files", nargs="+", metavar="FILE", help="an image file, or - for the input")
+    add(
+        "files",
+        nargs="+",
+        metavar="FILE",
+        help="an image file, or - for stdin",
+    )
     add(
         "-f",
         "--formats",
@@ -66,7 +71,8 @@ def main(arguments: list[str] | None = None) -> int:
     )
     for name, (_, result) in zip(options.files, results, strict=True):
         if not isinstance(result, ScanResult):
-            print(f"tapirscan: {name}: {result}", file=sys.stderr)
+            reason = isinstance(result, OSError) and result.strerror
+            print(f"tapirscan: {name}: {reason or result}", file=sys.stderr)
             failed = True
             if options.json:
                 print(json.dumps({"file": name, "error": str(result)}))

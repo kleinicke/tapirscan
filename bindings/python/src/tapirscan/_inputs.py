@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
-from typing import Any, BinaryIO, Protocol, TypeAlias
+from typing import Any, Protocol, TypeAlias
 
 
 class ImageError(ValueError):
@@ -39,6 +39,13 @@ class PixelImage:
     """Bytes from one row to the next; None means `width * channels`."""
 
 
+class SupportsRead(Protocol):
+    """A file that is open for reading bytes."""
+
+    def read(self) -> bytes:
+        """Return the bytes up to the end."""
+
+
 class SupportsArray(Protocol):
     """An array: NumPy's, a Pillow image, or that of another library."""
 
@@ -63,7 +70,7 @@ ImageInput: TypeAlias = (
     | bytes
     | bytearray
     | memoryview
-    | BinaryIO
+    | SupportsRead
     | SupportsArray
     | SupportsTensor
     | PixelImage

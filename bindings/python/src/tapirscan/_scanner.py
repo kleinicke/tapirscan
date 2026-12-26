@@ -415,7 +415,8 @@ def scan_many(
         workers: Number of threads. None means one for each CPU that this process may
             use.
         return_exceptions: Yield the exception of an image that can't be scanned instead
-            of raising it, which ends the scan.
+            of raising it, which ends the scan. Without it, every result is a
+            `ScanResult`.
 
     Raises:
         ImageError: As in `scan`, when the result of the image is due.

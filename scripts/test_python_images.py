@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 import warnings
-from io import BytesIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -141,7 +141,7 @@ class Files(unittest.TestCase):
 
         for error in (TimeoutError(), KeyError("part"), OSError("no connection")):
             with self.assertRaises(type(error)) as raised:
-                SCANNER.scan(Stream(error))  # ty: ignore[invalid-argument-type]
+                SCANNER.scan(Stream(error))
             self.assertIs(raised.exception, error)
 
     def test_decompression_bomb(self) -> None:
@@ -455,6 +455,13 @@ class Pixels(unittest.TestCase):
             with self.assertRaisesRegex(ImageError, f"{size} pixels: .*{message}"):
                 SCANNER.scan(image)
 
+    def test_color_order(self) -> None:
+        """Raw pixels are RGB, so an order for them is an error and not ignored."""
+        image = PixelImage(RAW * 3, width=WIDTH, height=HEIGHT, channels=3)
+        SCANNER.scan(image)
+        with self.assertRaisesRegex(ValueError, "color_order is for arrays"):
+            SCANNER.scan(image, color_order="BGR")
+
     def test_repr(self) -> None:
         """The pixels aren't printed."""
         self.assertLess(len(repr(PixelImage(RAW, width=WIDTH, height=HEIGHT))), 100)
@@ -466,6 +473,7 @@ class Pixels(unittest.TestCase):
             ([GRAY], "scan_many"),
             ((RAW, WIDTH, HEIGHT), "scan_many"),
             (5, "Can't scan a int"),
+            (StringIO("text"), r'open\(path, "rb"\)'),
         ):
             with self.assertRaisesRegex(TypeError, message):
                 SCANNER.scan(image)  # ty: ignore[invalid-argument-type]
