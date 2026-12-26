@@ -116,14 +116,8 @@ fn row(
     most: usize,
     readable: impl Fn(&Row) -> bool,
 ) -> Option<Row> {
-    // Short bars of two kinds reach one side only, which may lie above.
-    let whole = band.whole();
-    [(band, false), (whole, true), (whole.turned(), true)]
-        .into_iter()
-        .find_map(|(band, two)| {
-            let starts = starts::find(frame, &band, shapes, two, slanted, most);
-            fit::row(frame, band, &starts).filter(&readable)
-        })
+    starts::find(frame, band, shapes, slanted, most)
+        .find_map(|(band, starts)| fit::row(frame, band, &starts).filter(&readable))
 }
 
 /// The row that `readable` accepts around the most evenly striped of the `pieces` with uneven

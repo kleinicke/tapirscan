@@ -361,30 +361,33 @@ type Span = (f32, f32, f32);
 const EDGE: f32 = 0.4;
 const FAINT: f32 = 0.18;
 
-/// The mean darkness across the band at `centre` over `window` along it, every pixel
-/// out to `reach`, and the dark span whose darkest place lies within `limit` of the middle.
-fn across(
+/// The mean darkness across the band at `centre` over `window` along it, for every pixel out to
+/// `reach` on both sides.
+fn profile(
     frame: &Frame<'_>,
     centre: [f32; 2],
     axis: [f32; 2],
     reach: f32,
     window: f32,
-    limit: f32,
-    share: f32,
-) -> Span {
+) -> Vec<f32> {
     let half = f32_isize(reach.ceil());
     let steps = f32_usize((window / 2.).ceil()).clamp(1, 48);
     let count = 2 * steps + 1;
     let step = axis.map(|a| a * window / 2. / usize_f32(steps));
     let mut line = Vec::new();
-    let profile: Vec<f32> = (-half..=half)
-        .map(|v| {
-            let start = point(centre, axis, -window / 2., isize_f32(v));
-            frame.line(start, step, count, &mut line);
-            line.iter().sum::<f32>() / usize_f32(count)
-        })
-        .collect();
-    let place = |i: usize| usize_f32(i) - isize_f32(half);
+    let lines = (-half..=half).map(|v| {
+        let start = point(centre, axis, -window / 2., isize_f32(v));
+        frame.line(start, step, count, &mut line);
+        line.iter().sum::<f32>() / usize_f32(count)
+    });
+    lines.collect()
+}
+
+/// The dark span of a [`profile`] whose darkest place lies within `limit` of the middle, up to
+/// where a `share` of its contrast is left.
+fn span(profile: &[f32], limit: f32, share: f32) -> Span {
+    let half = profile.len() / 2;
+    let place = |i: usize| usize_f32(i) - usize_f32(half);
     let darkest = (0..profile.len())
         .filter(|&i| place(i).abs() <= limit)
         .max_by(|&i, &j| profile[i].total_cmp(&profile[j]));
@@ -415,8 +418,8 @@ fn follow(frame: &Frame<'_>, copy: &Frame<'_>, scale: f32, piece: &Piece) -> Opt
     let [centre, axis] = [piece.centre, piece.axis].map(|p| p.map(f64_f32));
     let limit = width / 2. + 1.;
     let window = 0.9 * length;
-    let span = across(copy, centre, axis, 1.6 * width + 4., window, limit, EDGE);
-    let (from, to, contrast) = span;
+    let there = profile(copy, centre, axis, 1.6 * width + 4., window);
+    let (from, to, contrast) = span(&there, limit, EDGE);
     let height = to - from;
     if !(HEIGHTS[0] - 1. ..=HEIGHTS[1]).contains(&(scale * height)) || contrast < MIN_CONTRAST {
         return None;
@@ -435,20 +438,12 @@ fn follow(frame: &Frame<'_>, copy: &Frame<'_>, scale: f32, piece: &Piece) -> Opt
     let ends = edges(frame, centre, axis, ends, height);
     let length = ends[1] - ends[0];
     let centre = point(centre, axis, f32::midpoint(ends[0], ends[1]), 0.);
-    let most = |reach: f32, share: f32| {
-        let window = 0.92 * length;
-        across(
-            frame,
-            centre,
-            axis,
-            reach * height,
-            window,
-            height / 2.,
-            share,
-        )
-    };
-    let (from, to, _) = most(1.2, EDGE);
-    let (first, last, _) = most(1.6, FAINT);
+    let wide = profile(frame, centre, axis, 1.6 * height, 0.92 * length);
+    let (first, last, _) = span(&wide, height / 2., FAINT);
+    // Print nearby is darker than the ends of the bars.
+    let near = &wide[f32_usize(0.4 * height)..];
+    let near = &near[..near.len() - f32_usize(0.4 * height)];
+    let (from, to, _) = span(near, height / 2., EDGE);
     let height = to - from;
     let middle = f32::midpoint(from, to);
     (length >= MIN_LENGTH && length >= MIN_ASPECT * height && height >= HEIGHTS[0]).then(|| Band {
@@ -476,8 +471,8 @@ fn trace(
     // The middle of the band at a place, if it is about as high and dark there.
     let middle = |at: [f32; 2], limit: f32, off: f32| {
         let window = 1.3 * height;
-        let span = across(frame, at, axis, window, window, limit * height, EDGE);
-        let (from, to, dark) = span;
+        let there = profile(frame, at, axis, window, window);
+        let (from, to, dark) = span(&there, limit * height, EDGE);
         let middle = f32::midpoint(from, to);
         let fits = dark > 0.35 * contrast
             && (0.4 * height..1.7 * height).contains(&(to - from))
@@ -498,26 +493,27 @@ fn trace(
     let longest = usize_f32(frame.width.max(frame.height));
     let (mut ends, mut open) = ([0.; 2], false);
     for (side, end) in [-1_f32, 1.].into_iter().zip(&mut ends) {
-        let mut u = middles.iter().map(|m| side * m[0]).fold(f32::MIN, f32::max) * side;
-        *end = u;
-        let mut missed = 0;
-        while missed < 2 && u.abs() < longest {
-            u += side * 0.6 * height;
+        *end = side * middles.iter().map(|m| side * m[0]).fold(f32::MIN, f32::max);
+        let mut goes_on = |u: f32| {
             middles.sort_by(|a, b| (a[0] - u).abs().total_cmp(&(b[0] - u).abs()));
             let [off, slope] = line(&middles[..middles.len().min(10)], 3. * height);
             let v = off + slope * u;
             let at = point(centre, axis, u, v);
-            if !frame.shows(at, 2.) {
-                open = true;
-                break;
-            }
-            if let Some(more) = middle(at, 0.6, 0.45) {
-                middles.push([u, v + more]);
-                missed = 0;
-                *end = u;
-            } else {
-                missed += 1;
-            }
+            let shows = frame.shows(at, 2.);
+            open |= !shows;
+            let more = if shows { middle(at, 0.6, 0.45) } else { None };
+            middles.extend(more.map(|more| [u, v + more]));
+            more.is_some()
+        };
+        // Two steps at a time, or one at the end. Gaps shorter than two don't matter.
+        let step = 0.6 * side * height;
+        while end.abs() < longest
+            && let Some(next) = [2., 1.]
+                .map(|k| *end + k * step)
+                .into_iter()
+                .find(|&u| goes_on(u))
+        {
+            *end = next;
         }
     }
     (middles, ends, open)

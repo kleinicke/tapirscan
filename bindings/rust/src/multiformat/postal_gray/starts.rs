@@ -9,6 +9,7 @@ use crate::multiformat::four_state::Piece;
 use crate::multiformat::numeric::{f32_usize, f64_f32, usize_f32};
 use std::array::from_fn;
 use std::f32::consts::TAU;
+use std::iter::once;
 use std::ops::Range;
 
 /// Spacing of the samples along the band in pixels, and samples across a strip.
@@ -63,10 +64,6 @@ struct Strips {
     within: f32,
 }
 
-fn strips(two: bool) -> &'static [[f32; 2]] {
-    if two { &TWO_STRIPS } else { &STRIPS }
-}
-
 /// Places of the samples across a strip, in heights of the band.
 fn across([top, bottom]: [f32; 2]) -> [f32; ACROSS] {
     from_fn(|k| top + (bottom - top) * (usize_f32(k) + 0.5) / usize_f32(ACROSS))
@@ -77,44 +74,57 @@ fn mean(values: &[f32]) -> f32 {
 }
 
 impl Strips {
-    /// The strips of a band, if they are as dark as bars of some kinds make them.
-    fn new(frame: &Frame<'_>, band: &Band, two: bool) -> Option<Self> {
+    /// The strips of a band where they are as dark as bars make them: of four kinds, or of two
+    /// as the band lies and upside down.
+    fn cut(frame: &Frame<'_>, band: &Band, two: bool) -> [Option<Self>; 2] {
         let pad = 0.4 * band.height + 1.5;
-        let from = -band.length / 2. - pad;
         let count = f32_usize((band.length + 2. * pad) / STEP) + 1;
+        let from = -band.length / 2. - pad;
+        let first = f32_usize(pad / STEP) + 1;
         let strip = |strip: [f32; 2]| -> Vec<f32> {
             frame.strip_of(band, across(strip).into_iter(), (from, STEP), count)
         };
-        let mut dark: Vec<Vec<f32>> = strips(two).iter().map(|&s| strip(s)).collect();
-
-        let first = f32_usize(pad / STEP) + 1;
-        let inside = first..count - first;
-        let [above, below] = PAPER.map(|s| mean(&strip(s)[inside.clone()]));
-        let mut paper = above.min(below);
-        if two {
-            // Print next to a symbol darkens its paper; it also shows between short bars.
-            let mut upper = dark[0][inside.clone()].to_vec();
-            let light = upper.len() / 10;
-            paper = paper.min(*upper.select_nth_unstable_by(light, f32::total_cmp).1);
+        let paper = PAPER.map(|s| mean(&strip(s)[first..count - first]));
+        let paper = paper[0].min(paper[1]);
+        if !two {
+            let [upper, all, lower] = STRIPS;
+            let mut some = [upper, lower].into_iter().map(strip);
+            return [Self::new((from, first), paper, strip(all), &mut some), None];
         }
-        let all = &dark[1][inside.clone()];
-        let full = mean(all) - paper;
+        let sides = TWO_STRIPS.map(strip);
+        let turned = [1, 0].map(|k: usize| sides[k].iter().rev().copied().collect());
+        let to = from + usize_f32(count - 1) * STEP;
+        [(from, sides), (-to, turned)].map(|(from, [upper, all]): (f32, [Vec<f32>; 2])| {
+            // Print next to a symbol darkens its paper; it also shows between short bars.
+            let mut inside = upper[first..count - first].to_vec();
+            let light = inside.len() / 10;
+            let light = *inside.select_nth_unstable_by(light, f32::total_cmp).1;
+            Self::new((from, first), paper.min(light), all, &mut once(upper))
+        })
+    }
+
+    /// The strips from what `all` bars cross and what only `some` do, on `paper` so dark.
+    fn new(
+        (from, first): (f32, usize),
+        paper: f32,
+        all: Vec<f32>,
+        some: &mut dyn Iterator<Item = Vec<f32>>,
+    ) -> Option<Self> {
+        let count = all.len();
+        let inside = first..count - first;
+        let full = mean(&all[inside.clone()]) - paper;
         let level = |strip: &[f32]| (mean(strip) - paper) / full;
-        let (levels, some) = if two {
-            (TWO_LEVELS, &[0][..])
-        } else {
-            (LEVELS, &[0, 2][..])
-        };
-        let fits = full > MIN_DARK
-            && some
-                .iter()
-                .all(|&s| levels.contains(&level(&dark[s][inside.clone()])))
-            && all
-                .chunks_exact(all.len() / PARTS)
-                .all(|part| EVEN.contains(&level(part)));
-        if !fits {
+        let mut parts = all[inside.clone()].chunks_exact(inside.len() / PARTS);
+        if full <= MIN_DARK || !parts.all(|part| EVEN.contains(&level(part))) {
             return None;
         }
+        let mut dark: Vec<Vec<f32>> = some.collect();
+        let levels = if dark.len() == 1 { TWO_LEVELS } else { LEVELS };
+        let mut some = dark.iter().map(|strip| level(&strip[inside.clone()]));
+        if !some.all(|level| levels.contains(&level)) {
+            return None;
+        }
+        dark.insert(1, all);
         let spread = |strip: &Vec<f32>| {
             let middle = mean(&strip[inside.clone()]);
             let off = strip[inside.clone()].iter().map(|d| d - middle);
@@ -166,17 +176,14 @@ impl Strips {
         const ENDS: usize = 10;
         /// How far apart the bars of two ways are at least, in pitches.
         const APART: f32 = 0.35;
-        /// Most that may be left of bars of four kinds and of two, in shares of the variation
-        /// inside the band. More only leads to fits that fail, but some symbols whose bars of
-        /// two kinds are merged leave more.
-        const MOST_LEFT: [f32; 2] = [0.9, 1.3];
+        /// Most that may be left of bars of four kinds, in shares of the variation inside the
+        /// band. More only leads to fits that fail.
+        const MOST_LEFT: f32 = 0.9;
         /// How uneven the bars may be.
         const MOST_UNEVEN: f32 = 0.1;
         let half = band.length / 2.;
-        let draw = |comb: &Comb<'_>, inside: &[f32]| -> Vec<Start> {
-            let ends = inside
-                .iter()
-                .flat_map(|a| inside.iter().map(move |b| [a, b]));
+        let draw = |comb: &Comb<'_>, [starts, ends]: [&[f32]; 2]| -> Vec<Start> {
+            let ends = starts.iter().flat_map(|a| ends.iter().map(move |b| [a, b]));
             let draw = |[a, b]: [&f32; 2]| {
                 let [first, end] = [a * comb.pitch - half, half - b * comb.pitch];
                 comb.draw([first, f32::midpoint(first, end), end])
@@ -189,14 +196,28 @@ impl Strips {
             .iter()
             .filter(|comb| self.uneven(comb.1) <= MOST_UNEVEN);
         let combs = even.map(|&(bars, pitch)| Comb::new(self, band.height, kind, bars, pitch));
-        let rated = combs.filter_map(|comb| Some((draw(&comb, &SOME).first()?.noise, comb)));
-        let Some((_, comb)) = rated.min_by(|a, b| a.0.total_cmp(&b.0)) else {
+        let rated = combs.filter_map(|comb| {
+            let ways = draw(&comb, [&SOME; 2]);
+            Some((ways.into_iter().next()?, comb))
+        });
+        let Some((way, comb)) = rated.min_by(|a, b| a.0.noise.total_cmp(&b.0.noise)) else {
             return Vec::new();
         };
-        let mut ways = draw(&comb, &INSIDE);
+        let limit = if kind.two_state() {
+            f32::INFINITY
+        } else {
+            MOST_LEFT * self.within / self.count
+        };
+        // Of blurred bars, the ends that rate the combs leave more than those next to them.
+        let [first, _, end] = way.places;
+        let near = [first + half, half - end];
+        let near = near.map(|end| [-0.3, 0., 0.3].map(|more| end / comb.pitch + more));
+        let nearest = draw(&comb, [&near[0], &near[1]]);
+        if nearest.first().is_none_or(|way| way.noise >= limit) {
+            return Vec::new();
+        }
+        let mut ways = draw(&comb, [&INSIDE; 2]);
         ways.truncate(ENDS);
-        // Not before, as the few ends that rate the combs leave more of blurred bars.
-        let limit = MOST_LEFT[usize::from(kind.two_state())] * self.within / self.count;
         ways.retain(|way| way.noise < limit);
         let bends = |way: &Start| {
             let [first, middle, end] = way.places;
@@ -307,7 +328,12 @@ impl<'a> Comb<'a> {
             let apart = usize_f32(lag) * pitch;
             (ramp(apart + width) - 2. * ramp(apart) + ramp(apart - width)) / STEP
         });
-        let parts = across(self::strips(kind.two_state())[0]).map(|at| {
+        let parts = across(if kind.two_state() {
+            TWO_STRIPS[0]
+        } else {
+            STRIPS[0]
+        })
+        .map(|at| {
             let edge = |level: f32| phi((at - level) * height / blur);
             let level = kind.levels()[0];
             [edge(0.) - edge(level), edge(level)]
@@ -576,42 +602,59 @@ fn pitch(band: &Band, bars: usize) -> Option<f32> {
     (pitch >= MIN_PITCH && PITCHES.contains(&(pitch / band.height))).then_some(pitch)
 }
 
+/// The strips of a band that look like bars of one of the `shapes`, with the band as they lie in
+/// it: short bars of two kinds reach one side only, which may lie above.
+fn strips<'a>(
+    frame: &'a Frame<'_>,
+    band: Band,
+    shapes: &'a [Shape],
+) -> impl Iterator<Item = (Band, Strips)> + 'a {
+    let fits = move |&(band, two): &(Band, bool)| {
+        let mut shapes = shapes.iter().filter(|shape| shape.0.two_state() == two);
+        shapes.any(|(_, bars)| bars.iter().any(|&bars| pitch(&band, bars).is_some()))
+    };
+    let bands = [(band, false), (band.whole(), true)].into_iter();
+    bands.filter(fits).flat_map(|(band, two)| {
+        let ways = [band, band.turned()].into_iter();
+        let strips = Strips::cut(frame, &band, two).into_iter();
+        ways.zip(strips)
+            .filter_map(|(band, strips)| Some((band, strips?)))
+    })
+}
+
 /// The `most` best ways to lay the bars of each of the `shapes` into a band, `slanted` as they
-/// lie if they are seen at an angle.
-pub(super) fn find(
-    frame: &Frame<'_>,
-    band: &Band,
-    shapes: &[Shape],
-    two: bool,
+/// lie if they are seen at an angle, for each way that the band may lie.
+pub(super) fn find<'a>(
+    frame: &'a Frame<'_>,
+    band: Band,
+    shapes: &'a [Shape],
     slanted: bool,
     most: usize,
-) -> Vec<Start> {
+) -> impl Iterator<Item = (Band, Vec<Start>)> + 'a {
     /// How much more a way may leave than the best one.
     const WORSE: f32 = 2.;
-    let shapes = shapes.iter().filter(|shape| shape.0.two_state() == two);
-    let any = shapes.clone().next();
-    let Some(strips) = any.and_then(|_| Strips::new(frame, band, two)) else {
-        return Vec::new();
-    };
-    let mut starts: Vec<Start> = Vec::new();
-    for (kind, bars) in shapes {
-        let combs = bars
-            .iter()
-            .filter_map(|&bars| Some((bars, pitch(band, bars)?)));
-        let combs: Vec<(usize, f32)> = combs.collect();
-        if combs.is_empty() {
-            continue;
+    strips(frame, band, shapes).map(move |(band, strips)| {
+        let two = strips.dark.len() == 2;
+        let mut starts: Vec<Start> = Vec::new();
+        for (kind, bars) in shapes.iter().filter(|shape| shape.0.two_state() == two) {
+            let combs = bars
+                .iter()
+                .filter_map(|&bars| Some((bars, pitch(&band, bars)?)));
+            let combs: Vec<(usize, f32)> = combs.collect();
+            if combs.is_empty() {
+                continue;
+            }
+            if !slanted {
+                starts.extend(strips.lay(&band, *kind, &combs, most));
+            } else if let Some(band) = strips.slanted(&band, &combs)
+                && let [Some(strips), _] = Strips::cut(frame, &band, two)
+            {
+                starts.extend(strips.lay(&band, *kind, &combs, most));
+            }
         }
-        if !slanted {
-            starts.extend(strips.lay(band, *kind, &combs, most));
-        } else if let Some(band) = strips.slanted(band, &combs)
-            && let Some(strips) = Strips::new(frame, &band, two)
-        {
-            starts.extend(strips.lay(&band, *kind, &combs, most));
-        }
-    }
-    let noises = starts.iter().map(|start| start.noise);
-    let least = noises.fold(f32::INFINITY, f32::min);
-    starts.retain(|start| start.noise <= WORSE * least);
-    starts
+        let noises = starts.iter().map(|start| start.noise);
+        let least = noises.fold(f32::INFINITY, f32::min);
+        starts.retain(|start| start.noise <= WORSE * least);
+        (band, starts)
+    })
 }
