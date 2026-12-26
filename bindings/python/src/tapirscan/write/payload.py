@@ -5,9 +5,9 @@ of a `"QRCode"`. A value that the text can't carry raises `WriteError`; nothing 
 changed silently.
 
 Example:
-    >>> from tapirscan.write import payload, svg
-    >>> login = payload.wifi(ssid="Cafe", password="correct horse")
-    >>> page = svg("QRCode", login)
+    >>> from tapirscan import write
+    >>> login = write.payload.wifi(ssid="Cafe", password="correct horse")
+    >>> page = write.svg("QRCode", login)
 
 """
 
@@ -269,12 +269,6 @@ def _run_payload(kind: str, fields: list[Entry]) -> str:
     return run(lines)[1].decode()
 
 
-def _check(options: Mapping[str, object], allowed: Sequence[str]) -> None:
-    for key in options:
-        if key not in allowed:
-            _fail("invalid_option", f"unknown payload option: {key}")
-
-
 def url(url: str) -> str:
     """Check a web address or other URI and return it."""
     return _run_payload("url", [("url", _scalar("url", url))])
@@ -296,7 +290,8 @@ def wifi(
         ssid: The name of the network.
         password: For WPA 8 to 63 bytes of UTF-8 or 64 hex digits, for SAE 1 to 128
             bytes, for WEP 5 or 13 ASCII characters or 10 or 26 hex digits.
-        security: `"WPA"` by default with a password, and `"nopass"` without.
+        security: `"WPA"` by default with a password, which is also right for WPA2, and
+            `"nopass"` without. `"SAE"` is for a network that only takes WPA3.
         hidden: Whether the network doesn't broadcast its name.
 
     Raises:

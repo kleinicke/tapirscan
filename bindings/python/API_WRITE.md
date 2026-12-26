@@ -26,7 +26,7 @@ examples; reading barcodes has [its own reference](API.md).
 - [`SymbolOptions`](#symboloptions): Encoder options.
 - [`Padding`](#padding): The space around the finished image in pixels.
 - [`QuietZone`](#quietzone): The free space around a code in modules.
-- [`Logo`](#logo): A picture for the middle of a QR Code, as raw RGBA pixels.
+- [`Logo`](#logo): A picture for the middle of a QR Code, and its size.
 - [`Variant`](#variant): An application of a format, with its own rules for the data.
 - [`ModuleShape`](#moduleshape): The shape of the data modules of a QR Code; `"square"` is the plain code.
 - [`EyeShape`](#eyeshape): The shape of the finder patterns (eyes) of a QR Code.
@@ -63,7 +63,7 @@ examples; reading barcodes has [its own reference](API.md).
 
 - [`SceneBackground`](#scenebackground): Scene background, as in JavaScript; colors are `RRGGBB` or `RRGGBBAA` (an alpha below `ff` needs `channels=4`).
 - [`SolidBackground`](#solidbackground): One color, `RRGGBB` or `RRGGBBAA`.
-- [`GradientBackground`](#gradientbackground): A linear blend from `from` to `to` along `angle` degrees (0 towards the right, 90 towards the bottom; default 0).
+- [`GradientBackground`](#gradientbackground): A linear blend.
 - [`TextureBackground`](#texturebackground): A color modulated by smooth noise; `amount` 0-1 is the depth.
 - [`ClutterBackground`](#clutterbackground): Random shapes and lines over a texture.
 - [`ImageBackground`](#imagebackground): A caller-supplied image, scaled to cover the scene.
@@ -107,7 +107,7 @@ examples; reading barcodes has [its own reference](API.md).
 ### image
 
 ```python
-tapirscan.write.image(format, data, *, channels=1, **options) -> WrittenImage
+tapirscan.write.image(format, data, *, channels=None, **options) -> WrittenImage
 ```
 
 Draw a barcode as an image.
@@ -118,7 +118,9 @@ Draw a barcode as an image.
 
 - `format` ([`WriteFormat`](#writeformat) or [`BarcodeFormat`](API.md#barcodeformat)): A name in [`WRITE_FORMATS`](#write_formats), such as `"EAN13"`.
 - `data` ([`Payload`](#payload)): What to encode; `payload` builds the texts of logins and contacts.
-- `channels` (`Literal[1, 4]`): 1 for a gray image or 4 for RGBA, with colors and transparency.
+- `channels` (`Literal[1, 4]` or `None`): 1 for a gray image, which has the brightness of the colors, or 4 for
+  RGBA. None takes RGBA if a color isn't gray or is transparent, or if there
+  is a `logo`: give a number if the shape of the array must not change.
 - `options` ([`Unpack[RenderOptions]`](#renderoptions)): The [`RenderOptions`](#renderoptions), such as `module_size=3` pixels per module.
 
 **Returns** [`WrittenImage`](#writtenimage)
@@ -175,7 +177,7 @@ Encode text or bytes into the grid of a symbol's modules.
 
 - `format` ([`WriteFormat`](#writeformat) or [`BarcodeFormat`](API.md#barcodeformat)): A name in [`WRITE_FORMATS`](#write_formats), such as `"QRCode"`.
 - `data` ([`Payload`](#payload)): What to encode; `payload` builds the texts of logins and contacts.
-- `options` ([`Unpack[SymbolOptions]`](#symboloptions)): The [`SymbolOptions`](#symboloptions), such as `ecc=2` for more error correction.
+- `options` ([`Unpack[SymbolOptions]`](#symboloptions)): The [`SymbolOptions`](#symboloptions), such as `ecc="Q"` for more error correction.
 
 **Returns** [`EncodedSymbol`](#encodedsymbol)
 
@@ -185,7 +187,7 @@ Encode text or bytes into the grid of a symbol's modules.
   range or not one of the format. It is a `ValueError`.
 
 ```python
->>> symbol = encode("QRCode", "https://example.com", ecc=2)
+>>> symbol = encode("QRCode", "https://example.com", ecc="Q")
 >>> symbol.grid_width, symbol.quiet_zone
 (25, (4, 4, 4, 4))
 ```
@@ -209,7 +211,8 @@ the printed or displayed code with the phones and scanners that it is meant for.
 **Parameters**
 
 - `format` ([`WriteFormat`](#writeformat) or [`BarcodeFormat`](API.md#barcodeformat)): As in [`image`](#image).
-- `data` ([`Payload`](#payload)): As in [`image`](#image).
+- `data` ([`Payload`](#payload)): As in [`image`](#image). The scanner has to return the same text, or the same bytes
+  if this is bytes; some formats, such as Code 128, don't return bytes.
 - `scanner_mode` ([`Mode`](API.md#mode)): The effort of the scans.
 - `options` ([`Unpack[RenderOptions]`](#renderoptions)): As in [`image`](#image), without those that set the scale: `module_size`,
   `module_mm`, `dpi`, `width`, `height`, `snap` and `rotate`.
@@ -218,11 +221,12 @@ the printed or displayed code with the phones and scanners that it is meant for.
 
 **Raises**
 
-- [`WriteError`](#writeerror): As in [`image`](#image), and for an option that sets the scale.
+- [`WriteError`](#writeerror): As in [`image`](#image), for an option that sets the scale, and for
+  `DXFilmEdge`, which Tapirscan doesn't read.
 
 ```python
 >>> result = verify("QRCode", "https://example.com/menu", module_shape="dots")
->>> if not result.ok:
+>>> if not result:
 ...     print(result.failures)
 ```
 
@@ -232,7 +236,7 @@ the printed or displayed code with the phones and scanners that it is meant for.
 
 A drawn image, gray or RGBA.
 
-`img.save("code.png")` writes a PNG, `img.to_pil().save("code.jpg")` any other type,
+`img.save("code.png")` writes a PNG, `img.to_pil().save("code.webp")` other types,
 and Jupyter shows the image inline. NumPy takes it as an array, and [`tapirscan.scan`](API.md#scan)
 reads it with its transparent parts on white.
 
@@ -242,6 +246,7 @@ reads it with its transparent parts on white.
 - `height` (`int`): Height in pixels.
 - `channels` (`Literal[1, 4]`): 1 (gray) or 4 (RGBA).
 - `data` (`bytes`): Pixel bytes, row by row.
+- `dpi` (`float` or `None`): The option `dpi`: pixels per inch, which the PNG file states for printing.
 
 #### WrittenImage.png
 
@@ -257,7 +262,9 @@ Return the bytes of a PNG file.
 WrittenImage.save(path: str | os.PathLike[str])
 ```
 
-Write a PNG file. Use `to_pil().save` for JPEG and other types.
+Write a PNG file.
+
+Use [`svg`](#svg) for an SVG and `to_pil().convert("RGB").save` for JPEG.
 
 **Raises**
 
@@ -266,18 +273,22 @@ Write a PNG file. Use `to_pil().save` for JPEG and other types.
 #### WrittenImage.to_numpy
 
 ```python
-WrittenImage.to_numpy() -> Any
+WrittenImage.to_numpy() -> NDArray[np.uint8]
 ```
 
 Return a `uint8` array of shape (height, width) or (height, width, 4).
 
+**Returns** `NDArray[np.uint8]`
+
 #### WrittenImage.to_pil
 
 ```python
-WrittenImage.to_pil() -> Any
+WrittenImage.to_pil() -> PIL.Image.Image
 ```
 
 Return a Pillow image in mode `L` or `RGBA`.
+
+**Returns** `PIL.Image.Image`
 
 #### WrittenImage.flatten
 
@@ -321,7 +332,8 @@ The grid of a symbol's modules, without the quiet zone.
 - `grid_height` (`int`): Height of the module grid in modules.
 - `modules_wide` (`float`): Symbol width in modules; fractional for MaxiCode hexagons.
 - `modules_high` (`float`): Symbol height in modules; fractional for MaxiCode hexagons.
-- `quiet_zone` (`tuple[int, int, int, int]`): Quiet zone the format needs, in modules on four sides, without printed text.
+- `quiet_zone` (`tuple[int, int, int, int]`): Quiet zone the format needs, in modules: left, right, top, bottom. Printed text
+  is not included.
 - `modules` (`bytes`): One byte per module, row by row; 1 is dark.
 - `variant` ([`Variant`](#variant) or `None`): Application variant that was set, or None.
 
@@ -341,8 +353,7 @@ Split the grid into rows of `grid_width` bytes; 1 is dark.
 
 Encoder and drawing options.
 
-Colors are hex, `RRGGBB` or `RRGGBBAA`. Gray images use the luma of the color and
-ignore alpha.
+Colors are hex, `RRGGBB` or `RRGGBBAA`.
 
 **Fields**
 
@@ -389,8 +400,9 @@ ignore alpha.
   the middle; not with a `logo`.
 - `eye_color` (`str`): QR Code only: hex color of the finder patterns (default `foreground`);
   at least 3:1 against `background`.
-- `logo` ([`Logo`](#logo) or `Mapping[str, Any]`): QR Code only: a picture in the middle, as [`Logo`](#logo) or a dict with the same
-  keys. Makes the error correction level H unless `ecc` is given.
+- `logo` ([`Logo`](#logo) or [`ImageInput`](API.md#imageinput)): QR Code only: a picture in the middle, such as `"logo.png"`, or a [`Logo`](#logo) with
+  its size. The code then has error correction level H unless `ecc` is given, and
+  the smallest version that the logo fits in unless `version` is given.
 
 ### SymbolOptions
 
@@ -403,8 +415,8 @@ raises [`WriteError`](#writeerror) instead of being ignored.
 
 **Fields**
 
-- `ecc` (`int`): Error correction: QR 0-3 (L-H), Micro QR 0-2, rMQR 1 (M) or 3 (H), PDF417 0-8,
-  Aztec minimum check-word percentage, Han Xin 1-4.
+- `ecc` (`int` or `Literal["L", "M", "Q", "H"]`): Error correction: QR `"L"`, `"M"`, `"Q"` or `"H"` (also 0-3), Micro QR L to Q,
+  rMQR M or H, PDF417 0-8, Aztec minimum check-word percentage, Han Xin 1-4.
 - `version` (`int`): QR 1-40, Micro QR 1-4, Han Xin 1-84.
 - `layers` (`int`): Aztec: 1-4 layers compact, 1-32 full.
 - `rows` (`int`): PDF417 3-90 and MicroPDF417 4-44 codewords; Data Matrix and rMQR in modules.
@@ -413,7 +425,9 @@ raises [`WriteError`](#writeerror) instead of being ignored.
 - `mask` (`int`): QR 0-7, Micro QR 0-3, Han Xin 0-3, DotCode 0-7.
 - `eci` (`int`): ECI value; QR, rMQR, Data Matrix, PDF417, MicroPDF417, Aztec, MaxiCode,
   Han Xin and DotCode.
-- `gs1` (`bool`): Encode as GS1: Code 128, QR, rMQR, Data Matrix, Aztec, DotCode.
+- `gs1` (`bool`): Encode as GS1: Code 128, QR, rMQR, Data Matrix, Aztec, DotCode. The data has its
+  application identifiers in brackets, as in `"(01)09501101530003(10)AB12"`. Without
+  this option, brackets are plain text.
 - `gs1_strict` (`bool`): With `gs1`: also check application identifier lengths, dates and check digits.
 - `shape` (`Literal["auto", "square", "rectangular"]`): Data Matrix: `"auto"`, `"square"` or `"rectangular"`.
 - `dmre` (`bool`): Data Matrix: allow the rectangular DMRE sizes.
@@ -453,31 +467,23 @@ Type: `int` or `tuple[int, int, int, int]`.
 
 `class tapirscan.write.Logo`
 
-A picture for the middle of a QR Code, as raw RGBA pixels.
+A picture for the middle of a QR Code, and its size.
 
 A logo that would hide function patterns or too much of the error correction raises
 [`WriteError`](#writeerror) when the code is drawn.
 
-**Fields**
-
-- `width` (`int`): Width of the picture in pixels.
-- `height` (`int`): Height of the picture in pixels.
-- `data` (`bytes`, `bytearray` or `memoryview`): Raw RGBA pixels, row by row.
-- `size` (`float` or `None`): Share of the symbol's width the logo covers; None means 0.2.
-- `margin` (`float` or `None`): Clear space around the logo in modules; None means 1.
-- `round` (`bool`, default `False`): Cut the logo to a circle.
-
-#### Logo.from_image
-
 ```python
-Logo.from_image(img: WrittenImage, **options) -> Logo
+>>> logo = Logo("logo.png", size=0.25, round=True)
+>>> image("QRCode", "https://example.com", logo=logo).save("code.png")
 ```
 
-Use an RGBA [`WrittenImage`](#writtenimage) (`channels=4`) as the logo.
+**Fields**
 
-`**options` are those of `Any`.
-
-**Returns** `Logo`
+- `image` ([`ImageInput`](API.md#imageinput)): A path, a file, a Pillow image or an array, as for [`tapirscan.scan`](API.md#scan); its
+  transparent parts show the code.
+- `size` (`float`, default `0.2`): Its longer side as a share of the symbol's side, up to 1.
+- `margin` (`float`, default `1`): Clear space around the logo in modules.
+- `round` (`bool`, default `False`): Cut the logo to a circle.
 
 ### Variant
 
@@ -552,9 +558,9 @@ writer library. [`random_scene`](#random_scene) draws the open options from a se
 - `width` (`int`): Width of the image in pixels.
 - `height` (`int`): Height of the image in pixels.
 - `codes` ([`Sequence[Code]`](#code)): The barcodes, each with its place `at`.
-- `seed` (`int` or `str`): Seed of the textures (noise, grain, warp waves, creases), up to 2**64 - 1.
-- `channels` (`Literal[1, 4]`): 1 for a gray image or 4 for RGBA, which a transparent background or
-  color needs.
+- `seed` (`int`): Seed of the textures (noise, grain, warp waves, creases), up to 2**64 - 1.
+- `channels` (`Literal[1, 4]`): 1 for a gray image, also if there are colors, or 4 for RGBA, which a
+  transparent background or color needs.
 - `background` ([`SceneBackground`](#scenebackground) or `None`): Such as `{"type": "solid", "color": "f4f1ea"}` or, to draw on a
   photo, `{"type": "image", "image": photo}`. None means white.
 - `effects` ([`SceneEffects`](#sceneeffects) or `None`): Effects on the whole image, such as `{"blur": 1.2, "noise": 6}`.
@@ -595,7 +601,7 @@ The same arguments and writer library give the same scene in every language.
 - `height` (`int`): As in [`scene`](#scene).
 - `codes` ([`Sequence[RandomCode | Code]`](#randomcode)): The barcodes. One without `at` is placed where it overlaps no other, and
   the open options of a [`RandomCode`](#randomcode) are drawn.
-- `seed` (`int` or `str`): The seed, up to 2**64 - 1.
+- `seed` (`int`): The seed, up to 2**64 - 1.
 - `channels` (`Literal[1, 4]`): As in [`scene`](#scene).
 - `background` ([`SceneBackground`](#scenebackground) or `None`): As in [`scene`](#scene).
 - `effects` ([`Mapping[str, Draw | Glare]`](#draw) or `None`): Effects to use as given, or to draw from a range such as
@@ -634,11 +640,10 @@ whose open options are drawn from a seed, see [`RandomCode`](#randomcode) and [`
 - `data` ([`Payload`](#payload)): Text (encoded as UTF-8) or bytes to encode.
 - `at` (`tuple[float, float]` or `None`): Centre of the label in pixels; [`scene`](#scene) needs it, [`random_scene`](#random_scene) places a
   code without.
-- `seed` (`int`, `str` or `None`): Seed of this code's texture realisations (noise, grain, warp waves,
-  creases, damage marks, occluder shapes), up to 2**64 - 1 (an int or decimal
-  digits). Unset: the scene seed mixed with a key of the code's format and
-  text (identical codes are numbered), so adding or reordering codes never
-  changes the others.
+- `seed` (`int` or `None`): Seed of this code's texture realisations (noise, grain, warp waves,
+  creases, damage marks, occluder shapes), 0 to 2**64 - 1. Unset: the scene seed
+  mixed with a key of the code's format and text (identical codes are numbered),
+  so adding or reordering codes never changes the others.
 - `module_size` (`float` or `None`): Smallest module size in pixels after distortion, above 0 to 1000 (default 3).
 - `rotate` (`float` or `None`): Clockwise rotation in degrees.
 - `tilt` (`tuple[float, float]` or `None`): Perspective yaw and pitch in degrees, each -85 to 85.
@@ -942,12 +947,14 @@ One color, `RRGGBB` or `RRGGBBAA`.
 
 ### GradientBackground
 
-A linear blend from `from` to `to` along `angle` degrees (0 towards the
-right, 90 towards the bottom; default 0).
+`class tapirscan.write.GradientBackground(_Gradient)`
 
-```python
-GradientBackground = TypedDict("GradientBackground", {"type": Literal["gradient"], "from": str, "to": str, "angle": float}, total=False)
-```
+A linear blend. It needs the colors `from` and `to`, `RRGGBB` or `RRGGBBAA`.
+
+**Fields**
+
+- `type` (`Literal["gradient"]`): Discriminator; always "gradient".
+- `angle` (`float`, optional): Direction in degrees, 0 (default) towards the right and 90 to the bottom.
 
 ### TextureBackground
 
@@ -959,7 +966,7 @@ A color modulated by smooth noise; `amount` 0-1 is the depth.
 
 - `type` (`Literal["texture"]`): Discriminator; always "texture".
 - `color` (`str`): Base color, `RRGGBB` or `RRGGBBAA`.
-- `amount` (`float`): 0-1: depth of the noise modulation.
+- `amount` (`float`, optional): 0-1: depth of the noise modulation.
 
 ### ClutterBackground
 
@@ -980,8 +987,7 @@ A caller-supplied image, scaled to cover the scene.
 **Fields**
 
 - `type` (`Literal["image"]`): Discriminator; always "image".
-- `image` (`Any`): A [`WrittenImage`](#writtenimage), a `uint8` NumPy array (H x W, H x W x 3 or 4) or a
-  Pillow image, scaled to cover.
+- `image` ([`ImageInput`](API.md#imageinput)): A path, a file, a Pillow image or an array, as for [`tapirscan.scan`](API.md#scan).
 
 ### TransparentBackground
 
@@ -999,7 +1005,7 @@ No background, only a real alpha channel; the scene needs `channels=4`.
 
 `class tapirscan.write.VerifyResult`
 
-What [`verify`](#verify) found.
+What [`verify`](#verify) found. It is true if every try was read.
 
 **Fields**
 
@@ -1079,7 +1085,8 @@ as text. ZXing does the same; it is untested on Android and iOS devices.
 - `ssid` (`str`): The name of the network.
 - `password` (`str` or `None`): For WPA 8 to 63 bytes of UTF-8 or 64 hex digits, for SAE 1 to 128
   bytes, for WEP 5 or 13 ASCII characters or 10 or 26 hex digits.
-- `security` (`Literal["WPA", "WEP", "SAE", "nopass"]` or `None`): `"WPA"` by default with a password, and `"nopass"` without.
+- `security` (`Literal["WPA", "WEP", "SAE", "nopass"]` or `None`): `"WPA"` by default with a password, which is also right for WPA2, and
+  `"nopass"` without. `"SAE"` is for a network that only takes WPA3.
 - `hidden` (`bool` or `None`): Whether the network doesn't broadcast its name.
 
 **Raises**
@@ -1119,7 +1126,7 @@ Build a contact as a vCard 3.0, the format that most address books import.
 - `urls` (`Sequence[str]` or `None`): Web addresses.
 - `address` ([`PostalAddress`](#postaladdress) or `None`): One postal address.
 - `note` (`str` or `None`): Free text.
-- `birthday` (`str` or `None`): The date as `YYYY-MM-DD`.
+- `birthday` (`str`, `date` or `None`): A `date`, or text as `YYYY-MM-DD`.
 
 **Raises**
 
@@ -1151,14 +1158,14 @@ tapirscan.write.payload.mecard(
     urls: Sequence[str] | None = None,
     address: PostalAddress | None = None,
     note: str | None = None,
-    birthday: str | None = None,
+    birthday: str | date | None = None,
 ) -> str
 ```
 
 Build a contact as a MECARD, a Japanese format shorter than [`vcard`](#vcard).
 
 It needs a `last_name`. Phone numbers have only digits, spaces and `+-.()/*#`, and
-`birthday` is `YYYY-MM-DD`.
+`birthday` is a `date`, or text as `YYYY-MM-DD`.
 
 ### mailto
 
@@ -1234,23 +1241,31 @@ is in metres. `query` is a search text that some map apps use.
 tapirscan.write.payload.event(
     *,
     summary: str,
-    start: str,
-    end: str | None = None,
-    duration: str | None = None,
+    start: str | date,
+    end: str | date | None = None,
+    duration: str | timedelta | None = None,
     location: str | None = None,
     description: str | None = None,
     organizer: str | None = None,
     url: str | None = None,
     uid: str | None = None,
-    timestamp: str | None = None,
+    timestamp: str | datetime | None = None,
 ) -> str
 ```
 
 Build a calendar entry (a `VEVENT` in a `VCALENDAR`, RFC 5545).
 
-Dates are `YYYY-MM-DD` for a whole day, `YYYY-MM-DDTHH:MM[:SS]Z` for UTC, or the
-same without `Z` for local time. `end` comes after `start` and has the same form.
-Instead of `end`, `duration` takes a length in ISO 8601, such as `PT1H30M`.
+`start` and `end` are a `date` for whole days or a `datetime`, which is written in
+UTC if it has a time zone and as local time if not. As text, they are `YYYY-MM-DD`,
+`YYYY-MM-DDTHH:MM[:SS]Z` for UTC, or the same without `Z`. `end` comes after `start`
+and has the same form. Instead of `end`, `duration` takes a `timedelta`, or a length
+in ISO 8601 such as `PT1H30M`. `timestamp` needs a time zone.
+
+```python
+>>> from datetime import datetime, timedelta, timezone
+>>> start = datetime(2027, 3, 1, 18, 30, tzinfo=timezone.utc)
+>>> party = event(summary="Party", start=start, duration=timedelta(hours=3))
+```
 
 ### epc
 
@@ -1336,11 +1351,11 @@ tapirscan.write.payload.upn_qr(
     payer_street: str | None = None,
     payer_town: str | None = None,
     amount: Number | None = None,
-    payment_date: str | None = None,
+    payment_date: str | date | None = None,
     urgent: bool | None = None,
     purpose_code: str | None = None,
     purpose: str | None = None,
-    due_date: str | None = None,
+    due_date: str | date | None = None,
     reference: str | None = None,
 ) -> str
 ```
@@ -1349,8 +1364,9 @@ Build a UPN QR, the Slovenian payment order.
 
 Draw it with `variant="UPNQR"`.
 
-Dates are `DD.MM.YYYY`. `reference` and `payer_reference` hold the model and the
-number together, at most 26 characters without spaces, such as `SI121234-5-67890`.
+Dates are a `date`, or text as `DD.MM.YYYY`. `reference` and `payer_reference` hold
+the model and the number together, at most 26 characters without spaces, such as
+`SI121234-5-67890`.
 Names, addresses and `purpose` may not start or end with a space. Layout and control
 sum follow the ZBS technical standard, but no official example of a whole payload
 was available to test against.

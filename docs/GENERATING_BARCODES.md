@@ -28,11 +28,11 @@ const grid = writer.encode("DataMatrix", "Tapirscan", { shape: "rectangular" });
 ```
 
 ```python
-from tapirscan.write import encode, image, svg
+from tapirscan import write
 
-doc = svg("QRCode", "https://example.com", module_size=4)
-img = image("EAN13", "400638133393", module_size=2.5)
-grid = encode("DataMatrix", "Tapirscan", shape="rectangular")
+doc = write.svg("QRCode", "https://example.com", module_size=4)
+img = write.image("EAN13", "400638133393", module_size=2.5)
+grid = write.encode("DataMatrix", "Tapirscan", shape="rectangular")
 ```
 
 ```rust
@@ -108,7 +108,7 @@ writer.image("QRCode", "https://example.com", { moduleMm: 0.5, dpi: 254, padding
 ```
 
 ```python
-image("QRCode", "https://example.com", module_mm=0.5, dpi=254, padding=10)
+write.image("QRCode", "https://example.com", module_mm=0.5, dpi=254, padding=10)
 ```
 
 ```js
@@ -117,8 +117,8 @@ writer.image("QRCode", "https://example.com", { width: 300, snap: true });
 ```
 
 ```python
-image("EAN13", "400638133393", width=1000, height=100)
-image("QRCode", "https://example.com", width=300, snap=True)
+write.image("EAN13", "400638133393", width=1000, height=100)
+write.image("QRCode", "https://example.com", width=300, snap=True)
 ```
 
 Sizes above 16384 pixels a side are an error, as are non-finite sizes and
@@ -146,9 +146,9 @@ canvas.getContext("2d").putImageData(toImageData(img), 0, 0);
 ```
 
 ```python
-from tapirscan.write import image
+from tapirscan import write
 
-img = image("QRCode", "https://example.com", module_size=4, rotate=30)
+img = write.image("QRCode", "https://example.com", module_size=4, rotate=30)
 img.save("code.png")  # PNG
 data = img.png()  # PNG bytes
 img  # the last line of a Jupyter cell shows it
@@ -223,7 +223,7 @@ being ignored, and so do out-of-range values.
 | `columns`                                | also DotCode width in dots (5-200) and DataBar Expanded segments per row (stacks it)                                                                      |
 | `mask`                                   | QR 0-7, Micro QR 0-3, Han Xin 0-3, DotCode 0-7                                                                                                            |
 | `eci`                                    | QR, rMQR, Data Matrix, PDF417, MicroPDF417, Aztec, MaxiCode, Han Xin, DotCode                                                                             |
-| `gs1`                                    | Code 128, QR, rMQR, Data Matrix, Aztec, DotCode                                                                                                           |
+| `gs1`                                    | Code 128, QR, rMQR, Data Matrix, Aztec, DotCode; `(01)09501101530003(10)AB12`, with the application identifiers in brackets                               |
 | `gs1Strict` / `gs1_strict`               | with `gs1`: also check AI lengths, dates and check digits (01, 00, 02, 10-17, 20, 21, 30, 31xx-36xx, 37, 41x, 420 …); bracketed form only; other AIs pass |
 | `shape`, `dmre`                          | Data Matrix                                                                                                                                               |
 | `mode`, `primary`                        | MaxiCode (mode 2-6)                                                                                                                                       |
@@ -260,7 +260,7 @@ writer.encode("Code128", "(01)09501101530003(10)AB12", { gs1: true }).printed;
 ```
 
 ```python
-image("EAN13", "400638133393", module_size=3, human_readable=True)
+write.image("EAN13", "400638133393", module_size=3, human_readable=True)
 ```
 
 ```rust
@@ -392,10 +392,10 @@ const doc = writer.svg("QRCode", "https://example.com/menu", {
 ```
 
 ```python
-from tapirscan.write import Logo, image, svg
+from tapirscan import write
 
-logo = Logo("logo.png", size=0.18, round=True)  # or just logo="logo.png"
-doc = svg(
+logo = write.Logo("logo.png", size=0.18, round=True)  # or just logo="logo.png"
+doc = write.svg(
     "QRCode",
     "https://example.com/menu",
     module_shape="dots",  # or "rounded"
@@ -460,9 +460,9 @@ if (!result.ok) console.warn(result.failures);
 ```
 
 ```python
-from tapirscan.write import verify
+from tapirscan import write
 
-result = verify(
+result = write.verify(
     "QRCode", "https://example.com/menu", module_shape="rounded", logo=logo, version=10
 )
 if not result:  # or result.ok
@@ -475,9 +475,9 @@ scale (`moduleSize`, `moduleMm`, `dpi`, `width`, `height`, `snap`, `rotate`),
 which are an error. It makes 12 tries (see the table), each read with the scanner
 restricted to the format; `ok` means all 12 decoded to the encoded text (in Python
 the result itself is then true). Data given as bytes also passes if the scanner
-returns the same bytes. The scanner is loaded when you call `verify`, never when you import the writer (in
-JavaScript a `scanner` option takes scanner options such as `mode` and
-`loadWasm`; in Python the keyword is `scanner_mode`). `contrast` holds the WCAG
+returns the same bytes. The scanner is loaded when you call `verify`, never when
+you import the writer (in JavaScript a `scanner` option takes scanner options such
+as `mode` and `loadWasm`; in Python the keyword is `scanner_mode`). `contrast` holds the WCAG
 ratios of foreground and of eye color against the background. `warnings` lists
 what a pass does not prove; with `"rounded"` or `"circle"` eyes it says that
 verify only tests the Tapirscan scanner and OpenCV-based readers will not read
@@ -550,21 +550,21 @@ with `invalid_data`, a field or a value of the wrong type with `invalid_option`,
 and a payload over a format's size limit with `data_too_long`. Nothing is
 silently shortened or corrected.
 
-| Builder (JS / Python)  | Writes                               | Notes                                                                                                              |
-| ---------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| `url`                  | a URI, unchanged                     | must have a scheme (`example.com` is rejected)                                                                     |
-| `wifi`                 | `WIFI:T:WPA;S:name;P:pass;H:true;;`  | `ssid`, `password`, `security` (`WPA`, `WEP`, `SAE`, `nopass`), `hidden`; WPA 8 to 63 bytes of UTF-8, SAE 1 to 128 |
-| `vcard`                | vCard 3.0, CRLF lines                | name parts, `phones` and `emails` with optional types, `address`, `birthday`                                       |
-| `mecard`               | `MECARD:` (NTT DoCoMo)               | the same contact fields without types                                                                              |
-| `mailto`               | `mailto:` (RFC 6068)                 | `to`, `cc`, `bcc`, `subject`, `body`; line breaks in the body become `%0D%0A`                                      |
-| `matmsg`               | `MATMSG:`                            | `to`, `subject`, `body`                                                                                            |
-| `tel`                  | `tel:`                               | digits and `+-.()/*#`, no spaces; `#` is written `%23`                                                             |
-| `sms`                  | `SMSTO:` or RFC 5724 `sms:`          | `number`, `message`, `format`                                                                                      |
-| `geo`                  | `geo:` (RFC 5870)                    | `latitude`, `longitude`, `altitude`; `query` adds `?q=`, a Google/Apple extension, not RFC 5870                    |
-| `event`                | `VEVENT` in a `VCALENDAR` (RFC 5545) | all-day, UTC or floating times; `end` or `duration`                                                                |
-| `epc`                  | EPC069-12 Girocode                   | use with variant `EPCQR`                                                                                           |
-| `swissQr` / `swiss_qr` | Swiss QR bill, SPC 0200              | use with variant `SwissQR`                                                                                         |
-| `upnQr` / `upn_qr`     | Slovenian UPN QR                     | use with variant `UPNQR`                                                                                           |
+| Builder (JS / Python)  | Writes                               | Notes                                                                                                                                          |
+| ---------------------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `url`                  | a URI, unchanged                     | must have a scheme (`example.com` is rejected)                                                                                                 |
+| `wifi`                 | `WIFI:T:WPA;S:name;P:pass;H:true;;`  | `ssid`, `password`, `security` (`WPA` also for WPA2, `SAE` for WPA3 only, `WEP`, `nopass`), `hidden`; WPA 8 to 63 bytes of UTF-8, SAE 1 to 128 |
+| `vcard`                | vCard 3.0, CRLF lines                | name parts, `phones` and `emails` with optional types, `address`, `birthday`                                                                   |
+| `mecard`               | `MECARD:` (NTT DoCoMo)               | the same contact fields without types                                                                                                          |
+| `mailto`               | `mailto:` (RFC 6068)                 | `to`, `cc`, `bcc`, `subject`, `body`; line breaks in the body become `%0D%0A`                                                                  |
+| `matmsg`               | `MATMSG:`                            | `to`, `subject`, `body`                                                                                                                        |
+| `tel`                  | `tel:`                               | digits and `+-.()/*#`, no spaces; `#` is written `%23`                                                                                         |
+| `sms`                  | `SMSTO:` or RFC 5724 `sms:`          | `number`, `message`, `format`                                                                                                                  |
+| `geo`                  | `geo:` (RFC 5870)                    | `latitude`, `longitude`, `altitude`; `query` adds `?q=`, a Google/Apple extension, not RFC 5870                                                |
+| `event`                | `VEVENT` in a `VCALENDAR` (RFC 5545) | all-day, UTC or floating times; `end` or `duration`                                                                                            |
+| `epc`                  | EPC069-12 Girocode                   | use with variant `EPCQR`                                                                                                                       |
+| `swissQr` / `swiss_qr` | Swiss QR bill, SPC 0200              | use with variant `SwissQR`                                                                                                                     |
+| `upnQr` / `upn_qr`     | Slovenian UPN QR                     | use with variant `UPNQR`                                                                                                                       |
 
 ```js
 const writer = await createWriter();
@@ -573,9 +573,10 @@ const svg = writer.svg("QRCode", wifi);
 ```
 
 ```python
-from tapirscan.write import payload, svg
+from tapirscan import write
 
-doc = svg("QRCode", payload.wifi(ssid="Cafe", password="correct horse", hidden=True))
+login = write.payload.wifi(ssid="Cafe", password="correct horse", hidden=True)
+doc = write.svg("QRCode", login)
 ```
 
 In Rust the same logic is `tapirscan_write::payload::build(kind, &fields)`
@@ -780,8 +781,8 @@ marks, occluder, clutter and decoy shapes) use random numbers, each from its own
 seed. A code's `seed` (a number, a `bigint` or decimal digits up to 2^64 - 1)
 defaults to the scene `seed` mixed with a key of its format and text (identical
 codes are numbered in order), so adding, removing or reordering other codes
-never changes it. `channels` is 1 (gray, the default, also with colors) or 4 (RGBA); a transparent
-background needs 4.
+never changes it. `channels` is 1 (gray, the default, also with colors) or 4 (RGBA);
+a transparent background needs 4.
 
 JavaScript and Python differ only in naming and in how per-code symbol options are passed:
 

@@ -6,6 +6,7 @@ options. `tapirscan.write` makes barcodes, and the command `tapirscan` reads fil
 
 import sys as _sys
 import typing as _typing
+from importlib import import_module as _import_module
 
 from ._content import Content, parse_content
 from ._content_registry import ContentKind
@@ -64,10 +65,14 @@ __all__ = [
     "scan_many",
 ]
 
-if not _typing.TYPE_CHECKING:  # A type checker reports these names itself.
+if _typing.TYPE_CHECKING:
+    from . import write as write
+else:  # A type checker reports these names itself.
 
     def __getattr__(name: str) -> object:
-        """Say what replaced a name of 1.8.1."""
+        """Load `write` at its first use, and say what replaced a name of 1.8.1."""
+        if name == "write":
+            return _import_module("tapirscan.write")
         now = {
             "Format": "tapirscan.BarcodeFormat",
             "inspect": "tapirscan.Scanner().inspect(image)",

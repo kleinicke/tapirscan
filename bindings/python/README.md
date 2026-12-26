@@ -330,34 +330,32 @@ after an error. `python -m tapirscan` is the same command.
 `tapirscan.write` writes every format that the scanner reads:
 
 ```python
-from tapirscan.write import image, svg
+from tapirscan import write
 
-label = image("EAN13", "400638133393", module_size=3, human_readable=True)
+label = write.image("EAN13", "400638133393", module_size=3, human_readable=True)
 label.save("label.png")
 
-page = svg("QRCode", "https://example.com", foreground="1a3a6b")
+page = write.svg("QRCode", "https://example.com", foreground="1a3a6b")
 ```
 
 `image` returns a `WrittenImage` with `save` (PNG), `to_pil`, `to_numpy` and its `width`,
-`height` and `data`. It is gray, or RGBA if a color isn't gray. Jupyter shows it, and `tapirscan.scan(label)` reads it back. `encode`
-returns the plain grid of modules.
+`height` and `data`. It is gray, or RGBA if a color isn't gray. Jupyter shows it, and
+`tapirscan.scan(label)` reads it back. `encode` returns the plain grid of modules.
 A payload or option that the format can't carry raises `WriteError`, a `ValueError` whose
 `code` is the same in every language; nothing is changed silently.
 
-Sizes can be physical, as in `image("QRCode", text, module_mm=0.5, dpi=300)`, or exact, as
-in `width=400`. QR Codes can have rounded shapes, colors and a logo; `verify` draws a code
-small, tilted and blurred and reads it back, which is a check of the artwork, not of the
-phones that will read it.
+Sizes can be physical, as in `write.image("QRCode", text, module_mm=0.5, dpi=300)`, or
+exact, as in `width=400`. QR Codes can have rounded shapes, colors and a logo; `verify`
+draws a code small, tilted and blurred and reads it back, which is a check of the artwork,
+not of the phones that will read it.
 
 `payload` builds the texts of common QR Codes and checks their fields: `url`, `wifi`,
 `vcard`, `mecard`, `mailto`, `matmsg`, `tel`, `sms`, `geo`, `event`, `epc` (Girocode),
 `swiss_qr` and `upn_qr`:
 
 ```python
-from tapirscan.write import payload
-
-login = payload.wifi(ssid="Cafe", password="correct horse", security="WPA")
-image("QRCode", login).save("wifi.png")
+login = write.payload.wifi(ssid="Cafe", password="correct horse", security="WPA")
+write.image("QRCode", login).save("wifi.png")
 ```
 
 ### Test images

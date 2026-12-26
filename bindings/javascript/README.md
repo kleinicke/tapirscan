@@ -500,9 +500,10 @@ are `moduleSize`, `moduleMm` with `dpi` (physical size), `padding` (pixels), `wi
 (Code 39). QR Codes also take `moduleShape` (`"square"`, `"rounded"`, `"dots"`),
 `eyeShape` (`"square"`, `"rounded"`, `"circle"`), `eyeColor` and a `logo`
 (`{ image: { width, height, data }, size?, margin?, round? }`, raw RGBA; the code gets
-error correction level H and the smallest version that the logo fits in), and `await writer.verify(format, data, options?)`
-decodes small, tilted and softened renders with the scanner, loaded only then,
-and returns `{ ok, passed, tried, failures, contrast, warnings }` (a code with
+error correction level H and the smallest version that the logo fits in), and
+`await writer.verify(format, data, options?)` decodes small, tilted and softened
+renders with the scanner, loaded only then, and returns
+`{ ok, passed, tried, failures, contrast, warnings }` (a code with
 rounded or circle eyes carries a warning: OpenCV-based readers do not read them).
 It is a self-check, not
 a replacement for testing on target phones; see

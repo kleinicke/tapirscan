@@ -5,9 +5,9 @@ and payments, and `scene` draws barcodes as a camera would see them. A rejected 
 or option raises `WriteError`.
 
 Example:
-    >>> from tapirscan.write import image, payload
-    >>> login = payload.wifi(ssid="Cafe", password="correct horse")
-    >>> image("QRCode", login, module_size=8).save("wifi.png")
+    >>> from tapirscan import write
+    >>> login = write.payload.wifi(ssid="Cafe", password="correct horse")
+    >>> write.image("QRCode", login, module_size=8).save("wifi.png")
 
 """
 
@@ -39,6 +39,10 @@ elif TYPE_CHECKING:
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    import numpy as np
+    import PIL.Image
+    from numpy.typing import NDArray
 
     from tapirscan._results import Mode
 
@@ -125,7 +129,9 @@ class SymbolOptions(TypedDict, total=False):
     """ECI value; QR, rMQR, Data Matrix, PDF417, MicroPDF417, Aztec, MaxiCode,
     Han Xin and DotCode."""
     gs1: bool
-    """Encode as GS1: Code 128, QR, rMQR, Data Matrix, Aztec, DotCode."""
+    """Encode as GS1: Code 128, QR, rMQR, Data Matrix, Aztec, DotCode. The data has its
+    application identifiers in brackets, as in `"(01)09501101530003(10)AB12"`. Without
+    this option, brackets are plain text."""
     gs1_strict: bool
     """With `gs1`: also check application identifier lengths, dates and check digits."""
     shape: Literal["auto", "square", "rectangular"]
@@ -284,7 +290,8 @@ class EncodedSymbol:
     modules_high: float
     """Symbol height in modules; fractional for MaxiCode hexagons."""
     quiet_zone: tuple[int, int, int, int]
-    """Quiet zone the format needs, in modules on four sides, without printed text."""
+    """Quiet zone the format needs, in modules: left, right, top, bottom. Printed text
+    is not included."""
     modules: bytes = field(repr=False)
     """One byte per module, row by row; 1 is dark."""
     variant: Variant | None = None
@@ -357,13 +364,13 @@ class WrittenImage:
             raise ValueError(msg)
         path.write_bytes(self.png())
 
-    def to_numpy(self) -> Any:  # noqa: ANN401
+    def to_numpy(self) -> NDArray[np.uint8]:
         """Return a `uint8` array of shape (height, width) or (height, width, 4)."""
         import numpy as np  # noqa: PLC0415
 
-        return np.asarray(self)
+        return np.asarray(self, np.uint8)
 
-    def to_pil(self) -> Any:  # noqa: ANN401
+    def to_pil(self) -> PIL.Image.Image:
         """Return a Pillow image in mode `L` or `RGBA`."""
         from PIL import Image  # noqa: PLC0415
 
@@ -488,12 +495,11 @@ class Code:
     at: tuple[float, float] | None = None
     """Centre of the label in pixels; `scene` needs it, `random_scene` places a
     code without."""
-    seed: int | str | None = None
+    seed: int | None = None
     """Seed of this code's texture realisations (noise, grain, warp waves,
-    creases, damage marks, occluder shapes), up to 2**64 - 1 (an int or decimal
-    digits). Unset: the scene seed mixed with a key of the code's format and
-    text (identical codes are numbered), so adding or reordering codes never
-    changes the others."""
+    creases, damage marks, occluder shapes), 0 to 2**64 - 1. Unset: the scene seed
+    mixed with a key of the code's format and text (identical codes are numbered),
+    so adding or reordering codes never changes the others."""
     module_size: float | None = None
     """Smallest module size in pixels after distortion, above 0 to 1000 (default 3)."""
     rotate: float | None = None
@@ -748,24 +754,27 @@ class SolidBackground(TypedDict):
     """Color, `RRGGBB` or `RRGGBBAA`."""
 
 
-# "from" is a keyword, so this one uses the functional syntax.
-GradientBackground = TypedDict(
-    "GradientBackground",
-    {"type": Literal["gradient"], "from": str, "to": str, "angle": float},
-    total=False,
-)
-"""A linear blend from `from` to `to` along `angle` degrees (0 towards the
-right, 90 towards the bottom; default 0)."""
+# "from" is a keyword, so the two colors use the functional syntax.
+_Gradient = TypedDict("_Gradient", {"from": str, "to": str})
 
 
-class TextureBackground(TypedDict, total=False):
+class GradientBackground(_Gradient):
+    """A linear blend. It needs the colors `from` and `to`, `RRGGBB` or `RRGGBBAA`."""
+
+    type: Literal["gradient"]
+    """Discriminator; always "gradient"."""
+    angle: NotRequired[float]
+    """Direction in degrees, 0 (default) towards the right and 90 to the bottom."""
+
+
+class TextureBackground(TypedDict):
     """A color modulated by smooth noise; `amount` 0-1 is the depth."""
 
     type: Literal["texture"]
     """Discriminator; always "texture"."""
     color: str
     """Base color, `RRGGBB` or `RRGGBBAA`."""
-    amount: float
+    amount: NotRequired[float]
     """0-1: depth of the noise modulation."""
 
 
@@ -1117,7 +1126,7 @@ def scene(  # noqa: PLR0913
     height: int,
     codes: Sequence[Code],
     *,
-    seed: int | str = 0,
+    seed: int = 0,
     channels: Literal[1, 4] = 1,
     background: SceneBackground | None = None,
     effects: SceneEffects | None = None,
@@ -1228,7 +1237,7 @@ def random_scene(  # noqa: PLR0913
     height: int,
     codes: Sequence[RandomCode | Code],
     *,
-    seed: int | str = 0,
+    seed: int = 0,
     channels: Literal[1, 4] = 1,
     background: SceneBackground | None = None,
     effects: Mapping[str, Draw | Glare] | None = None,
@@ -1292,12 +1301,12 @@ def _scene_head(  # noqa: PLR0913, PLR0917
     op: str,
     width: int,
     height: int,
-    seed: int | str,
+    seed: int,
     channels: int,
     decoys: int,
 ) -> tuple[list[str], bytes]:
     if channels not in (1, 4) or isinstance(channels, bool):
-        msg = f"channels must be 1 or 4: {channels!r}"
+        msg = f"`channels` must be 1 or 4, got {channels!r}"
         raise _invalid(msg)
     lines = [
         f"op={op}",
@@ -1613,16 +1622,11 @@ _U64_MAX = (1 << 64) - 1
 
 
 def _seed(value: object) -> str:
-    """Spell a seed (an int or decimal digits, up to 2**64 - 1) as decimal digits."""
-    if (isinstance(value, str) and value.isascii() and value.isdigit()) or (
-        isinstance(value, Integral) and not isinstance(value, bool)
-    ):
+    number = -1
+    if isinstance(value, Integral) and not isinstance(value, bool):
         number = int(value)
-    else:
-        msg = f"`seed` must be a whole number or decimal digits: {value!r}"
-        raise _invalid(msg)
     if not 0 <= number <= _U64_MAX:
-        msg = f"`seed` must be between 0 and 2**64 - 1: {value!r}"
+        msg = f"`seed` must be a whole number from 0 to 2**64 - 1, got {value!r}"
         raise _invalid(msg)
     return str(number)
 

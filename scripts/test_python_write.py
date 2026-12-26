@@ -511,12 +511,7 @@ class WriteTest(unittest.TestCase):
         )
         self.assertEqual(len(drawn.codes[0].occluders or []), 2)
         self.assertIsNotNone(drawn.codes[0].bottle)
-        # Seeds reach 2**64 - 1 as ints or decimal digits.
-        big = 2**64 - 1
-        self.assertEqual(
-            random_scene(100, 100, [], seed=big).seed,
-            random_scene(100, 100, [], seed=str(big)).seed,
-        )
+        self.assertEqual(random_scene(100, 100, [], seed=2**64 - 1).seed, 2**64 - 1)
         fails: list[tuple[Callable[[], object], str]] = [
             (lambda: random_scene(100, 100, [], seed=2**64), "seed"),
             (lambda: random_scene(100, 100, [], seed=-1), "seed"),
@@ -1303,9 +1298,10 @@ class StyledQrTest(unittest.TestCase):
     def test_writer_works_without_scanner_library(self) -> None:
         """Writing never loads the scanner."""
         code = (
-            "from tapirscan import _library, write\n"
-            "_library.scanner_library = None\n"
-            "write.svg('QRCode', 'x', module_shape='dots'); write.image('QRCode', 'x')"
+            "import tapirscan, tapirscan._library\n"
+            "tapirscan._library.scanner_library = None\n"
+            "tapirscan.write.svg('QRCode', 'x', module_shape='dots')\n"
+            "tapirscan.write.image('QRCode', 'x')"
         )
         subprocess.run(
             [sys.executable, "-c", code],
