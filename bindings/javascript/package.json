@@ -1,6 +1,6 @@
 {
   "name": "tapirscan",
-  "version": "1.8.1",
+  "version": "2.0.0",
   "type": "module",
   "description": "Orientation-aware barcode scanning with a Rust/WASM core and three effort modes",
   "exports": {

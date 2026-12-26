@@ -4,6 +4,18 @@ The Dart package has the version of the Tapirscan release it binds. The
 [release notes](https://github.com/kleinicke/tapirscan/blob/main/CHANGELOG.md)
 describe the scanner and every binding.
 
+## 2.0.0
+
+- Breaking: `Format.all` has 40 formats; the 18 that it had are `Format.extended`. `Format.linear` and
+  `Format.matrix` are `Format.oneD` and `Format.twoD`, `Format.common1D` and `Mode.veryHigh` are gone,
+  and `parallel`, `gs1` and `readerInitialization` are plain booleans. The
+  [migration guide](https://github.com/kleinicke/tapirscan/blob/main/docs/API_MIGRATION.md#rust-c-c-java-android-swift-and-dart)
+  lists every change.
+- Reads many more small, blurred, tilted and damaged codes, for much less work with all formats.
+- `symbologyIdentifier` of a barcode tells GS1 data apart, and the group
+  `Format.postal` is new.
+- The preview `ScanSession` is gone. Keep the format and text of each barcode in a set.
+
 ## 1.8.1
 
 - First-hit scans (`stopAfterFirst: true`) return sooner, most of all for QR

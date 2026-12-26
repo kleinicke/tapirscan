@@ -48,8 +48,9 @@ a component to the Java `Barcode` record, which breaks record patterns. Version
 1.7.0 replaces the writer's scene API and ABI and renames some structured
 content fields. Version 1.8.0 adds features in a patch release, changes the
 writer ABI and makes Rust's `RenderOptions` no longer `Copy`. Version 1.8.1 adds
-the Python MCP server in a patch release. The release after 1.8.1 replaces the
-Python API at once, without a period in which the old names still work.
+the Python MCP server in a patch release. Version 2.0.0 replaces the Python API
+and renames format groups in every language at once, without a period in which the
+old names still work.
 The [migration guide](docs/API_MIGRATION.md) lists the affected calls and types.
 The compatibility rules below apply to subsequent releases.
 

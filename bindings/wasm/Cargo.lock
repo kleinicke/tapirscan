@@ -103,7 +103,7 @@ dependencies = [
 
 [[package]]
 name = "tapirscan"
-version = "1.8.1"
+version = "2.0.0"
 dependencies = [
  "encoding_rs",
  "serde",
@@ -112,7 +112,7 @@ dependencies = [
 
 [[package]]
 name = "tapirscan-wasm"
-version = "1.8.1"
+version = "2.0.0"
 dependencies = [
  "serde",
  "serde_json",

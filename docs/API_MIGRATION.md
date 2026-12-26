@@ -5,8 +5,8 @@
 The scanner's native ABI is unchanged.
 
 - Barcodes gain the optional `symbologyIdentifier` (`symbology_identifier`), and C the
-  copy field `TAPIRSCAN_FIELD_SYMBOLOGY_IDENTIFIER`. Java record patterns of `Barcode`
-  need the new last component, while its previous constructors remain.
+  copy field `TAPIRSCAN_FIELD_SYMBOLOGY_IDENTIFIER`. Java constructor calls and record patterns
+  of `Barcode` need the new last component.
 - High and Very High are one mode, named High. The name `very-high` is gone in every
   language; write `high`.
 - `parallel` is on or off, and on by default (JavaScript has no such option). The environment variable
@@ -34,7 +34,7 @@ The scanner's native ABI is unchanged.
 - [Python](#python), [JavaScript](#javascript) and the
   [other languages](#rust-c-c-java-android-swift-and-dart) rename or remove a few things.
 
-The [release notes](../CHANGELOG.md#unreleased) have the details.
+The [release notes](../CHANGELOG.md#200) have the details.
 
 ### Python
 

@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 2.0.0
 
 Many more codes are read, above all small, blurred, tilted, curved and damaged ones, for much less
 work. The API gains symbology identifiers and clearer format groups, and Python a new one. High and Very
@@ -47,9 +47,9 @@ which were kept apart while the scanner was developed:
   half the time, small labels in large photos are found, and PDF417 sheets no longer lose
   most codes when the picture shifts by a few pixels. In return, a label that a stripe of
   glare, ink or tape cuts in two is counted twice more often.
-- **Damaged codes**: a scratched or partly covered Code 128, Code 93, Data Matrix, MicroPDF417, Micro QR
-  or rMQR symbol is read more often, as are large bar codes in worn print. One hidden character of a Code 128
-  or Code 93 is computed from the check characters if all others read clearly.
+- **Damaged codes**: a scratched or partly covered Code 128, Code 93, Data Matrix, MicroPDF417, Micro
+  QR or rMQR symbol is read more often, as are large bar codes in worn print. One hidden character of
+  a Code 128 or Code 93 is computed from the check characters if all others read clearly.
 - **Noisy pictures**, such as those a camera takes in little light: codes of every kind are read more
   often, because the noise is removed before the readers start.
 - **Uneven light**: codes in a shadow, at its edge or in uneven light are read more often, above all
