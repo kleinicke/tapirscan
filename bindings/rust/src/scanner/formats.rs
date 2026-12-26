@@ -8,6 +8,7 @@
 //!
 //! | Pass                                                         | L | M |
 //! |--------------------------------------------------------------|---|---|
+//! | noise of the camera measured and removed, see `noise.rs`     | x | x |
 //! | Low fast path for linear selections, its only retail reader  | x |   |
 //! | its strongest unread boxes, from their gray levels, until    |   |   |
 //! | two in a row read nothing                                    | x |   |
@@ -20,7 +21,6 @@
 //! | no postal code read: symbols fitted to gray levels           | x | x |
 //! | still none: the same seen at an angle (4), in even light (1) | x | x |
 //! | still none: inverted boxes around even light stripes (2)     | x | x |
-//! | noisy frames without a 2D read: a half-size copy             |   | x |
 //! | reduced copies above Full HD: QR (Medium two)                | x | x |
 //! | the same for MaxiCode                                        |   | x |
 //! | enlarged QR thumbnails                                       | x | x |
@@ -1020,18 +1020,6 @@ impl<'a> WholeImage<'a> {
         let (image, effort) = (self.image, self.options.effort);
         let (pixels, size) = (image.data, [image.width, image.height]);
         let mut scans = Vec::new();
-        // Noise splits the large modules of a symbol, and halving the frame averages it out.
-        let unread = !first_scans.iter().any(reads_matrix);
-        if effort.is_medium() && unread && noisy(image) {
-            let (w, h, copy) = halved_frame(pixels, size[0], size[1]);
-            let matrix_groups = groups.iter().filter(|group| group.0 & LINEAR_MASK == 0);
-            scans.extend(matrix_groups.map(|&(selected, level)| {
-                let request = effort.request(selected, level);
-                let mut scan = scaled_scan(&copy, [w, h], [2 * w, 2 * h], request);
-                scan.regions.clear();
-                scan
-            }));
-        }
         for (&(selected, level), scan) in groups.iter().zip(first_scans) {
             let request = effort.request(selected, level);
             let mut retries = reduced_copies(pixels, size, effort, matrix, request, &scan);
@@ -1059,29 +1047,6 @@ impl<'a> WholeImage<'a> {
         }
         scans
     }
-}
-
-/// Whether most pixels of a grid differ from the mean of their neighbours in the row, as they do
-/// in a noisy picture. Black and white ones, where a camera clips its noise, do not count.
-fn noisy(image: Gray<'_>) -> bool {
-    const PLACES: usize = 64;
-    let (width, height) = (image.width, image.height);
-    if width.min(height) < 4 * PLACES {
-        return false;
-    }
-    let place = |i: usize, side: usize| (2 * i + 1) * side / (2 * PLACES);
-    let (mut all, mut rough) = (0, 0);
-    for y in 0..PLACES {
-        let row = &image.data[place(y, height) * width..][..width];
-        for x in (0..PLACES).map(|x| place(x, width)) {
-            let [left, level, right] = [row[x - 1], row[x], row[x + 1]].map(i32::from);
-            if (8..248).contains(&level) {
-                all += 1;
-                rough += usize::from((left + right - 2 * level).abs() >= 4);
-            }
-        }
-    }
-    4 * all >= PLACES * PLACES && 4 * rough >= 3 * all
 }
 
 /// The scans of the whole image, up to the first with a 2D read in a first-hit scan.
@@ -2088,68 +2053,6 @@ mod halved_frame_tests {
             99, 99, 99, 99, 99,
         ];
         assert_eq!(halved_frame(&pixels, 5, 3), (2, 1, vec![128, 25]));
-    }
-}
-
-#[cfg(test)]
-mod noisy_frame_tests {
-    use super::*;
-    use crate::multiformat::qr_detect::policy_tests::draw_tapirscan;
-
-    const SIZE: [usize; 2] = [900, 700];
-
-    /// Add noise of up to `most` levels either way.
-    fn noise(pixels: &mut [u8], most: u32) {
-        let mut state = 1_u32;
-        for pixel in pixels {
-            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            let level = u32::from(*pixel) + (state >> 16) % (2 * most + 1);
-            *pixel = u8::try_from(level.saturating_sub(most).min(255)).unwrap();
-        }
-    }
-
-    fn is_noisy(pixels: &[u8]) -> bool {
-        noisy(Gray::new(pixels, SIZE[0], SIZE[1]))
-    }
-
-    #[test]
-    fn noise_is_told_from_edges_and_clipped_paper() {
-        let mut stripes: Vec<u8> = (0..SIZE[0] * SIZE[1])
-            .map(|i| [60, 200][i % SIZE[0] / 20 % 2])
-            .collect();
-        assert!(!is_noisy(&stripes));
-        noise(&mut stripes, 1);
-        assert!(!is_noisy(&stripes));
-        noise(&mut stripes, 12);
-        assert!(is_noisy(&stripes));
-        let mut paper = vec![255; SIZE[0] * SIZE[1]];
-        noise(&mut paper, 4);
-        assert!(!is_noisy(&paper));
-        // Too small to halve.
-        assert!(!noisy(Gray::new(&stripes, 255, 255)));
-    }
-
-    #[test]
-    fn a_large_symbol_reads_through_noise() {
-        let mut pixels = vec![160; SIZE[0] * SIZE[1]];
-        draw_tapirscan(&mut pixels, SIZE[0], [100, 20], 22, [90, 160]);
-        noise(&mut pixels, 40);
-        let scan = Scanner::default().scan_formats_typed_with_addons(
-            Gray::new(&pixels, SIZE[0], SIZE[1]),
-            ScanOptions::default(),
-            QR_CODE,
-            crate::EanAddOnPolicy::Ignore,
-        );
-        let [read] = &scan.barcodes[..] else {
-            panic!("{} reads", scan.barcodes.len());
-        };
-        assert_eq!(read.text, "TAPIRSCAN");
-        // The symbol starts after a margin of four modules.
-        let corners = [[188., 108.], [650., 108.], [650., 570.], [188., 570.]];
-        for (corner, want) in read.polygon.iter().zip(corners) {
-            let off = (corner[0] - want[0]).hypot(corner[1] - want[1]);
-            assert!(off < 11., "{corner:?} vs {want:?}");
-        }
     }
 }
 

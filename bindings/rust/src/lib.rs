@@ -7,6 +7,7 @@ mod content_kind;
 mod copies;
 mod format;
 mod multiformat;
+mod noise;
 mod pixels;
 mod reduce;
 mod scanner;
@@ -259,6 +260,10 @@ impl Scanner {
         diagnostics: bool,
     ) -> InspectionResult {
         let formats = options.formats.unwrap_or(self.options.formats);
+        let linear = multiformat::formats::LINEAR_MASK;
+        let matrix = variants::engine_bits(formats.bits()) & !linear != 0;
+        let mut copy = Vec::new();
+        let source = noise::without_noise(source, matrix, &mut copy);
         let high = self.options.mode == Mode::High;
         let settings = scanner::ScanOptions {
             effort: self.effort(),
