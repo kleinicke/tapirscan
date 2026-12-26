@@ -69,12 +69,14 @@ fn paper(row: &[f32], seen: &Range<usize>, length: usize) -> Vec<f32> {
     paper
 }
 
-/// `rows` along the bars between the samples `inner` in even light, each divided by the level of
-/// its paper. Beyond the outer bars the level stays as just within them. The flag tells whether
-/// the paper beside them lies in the image, of which the samples `seen` are, and is nearly as
-/// light in every row. `None` if the light is nearly even or no bars are in the middle.
+/// `rows` along the bars, with their `mean`, between the samples `inner` in even light, each
+/// divided by the level of its paper. Beyond the outer bars the level stays as just within them.
+/// The flag tells whether the paper beside them lies in the image, of which the samples `seen`
+/// are, and is nearly as light in every row. `None` if the light is nearly even or no bars are in
+/// the middle.
 fn in_even_light(
     rows: &[Vec<f32>],
+    mean: &[f32],
     inner: [usize; 2],
     seen: &Range<usize>,
 ) -> Option<(Vec<Vec<f32>>, bool)> {
@@ -98,16 +100,15 @@ fn in_even_light(
         }
         even
     };
-    let row = mean(rows);
-    let all = paper(&row, seen, length);
+    let all = paper(mean, seen, length);
     let [dark, light] = extremes(&all[inner[0]..inner[1]]);
     if light < UNEVEN * dark.max(BLACK) {
         return None;
     }
     let ([first, third, last_but_two, last], distance) =
-        bars_in_the_middle(&even(&row, &all), inner)?;
+        bars_in_the_middle(&even(mean, &all), inner)?;
     let beyond = f64_usize(BEYOND * distance);
-    let end = row.len();
+    let end = mean.len();
     let mut whole = true;
     let rows = rows.iter().map(|row| {
         let mut paper = paper(row, seen, length);
@@ -183,7 +184,7 @@ fn sample_rows(
 /// the `mean` of all shows bars under glare between the samples `inner`: `None` if the two
 /// differ evenly, as by noise, or show other bars, as in texture, or not so many `bars`.
 fn without_glare(
-    rows: impl Iterator<Item = Vec<f32>>,
+    rows: impl Iterator<Item = impl AsRef<[f32]>>,
     mean: &[f32],
     inner: Range<usize>,
     bars: &RangeInclusive<usize>,
@@ -202,21 +203,19 @@ fn without_glare(
         bars.contains(&dark_lines(row, SWING * (high - low)).len())
     };
     let all = mean.get(inner.clone()).filter(|all| lined(all))?;
-    let mut least = vec![vec![255_f32; mean.len()]; DARKEST];
-    for mut row in rows {
-        for least in &mut least {
-            for (least, level) in least.iter_mut().zip(&mut row) {
-                (*least, *level) = (least.min(*level), least.max(*level));
+    let mut darkest = vec![[255_f32; DARKEST]; mean.len()];
+    for row in rows {
+        for (darkest, &level) in darkest.iter_mut().zip(row.as_ref()) {
+            let mut level = level;
+            for dark in darkest {
+                (*dark, level) = (dark.min(level), dark.max(level));
             }
         }
     }
-    let mut dark = vec![0.; mean.len()];
-    for row in &least {
-        add(&mut dark, row);
-    }
-    for level in &mut dark {
-        *level /= usize_f32(DARKEST);
-    }
+    let dark = darkest
+        .iter()
+        .map(|levels| levels.iter().sum::<f32>() / usize_f32(DARKEST));
+    let dark: Vec<f32> = dark.collect();
     let left = &dark[inner];
     let part = all.len().div_ceil(PARTS);
     let mut parts: Vec<_> = all
@@ -1171,41 +1170,38 @@ fn read_gray_box(
             gray_linear::read(symbologies, row, inner, px_per_sample, widths)
         })
     };
-    let read = |rows: &[Vec<f32>], symbologies: &[gray_linear::Symbology]| {
+    let read = |rows: &[Vec<f32>], mean: &[f32], symbologies: &[gray_linear::Symbology]| {
         // Bars run across the box: its upper and lower rows agree, as they do not in other
         // textures.
-        let mean = mean(rows);
         let [upper, lower] = [&rows[..ROWS / 2], &rows[ROWS / 2 + 1..]].map(self::mean);
         let (upper, lower) = (&upper[from..to], &lower[from..to]);
         let fine = || is_fine(&mean[from..to], length / last) && agree_throughout(upper, lower);
         let agreement = agreement(upper, lower);
         if agreement >= CLEAR_AGREEMENT {
             // Sharpening noise would hide more than it shows.
-            read_row(&sharpened(&mean), symbologies)
+            read_row(&sharpened(mean), symbologies)
         } else if agreement >= MIN_AGREEMENT || agreement >= MIN_FINE_AGREEMENT && fine() {
-            read_row(&mean, symbologies)
+            read_row(mean, symbologies)
         } else {
             None
         }
     };
     let checked = symbologies.iter().copied().filter(|s| s.has_check());
     let checked: Vec<_> = checked.collect();
-    let plain = || read(&rows, symbologies);
+    let all = mean(&rows);
+    let plain = || read(&rows, &all, symbologies);
     let glare = || {
         // Glare may lie on some of the rows only. What the others show needs a check.
-        let all = (!checked.is_empty()).then(|| rows.iter().cloned())?;
+        let rows = (!checked.is_empty()).then(|| rows.iter())?;
         let bars = LEAST_LINES..=usize::MAX;
-        read_row(
-            &without_glare(all, &mean(&rows), from..to, &bars)?,
-            &checked,
-        )
+        read_row(&without_glare(rows, &all, from..to, &bars)?, &checked)
     };
     let even = || {
         // Where no light paper shows beside the bars, more of them may follow: that takes a check.
         let seen = samples_in_image(im, q, PAD, count)?;
-        let (rows, whole) = in_even_light(&rows, [from, to], &seen)?;
+        let (rows, whole) = in_even_light(&rows, &all, [from, to], &seen)?;
         let symbologies = if whole { symbologies } else { &checked };
-        (!symbologies.is_empty()).then(|| read(&rows, symbologies))?
+        (!symbologies.is_empty()).then(|| read(&rows, &mean(&rows), symbologies))?
     };
     let attempts: [&dyn Fn() -> Option<gray_linear::Found>; 3] = [&plain, &glare, &even];
     let found = gray_linear::surest(attempts.iter().filter_map(|attempt| attempt()))?;

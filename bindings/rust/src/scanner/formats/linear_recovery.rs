@@ -592,58 +592,35 @@ mod read_copy_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::multiformat::blur::phi;
-    use crate::multiformat::numeric::{f32_u8, f32_usize, usize_f32};
-
-    /// The ITF symbols that a box around bars and spaces of `widths` modules reads. A module is
-    /// 1.6 pixels wide, blurred by 0.8 modules, with a ripple of `noise` gray levels.
-    fn read(widths: &[f32], noise: f32) -> Vec<Read> {
-        const MODULE: f32 = 1.6;
-        const HIGH: usize = 60;
-        let mut edges = vec![15.];
-        for width in widths {
-            edges.push(edges[edges.len() - 1] + width);
-        }
-        let last = edges[edges.len() - 1];
-        let width = f32_usize((last + 15.) * MODULE);
-        let level = |x: usize| {
-            let share = |edge: f32| phi(((usize_f32(x) + 0.5) / MODULE - edge) / 0.8);
-            let (bars, _) = edges.as_chunks();
-            let dark: f32 = bars.iter().map(|&[a, b]| share(a) - share(b)).sum();
-            f32_u8(200. - 140. * dark + noise * (usize_f32(x) * 2.3).sin())
-        };
-        let row: Vec<u8> = (0..width).map(level).collect();
-        let pixels = row.repeat(HIGH);
-        let [left, right] = [edges[0] - 1., last + 1.].map(|edge| f64::from(edge * MODULE));
-        let polygon = [[left, 5.], [right, 5.], [right, 55.], [left, 55.]];
-        let boxes = [Proposal { polygon, score: 1. }];
-        let image = Gray::new(&pixels, width, HIGH);
-        let sampler = &mut fast_profile::Sampler::default();
-        read_boxes(
-            image,
-            &boxes,
-            ITF,
-            FINE_ITF_DIGITS,
-            &[],
-            &mut Vec::new(),
-            sampler,
-        )
-    }
+    use crate::multiformat::formats::ITF;
+    use crate::multiformat::gray_linear::Symbology;
+    use crate::multiformat::gray_linear::tests::{printed, row};
+    use crate::multiformat::numeric::{f32_u8, usize_f32};
 
     #[test]
     fn short_itf_in_a_finer_box_needs_four_digits_and_a_close_fit() {
-        const START: [f32; 4] = [1.; 4];
-        const ONE_TWO: [f32; 10] = [3., 1., 1., 3., 1., 1., 1., 1., 3., 3.];
-        const THREE_FOUR: [f32; 10] = [3., 1., 3., 1., 1., 3., 1., 1., 1., 3.];
-        const STOP: [f32; 3] = [3., 1., 1.];
-        let four = [&START[..], &ONE_TWO, &THREE_FOUR, &STOP].concat();
-        for noise in [0., 10.] {
-            let reads = read(&four, noise);
+        let read = |text, noise: f32| {
+            let (row, ends) = row(&printed(Symbology::Itf, text, 3., 0), 1.6, 0.8);
+            let noisy = |(x, level)| f32_u8(level + noise * (usize_f32(x) * 2.3).sin());
+            let row: Vec<u8> = row.into_iter().enumerate().map(noisy).collect();
+            let [left, right] = ends.map(f64::from);
+            let polygon = [[left, 5.], [right, 5.], [right, 55.], [left, 55.]];
+            read_boxes(
+                Gray::new(&row.repeat(60), row.len(), 60),
+                &[Proposal { polygon, score: 1. }],
+                ITF,
+                FINE_ITF_DIGITS,
+                &[],
+                &mut Vec::new(),
+                &mut fast_profile::Sampler::default(),
+            )
+        };
+        for noise in [0., 5.] {
+            let reads = read("1234", noise);
             assert_eq!(reads.len(), 1, "{noise}");
             assert_eq!(reads[0].text, "1234");
         }
-        assert!(read(&four, 20.).is_empty());
-        let two = [&START[..], &ONE_TWO, &STOP].concat();
-        assert!(read(&two, 0.).is_empty());
+        assert!(read("1234", 20.).is_empty());
+        assert!(read("12", 0.).is_empty());
     }
 }

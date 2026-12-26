@@ -22,7 +22,7 @@ const ALL: [Symbology; 13] = [
 /// Widths in modules of the elements of `text`, whose wide ones are `ratio` modules wide
 /// where a symbology has such. Its first check character, or without one its first
 /// character, is `wrong` too high.
-fn printed(symbology: Symbology, text: &str, ratio: f32, wrong: usize) -> Vec<f32> {
+pub(crate) fn printed(symbology: Symbology, text: &str, ratio: f32, wrong: usize) -> Vec<f32> {
     let of = |alphabet: &[u8]| -> Vec<usize> {
         let place = |c| alphabet.iter().position(|&a| a == c).unwrap();
         text.bytes().map(place).collect()
@@ -124,7 +124,7 @@ fn side(dark: Vec<f32>, ends: [f32; 2]) -> Side {
 
 /// Gray levels of bars and spaces of `widths` modules, which are `pitch` samples wide and
 /// blurred by `blur` modules, with a little ripple; and box ends just outside the symbol.
-fn row(widths: &[f32], pitch: f32, blur: f32) -> (Vec<f32>, [f32; 2]) {
+pub(crate) fn row(widths: &[f32], pitch: f32, blur: f32) -> (Vec<f32>, [f32; 2]) {
     let quiet = 12. * pitch;
     let mut edges = vec![quiet];
     for w in widths {
@@ -299,19 +299,11 @@ fn bars_that_only_resemble_characters_are_not_followed() {
         // Between the start and the stop the bars are too wide and too narrow in turn.
         let mut widths = symbol.clone();
         let last = widths.len() - 7;
-        for (i, pair) in widths[6..last]
-            .as_chunks_mut::<2>()
-            .0
-            .iter_mut()
-            .enumerate()
-        {
-            let change = if i % 2 == 0 { change } else { -change };
-            pair[0] += change;
-            pair[1] -= change;
+        for (i, width) in widths[6..last].iter_mut().enumerate() {
+            *width += [change, -change, -change, change][i % 4];
         }
         let (gray, ends) = row(&widths, 3., 0.6);
-        let dark: Vec<f32> = gray.iter().map(|v| 255. - v).collect();
-        let side = side(dark, ends);
+        let side = side(gray.iter().map(|v| 255. - v).collect(), ends);
         let mut follower = Follower {
             code: Code::of(Symbology::Code128),
             row: &side.row,

@@ -1401,4 +1401,4 @@ fn inverse([a, b, c]: [f32; 3], least: f32) -> [[f32; 2]; 2] {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
