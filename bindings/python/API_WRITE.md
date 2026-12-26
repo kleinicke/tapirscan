@@ -1,10 +1,10 @@
 # Python API reference: generating barcodes
 
 ```python
-from tapirscan.write import image, svg
+from tapirscan import write
 
-image("EAN13", "400638133393", module_size=3).save("label.png")
-page = svg("QRCode", "https://example.com")
+write.image("EAN13", "400638133393", module_size=3).save("label.png")
+page = write.svg("QRCode", "https://example.com")
 ```
 
 `tapirscan.write` needs nothing but the installed package. The guide
@@ -37,6 +37,14 @@ examples; reading barcodes has [its own reference](API.md).
 - [`WriteFormat`](#writeformat): A format the writer encodes, named as in the reader.
 - [`Payload`](#payload): The data of a barcode, as text or as bytes.
 
+**[Checks and errors](#checks-and-errors)**
+
+- [`VerifyResult`](#verifyresult): What `verify` found.
+- [`VerifyContrast`](#verifycontrast): WCAG contrast ratios (1 to 21), transparent colors taken over white.
+- [`VerifyFailure`](#verifyfailure): One render the scanner did not read back as the encoded text.
+- [`WriteError`](#writeerror): The writer rejects a payload or an option.
+- [`WriteErrorCode`](#writeerrorcode): The cause of a `WriteError`.
+
 **[Test scenes](#test-scenes)**
 
 - [`scene`](#scene): Draw barcodes exactly as given, with the distortions of a photo.
@@ -68,14 +76,6 @@ examples; reading barcodes has [its own reference](API.md).
 - [`ClutterBackground`](#clutterbackground): Random shapes and lines over a texture.
 - [`ImageBackground`](#imagebackground): A caller-supplied image, scaled to cover the scene.
 - [`TransparentBackground`](#transparentbackground): No background, only a real alpha channel; the scene needs `channels=4`.
-
-**[Checks and errors](#checks-and-errors)**
-
-- [`VerifyResult`](#verifyresult): What `verify` found.
-- [`VerifyContrast`](#verifycontrast): WCAG contrast ratios (1 to 21), transparent colors taken over white.
-- [`VerifyFailure`](#verifyfailure): One render the scanner did not read back as the encoded text.
-- [`WriteError`](#writeerror): The writer rejects a payload or an option.
-- [`WriteErrorCode`](#writeerrorcode): The cause of a `WriteError`.
 
 **[Texts for QR codes](#texts-for-qr-codes)**
 
@@ -538,467 +538,6 @@ The data of a barcode, as text or as bytes.
 
 Type: `str`, `bytes`, `bytearray` or `memoryview`.
 
-## Test scenes
-
-### scene
-
-```python
-tapirscan.write.scene(
-    width, height, codes, *, seed=0, channels=1, background=None, effects=None, decoys=0
-) -> Scene
-```
-
-Draw barcodes exactly as given, with the distortions of a photo.
-
-Nothing is drawn at random: the same arguments give the same image with the same
-writer library. [`random_scene`](#random_scene) draws the open options from a seed instead.
-
-**Parameters**
-
-- `width` (`int`): Width of the image in pixels.
-- `height` (`int`): Height of the image in pixels.
-- `codes` ([`Sequence[Code]`](#code)): The barcodes, each with its place `at`.
-- `seed` (`int`): Seed of the textures (noise, grain, warp waves, creases), up to 2**64 - 1.
-- `channels` (`Literal[1, 4]`): 1 for a gray image, also if there are colors, or 4 for RGBA, which a
-  transparent background or color needs.
-- `background` ([`SceneBackground`](#scenebackground) or `None`): Such as `{"type": "solid", "color": "f4f1ea"}` or, to draw on a
-  photo, `{"type": "image", "image": photo}`. None means white.
-- `effects` ([`SceneEffects`](#sceneeffects) or `None`): Effects on the whole image, such as `{"blur": 1.2, "noise": 6}`.
-- `decoys` (`int`): Up to this many patches (0-255) that look like barcodes but are none, as
-  many as find room away from the codes.
-
-**Returns** [`Scene`](#scene-1)
-
-**Raises**
-
-- [`WriteError`](#writeerror): A code can't be encoded, or a value is unknown or out of range.
-
-```python
->>> code = Code("QRCode", "hello", at=(320, 240), module_size=5, tilt=(20, 0))
->>> photo = scene(640, 480, [code], effects={"blur": 1.2, "noise": 6})
->>> photo.image.save("scene.png")
->>> photo.codes[0].text
-'hello'
-```
-
-### random_scene
-
-```python
-tapirscan.write.random_scene(
-    width, height, codes, *, seed=0, channels=1, background=None, effects=None,
-    random=0.5, random_effects=None, decoys=0
-) -> RandomScene
-```
-
-Choose places, distortions and effects of a scene at random from a seed.
-
-The same arguments and writer library give the same scene in every language.
-[`RandomScene.render`](#randomscenerender) draws it.
-
-**Parameters**
-
-- `width` (`int`): As in [`scene`](#scene).
-- `height` (`int`): As in [`scene`](#scene).
-- `codes` ([`Sequence[RandomCode | Code]`](#randomcode)): The barcodes. One without `at` is placed where it overlaps no other, and
-  the open options of a [`RandomCode`](#randomcode) are drawn.
-- `seed` (`int`): The seed, up to 2**64 - 1.
-- `channels` (`Literal[1, 4]`): As in [`scene`](#scene).
-- `background` ([`SceneBackground`](#scenebackground) or `None`): As in [`scene`](#scene).
-- `effects` ([`Mapping[str, Draw | Glare]`](#draw) or `None`): Effects to use as given, or to draw from a range such as
-  `{"blur": (0.5, 2)}`.
-- `random` (`float`): How strong the drawn distortions of the codes are, 0 (none) to 1.
-- `random_effects` (`float` or `None`): How strong the drawn effects are, 0 (none) to 1. None means as
-  `random`.
-- `decoys` (`int`): As in [`scene`](#scene).
-
-**Returns** [`RandomScene`](#randomscene)
-
-**Raises**
-
-- [`WriteError`](#writeerror): As in [`scene`](#scene), or a code finds no place.
-
-```python
->>> codes = [RandomCode("EAN13", "400638133393"), RandomCode("QRCode", "hello")]
->>> for seed in range(3):
-...     drawn = random_scene(640, 480, codes, seed=seed)
-...     drawn.render().image.save(f"scene-{seed}.png")
-```
-
-### Code
-
-`class tapirscan.write.Code`
-
-One code placed exactly in a scene; unset distortions stay off.
-
-Nothing is drawn at random: [`scene`](#scene) renders what is given. Ranges are
-inclusive; [`scene`](#scene) raises [`WriteError`](#writeerror) for values outside them. For codes
-whose open options are drawn from a seed, see [`RandomCode`](#randomcode) and [`random_scene`](#random_scene).
-
-**Fields**
-
-- `format` ([`WriteFormat`](#writeformat) or [`BarcodeFormat`](API.md#barcodeformat)): Format to write.
-- `data` ([`Payload`](#payload)): Text (encoded as UTF-8) or bytes to encode.
-- `at` (`tuple[float, float]` or `None`): Centre of the label in pixels; [`scene`](#scene) needs it, [`random_scene`](#random_scene) places a
-  code without.
-- `seed` (`int` or `None`): Seed of this code's texture realisations (noise, grain, warp waves,
-  creases, damage marks, occluder shapes), 0 to 2**64 - 1. Unset: the scene seed
-  mixed with a key of the code's format and text (identical codes are numbered),
-  so adding or reordering codes never changes the others.
-- `module_size` (`float` or `None`): Smallest module size in pixels after distortion, above 0 to 1000 (default 3).
-- `rotate` (`float` or `None`): Clockwise rotation in degrees.
-- `tilt` (`tuple[float, float]` or `None`): Perspective yaw and pitch in degrees, each -85 to 85.
-- `distance` (`float` or `None`): Camera distance in label diagonals, 0.5-100 (default 2.5); less is stronger.
-- `curve` (`float` or `None`): 0-80: wrap around a bottle, in degrees the label's half width covers.
-- `warp` (`float` or `None`): 0-10: smooth paper warp amplitude in modules.
-- `crumple` (`float` or `None`): 0-5: crumpled paper, height scale of sharp folds in modules (typically 0.5-3).
-- `mirror` (`bool`, default `False`): Draw the code mirrored.
-- `invert` (`bool`, default `False`): Draw the code light on dark.
-- `foreground` (`str` or `None`): Ink color, `RRGGBB` or `RRGGBBAA` (alpha makes the ink translucent).
-- `background` (`str` or `None`): Label color (`RRGGBB` or `RRGGBBAA`), or `"transparent"` for bare ink.
-- `contrast` (`float` or `None`): 0-1: contrast between ink and label (default 1, the colors as given).
-- `print_growth` (`float` or `None`): -1 to 1: print gain (positive) or loss in modules.
-- `quiet_zone` ([`QuietZone`](#quietzone) or `None`): Quiet zone in modules, one whole number or `(left, right, top, bottom)`.
-- `bar_height` (`int` or `None`): Bar height in modules for linear codes, 1-65535.
-- `human_readable` (`bool`, default `False`): Print the human-readable text; distortions apply to it too.
-- `guard_bars` (`bool` or `None`): Longer guard bars on EAN and UPC codes; unset means on.
-- `asterisks` (`bool`, default `False`): Print Code 39 (and Code 32) text between its start and stop asterisks.
-- `damage` (`float` or `None`): Share (0-1) of the symbol area damaged; for `"cells"`, of cells flipped.
-- `damage_kind` ([`DamageKind`](#damagekind) or `None`): What the damage looks like; `"dropout"` gives thermal printhead streaks.
-- `damage_mix` (`tuple[float, float, float, float, float, float]` or `None`): Weights of the kinds of `"mixed"` damage, six numbers >= 0, not all zero:
-  scratches, scuffs, voids, blots, dropout, tears (default 3, 2, 2.6, 1.4, 0.7,
-  0.3; tears only appear with `damage` of 0.08 and more).
-- `occluders` ([`Sequence[Occluder]`](#occluder) or `None`): Exactly these occluders.
-- `halftone` (`float` or `None`): 0-10: halftone screen period in modules (0 = solid ink).
-- `halftone_angles` (`tuple[float, float, float, float]` or `None`): Screen angles in degrees of the black, cyan, magenta and yellow screens
-  (default 15, 75, 0, 45).
-- `screen` (`float` or `None`): 0-10: shown on a display, pixel pitch in modules (0 = printed).
-- `specular` ([`Specular`](#specular) or `None`): Glossy stripe; see [`Specular`](#specular).
-- `side_shade` (`float` or `None`): 0-1: how much the dark sides of a curved label are shaded (default 0.3).
-- `samples` (`int` or `None`): 1-8: samples per pixel and side for anti-aliasing (default 3).
-- `grain` (`float` or `None`): 0-1: paper grain, mottling and fibres of the label (needs a label).
-- `rough_edges` (`float` or `None`): 0-1: ragged ink edges, ink bleeding and breaking along the paper's fibres.
-- `fade` (`float` or `None`): 0-1: faded, uneven ink in soft patches and mottles.
-- `bottle` (`str`, [`Bottle`](#bottle) or `None`): Opaque bottle color `RRGGBB`, or a [`Bottle`](#bottle) with its proportions, drawn
-  around the label; needs a `curve` of at least 1.
-- `options` ([`SymbolOptions`](#symboloptions)): Encoder options ([`SymbolOptions`](#symboloptions)).
-
-### RandomCode
-
-`class tapirscan.write.RandomCode(Code)`
-
-A code whose open options [`random_scene`](#random_scene) draws from the seed.
-
-Fields left unset are drawn as `"auto"` at `random` strength (each is
-only used some of the time, see `docs/GENERATING_BARCODES.md`); a number
-pins an option and a `(lo, hi)` range draws from it. The drawn values come
-back as an exact [`Code`](#code) in [`RandomScene`](#randomscene); `rotate` is never drawn.
-
-**Fields**
-
-- `tilt` ([`tuple[Draw, Draw]`](#draw) or `None`): Yaw and pitch in degrees; auto: 70 % of the codes get -40 to 40 each.
-- `curve` ([`Draw`](#draw) or `None`): Auto: 30 % of the codes get 0 to 60.
-- `warp` ([`Draw`](#draw) or `None`): Auto: 30 %: 0 to 1.5.
-- `crumple` ([`Draw`](#draw) or `None`): Auto: 15 %: 0.3 to 2.
-- `contrast` ([`Draw`](#draw) or `None`): Auto: 50 %: 1 minus 0 to 0.6.
-- `print_growth` ([`Draw`](#draw) or `None`): Auto: 50 %: -0.25 to 0.25.
-- `damage` ([`Draw`](#draw) or `None`): Auto: 20 %: 0 to 0.06.
-- `specular` ([`RandomSpecular`](#randomspecular) or `None`): Auto: 30 % get a stripe of strength 0.3 to 0.9, position -0.6 to 0.6,
-  width 0.16 to 0.4; each field can be pinned or ranged.
-- `occluders` ([`Draw`](#draw), [`Sequence[Occluder]`](#occluder) or `None`): A list places exactly those occluders (nothing more is drawn); a number or
-  range of 0-20 draws that many (kind `occluder_kind`); auto draws one with 15 %.
-- `occluder_kind` ([`OccluderKind`](#occluderkind) or `None`): Kind of the drawn occluders; mixed when unset.
-- `occluder_size` (`float` or `None`): 0.1-5: size factor of the drawn occluders (default 1).
-- `off_canvas` (`float` or `None`): Share (0-1) of a randomly placed code's width and height allowed off canvas.
-- `random` (`float` or `None`): 0-1: strength of this code's auto draws (default: the scene's); 0 draws
-  nothing.
-
-### Scene
-
-`class tapirscan.write.Scene`
-
-A synthetic image and the codes in it.
-
-**Fields**
-
-- `image` ([`WrittenImage`](#writtenimage)): The picture, gray or RGBA; its alpha is real on a transparent background.
-- `codes` ([`tuple[CodeTruth, ...]`](#codetruth)): Ground truth of each code in the scene.
-- `decoys` (`tuple[tuple[tuple[float, float], ...], ...]`): Corners of each decoy patch: places where a reader should find nothing.
-
-### CodeTruth
-
-`class tapirscan.write.CodeTruth`
-
-The ground truth of one code in a scene.
-
-`corners` and `outline` bound the bars or modules at their nominal size; printed
-text and longer guard bars lie outside them. `margin`, `margin_p5`, `errors`,
-`contrast` and `visible` are measured on the finished image at the centre of every
-module.
-
-**Fields**
-
-- `format` ([`WriteFormat`](#writeformat)): Format of the code.
-- `text` (`str`): Text a scanner should return.
-- `printed` (`str`): Printed line, empty without `human_readable`.
-- `corners` (`tuple[tuple[float, float], ...]`): Symbol corners in output pixels: top-left, top-right, bottom-right,
-  bottom-left.
-- `outline` (`tuple[tuple[float, float], ...]`): 64 points in pixels, clockwise from the top-left corner and 16 per edge; they
-  follow curve, warp and crumple.
-- `covered` (`float`): Share (0-1) of the symbol under occluders that are at least half opaque. A linear
-  code can still have a clean scan line, and `errors` 0.
-- `module_size` (`float`): Smallest module size in pixels after distortion.
-- `element_px` (`float`): Smallest bar or cell in pixels after print growth and downsampling.
-- `mirrored` (`bool`): Whether the code was drawn mirrored.
-- `inverted` (`bool`): Whether the code was drawn light on dark.
-- `margin` (`float`): Readability margin of the weakest intact module: 1 clean, 0 on the threshold,
-  negative wrong, -1 when nothing is visible. Of a linear code, the best of five scan
-  lines.
-- `margin_p5` (`float`): 5th percentile of the readability margin.
-- `errors` (`float`): Share of module centres on the wrong side, damage and occlusion included.
-- `contrast` (`float`): Mean light minus mean dark level, in 8-bit levels.
-- `visible` (`float`): Share (0-1) of module centres on the canvas and facing the camera.
-
-### RandomScene
-
-`class tapirscan.write.RandomScene`
-
-An exact scene with everything that [`random_scene`](#random_scene) drew.
-
-[`render`](#randomscenerender), or [`scene`](#scene) with the same fields, gives the same image every time and in
-every language.
-
-**Fields**
-
-- `width` (`int`): Canvas width in pixels.
-- `height` (`int`): Canvas height in pixels.
-- `seed` (`int`): Seed the scene was drawn from.
-- `channels` (`Literal[1, 4]`): 1 (gray) or 4 (RGBA).
-- `codes` ([`tuple[Code, ...]`](#code)): Every code with all its drawn options as exact values.
-- `effects` ([`SceneEffects`](#sceneeffects)): The whole-image effects, the ones you gave and the drawn ones.
-- `background` ([`SceneBackground`](#scenebackground) or `None`): Scene background; None draws a plain white canvas.
-- `decoys` (`int`): Number of decoy patches, places where a reader should find nothing.
-
-#### RandomScene.render
-
-```python
-RandomScene.render() -> Scene
-```
-
-Draw the scene exactly as stored.
-
-**Returns** [`Scene`](#scene-1)
-
-## Distortions
-
-### SceneEffects
-
-`class tapirscan.write.SceneEffects(TypedDict)`
-
-Whole-image camera and print effects; 0 or absent means off.
-
-Ranges are inclusive; [`scene`](#scene) raises [`WriteError`](#writeerror) for values outside them.
-
-**Fields**
-
-- `gradient` (`float`): 0-1: uneven illumination, a linear brightness ramp that keeps the mean.
-- `gradient_angle` (`float`): Direction in degrees in which the gradient gets brighter: 0 towards the
-  right, 90 towards the bottom (default 0).
-- `vignette` (`float`): 0-1: darkening towards the corners.
-- `shadow` (`float`): 0-1: a soft-edged shadow across part of the image.
-- `shadow_angle` (`float`): Direction in degrees in which the shadow lies: 0 the right side is dark,
-  90 the bottom (default 0).
-- `shadow_offset` (`float`): -0.5 to 0.5: the shadow's edge from the canvas centre along
-  `shadow_angle`, as a share of the shorter side (default 0).
-- `shadow_softness` (`float`): 0.001-1: width of the shadow's edge as a share of the shorter side
-  (default 0.08).
-- `glare` ([`Glare`](#glare)): One bright spot; see [`Glare`](#glare).
-- `defocus` (`float`): 0-50: defocus blur radius in pixels.
-- `blur` (`float`): 0-50: Gaussian blur sigma in pixels.
-- `motion_blur` (`float`): 0-200: linear motion blur length in pixels.
-- `motion_angle` (`float`): Direction of the motion blur in degrees (any finite angle).
-- `downsample` (`float`): 0, or 1-16: resolution is divided by this factor and scaled back up.
-- `noise` (`float`): 0-255: Gaussian sensor noise sigma in 8-bit levels.
-- `shot_noise` (`float`): 0-100: signal-dependent noise sigma at full white in 8-bit levels.
-- `salt_pepper` (`float`): 0-1: share of pixels hit by impulse noise, one channel with a little spread.
-- `gamma` (`float`): 0 (off), or 0.1-10: gamma applied to the final tones (above 1 darkens).
-- `jpeg_quality` (`int`): 1-100, or 0 for none: JPEG-like block quantisation, 4:2:0 chroma on color.
-- `chromatic` (`float`): 0-50: red/blue shift in pixels at the corners (color scenes only).
-- `warmth` (`float`): -1 to 1: white balance warmth, red gains and blue loses 0.3 x warmth of its
-  level (negative: cool; color scenes only).
-- `tint` (`float`): -1 to 1: white balance tint, green gains 0.1 x tint of its level (negative:
-  magenta; color scenes only).
-
-### Glare
-
-`class tapirscan.write.Glare(TypedDict)`
-
-One bright spot; all fields are required.
-
-**Fields**
-
-- `strength` (`float`): 0-1: share of the way each pixel at the spot's centre goes to white.
-- `x` (`float`): 0-1: centre across the canvas width (0 left edge, 1 right edge).
-- `y` (`float`): 0-1: centre down the canvas height (0 top edge, 1 bottom edge).
-- `radius` (`float`): 0.01-1: radius where the spot has fallen to 1/e of its strength, as a
-  share of the canvas's shorter side.
-
-### Specular
-
-`class tapirscan.write.Specular(TypedDict)`
-
-A glossy stripe; all fields are required.
-
-**Fields**
-
-- `strength` (`float`): 0-1: how far the stripe washes ink out towards white.
-- `position` (`float`): -1 to 1: where it sits across the label, as a share of the half label
-  width from the middle (-1 left edge, 1 right edge). On a flat label it is a
-  straight band; on a curved label (`curve`) the same share of the surface
-  angle `curve`, so the stripe runs along the bottle that far round.
-- `width` (`float`): 0.01-2: half width where the stripe has fallen to 1/e, in the units of
-  `position`.
-
-### RandomSpecular
-
-`class tapirscan.write.RandomSpecular(TypedDict)`
-
-A glossy stripe whose fields are [`Draw`](#draw) values (`"auto"` when omitted).
-
-**Fields**
-
-- `strength` ([`Draw`](#draw)): Strength of the stripe; see [`Specular.strength`](#specular).
-- `position` ([`Draw`](#draw)): Position of the stripe; see [`Specular.position`](#specular).
-- `width` ([`Draw`](#draw)): Width of the stripe; see [`Specular.width`](#specular).
-
-### Occluder
-
-`class tapirscan.write.Occluder(TypedDict)`
-
-One thing in front of a code, placed exactly.
-
-**Fields**
-
-- `kind` ([`OccluderKind`](#occluderkind)): What covers the code.
-- `at` (`tuple[float, float]`): In shares of the symbol ((0, 0) its top left, (1, 1) its bottom right),
-  each -5 to 5: sticker, tape and dirt are centred there, a finger reaches in
-  from the nearest label edge with its tip there.
-- `size` (`float`, optional): 0.1-5: size factor on its usual size (default 1).
-
-### OccluderKind
-
-What covers a code.
-
-One of `"sticker"`, `"tape"`, `"finger"`, `"dirt"`.
-
-### DamageKind
-
-What print damage looks like.
-
-`"mixed"`, the default, is a worn label with rare tears, and `"cells"` flips single
-modules.
-
-One of `"mixed"`, `"scratches"`, `"scuffs"`, `"voids"`, `"blots"`, `"dropout"`,
-`"tears"`, `"cells"`.
-
-### Bottle
-
-`class tapirscan.write.Bottle(TypedDict)`
-
-An opaque bottle around a curved label; only `color` is required.
-
-**Fields**
-
-- `color` (`str`): Opaque body color `RRGGBB`.
-- `cap` (`str`, optional): Cap color (default `ebebe6`).
-- `top` (`float`, optional): 0-3: body above the label's top edge, in label heights (default 0.4).
-- `bottom` (`float`, optional): 0-5: body below the label's bottom edge, in label heights (default 1.05).
-- `shoulder` (`float`, optional): 0.05-3: length of the shoulder to the neck (default 0.7).
-- `neck` (`float`, optional): 0.1-0.95: neck radius as a share of the body's (default 0.375).
-- `neck_length` (`float`, optional): 0-3: length of the neck (default 0.6).
-- `cap_length` (`float`, optional): 0.05-2: length of the cap (default 0.35).
-
-### Draw
-
-An open option of a random scene: a number is used as it is; `"auto"` (the
-default) draws it at the code's strength from the option's usual range; a
-`(lo, hi)` pair draws uniformly from that range at any strength.
-
-Type: `float`, `Literal["auto"]` or `tuple[float, float]`.
-
-## Backgrounds
-
-### SceneBackground
-
-Scene background, as in JavaScript; colors are `RRGGBB` or `RRGGBBAA`
-(an alpha below `ff` needs `channels=4`).
-
-Type: [`SolidBackground`](#solidbackground), [`GradientBackground`](#gradientbackground), [`TextureBackground`](#texturebackground), [`ClutterBackground`](#clutterbackground), [`TransparentBackground`](#transparentbackground) or [`ImageBackground`](#imagebackground).
-
-### SolidBackground
-
-`class tapirscan.write.SolidBackground(TypedDict)`
-
-One color, `RRGGBB` or `RRGGBBAA`.
-
-**Fields**
-
-- `type` (`Literal["solid"]`): Discriminator; always "solid".
-- `color` (`str`): Color, `RRGGBB` or `RRGGBBAA`.
-
-### GradientBackground
-
-`class tapirscan.write.GradientBackground(_Gradient)`
-
-A linear blend. It needs the colors `from` and `to`, `RRGGBB` or `RRGGBBAA`.
-
-**Fields**
-
-- `type` (`Literal["gradient"]`): Discriminator; always "gradient".
-- `angle` (`float`, optional): Direction in degrees, 0 (default) towards the right and 90 to the bottom.
-
-### TextureBackground
-
-`class tapirscan.write.TextureBackground(TypedDict)`
-
-A color modulated by smooth noise; `amount` 0-1 is the depth.
-
-**Fields**
-
-- `type` (`Literal["texture"]`): Discriminator; always "texture".
-- `color` (`str`): Base color, `RRGGBB` or `RRGGBBAA`.
-- `amount` (`float`, optional): 0-1: depth of the noise modulation.
-
-### ClutterBackground
-
-`class tapirscan.write.ClutterBackground(TypedDict)`
-
-Random shapes and lines over a texture.
-
-**Fields**
-
-- `type` (`Literal["clutter"]`): Discriminator; always "clutter".
-
-### ImageBackground
-
-`class tapirscan.write.ImageBackground(TypedDict)`
-
-A caller-supplied image, scaled to cover the scene.
-
-**Fields**
-
-- `type` (`Literal["image"]`): Discriminator; always "image".
-- `image` ([`ImageInput`](API.md#imageinput)): A path, a file, a Pillow image or an array, as for [`tapirscan.scan`](API.md#scan).
-
-### TransparentBackground
-
-`class tapirscan.write.TransparentBackground(TypedDict)`
-
-No background, only a real alpha channel; the scene needs `channels=4`.
-
-**Fields**
-
-- `type` (`Literal["transparent"]`): Discriminator; always "transparent".
-
 ## Checks and errors
 
 ### VerifyResult
@@ -1058,6 +597,467 @@ The cause of a [`WriteError`](#writeerror).
 
 One of `"invalid_data"`, `"data_too_long"`, `"invalid_option"`, `"unsupported"`,
 `"internal"`.
+
+## Test scenes
+
+### scene
+
+```python
+tapirscan.write.scenes.scene(
+    width, height, codes, *, seed=0, channels=1, background=None, effects=None, decoys=0
+) -> Scene
+```
+
+Draw barcodes exactly as given, with the distortions of a photo.
+
+Nothing is drawn at random: the same arguments give the same image with the same
+writer library. [`random_scene`](#random_scene) draws the open options from a seed instead.
+
+**Parameters**
+
+- `width` (`int`): Width of the image in pixels.
+- `height` (`int`): Height of the image in pixels.
+- `codes` ([`Sequence[Code]`](#code)): The barcodes, each with its place `at`.
+- `seed` (`int`): Seed of the textures (noise, grain, warp waves, creases), up to 2**64 - 1.
+- `channels` (`Literal[1, 4]`): 1 for a gray image, also if there are colors, or 4 for RGBA, which a
+  transparent background or color needs.
+- `background` ([`SceneBackground`](#scenebackground) or `None`): Such as `{"type": "solid", "color": "f4f1ea"}` or, to draw on a
+  photo, `{"type": "image", "image": photo}`. None means white.
+- `effects` ([`SceneEffects`](#sceneeffects) or `None`): Effects on the whole image, such as `{"blur": 1.2, "noise": 6}`.
+- `decoys` (`int`): Up to this many patches (0-255) that look like barcodes but are none, as
+  many as find room away from the codes.
+
+**Returns** [`Scene`](#scene-1)
+
+**Raises**
+
+- [`WriteError`](#writeerror): A code can't be encoded, or a value is unknown or out of range.
+
+```python
+>>> code = Code("QRCode", "hello", at=(320, 240), module_size=5, tilt=(20, 0))
+>>> photo = scene(640, 480, [code], effects={"blur": 1.2, "noise": 6})
+>>> photo.image.save("scene.png")
+>>> photo.codes[0].text
+'hello'
+```
+
+### random_scene
+
+```python
+tapirscan.write.scenes.random_scene(
+    width, height, codes, *, seed=0, channels=1, background=None, effects=None,
+    random=0.5, random_effects=None, decoys=0
+) -> RandomScene
+```
+
+Choose places, distortions and effects of a scene at random from a seed.
+
+The same arguments and writer library give the same scene in every language.
+[`RandomScene.render`](#randomscenerender) draws it.
+
+**Parameters**
+
+- `width` (`int`): As in [`scene`](#scene).
+- `height` (`int`): As in [`scene`](#scene).
+- `codes` ([`Sequence[RandomCode | Code]`](#randomcode)): The barcodes. One without `at` is placed where it overlaps no other, and
+  the open options of a [`RandomCode`](#randomcode) are drawn.
+- `seed` (`int`): The seed, up to 2**64 - 1.
+- `channels` (`Literal[1, 4]`): As in [`scene`](#scene).
+- `background` ([`SceneBackground`](#scenebackground) or `None`): As in [`scene`](#scene).
+- `effects` ([`Mapping[str, Draw | Glare]`](#draw) or `None`): Effects to use as given, or to draw from a range such as
+  `{"blur": (0.5, 2)}`.
+- `random` (`float`): How strong the drawn distortions of the codes are, 0 (none) to 1.
+- `random_effects` (`float` or `None`): How strong the drawn effects are, 0 (none) to 1. None means as
+  `random`.
+- `decoys` (`int`): As in [`scene`](#scene).
+
+**Returns** [`RandomScene`](#randomscene)
+
+**Raises**
+
+- [`WriteError`](#writeerror): As in [`scene`](#scene), or a code finds no place.
+
+```python
+>>> codes = [RandomCode("EAN13", "400638133393"), RandomCode("QRCode", "hello")]
+>>> for seed in range(3):
+...     drawn = random_scene(640, 480, codes, seed=seed)
+...     drawn.render().image.save(f"scene-{seed}.png")
+```
+
+### Code
+
+`class tapirscan.write.scenes.Code`
+
+One code placed exactly in a scene; unset distortions stay off.
+
+Nothing is drawn at random: [`scene`](#scene) renders what is given. Ranges are
+inclusive; [`scene`](#scene) raises [`WriteError`](#writeerror) for values outside them. For codes
+whose open options are drawn from a seed, see [`RandomCode`](#randomcode) and [`random_scene`](#random_scene).
+
+**Fields**
+
+- `format` ([`WriteFormat`](#writeformat) or [`BarcodeFormat`](API.md#barcodeformat)): Format to write.
+- `data` ([`Payload`](#payload)): Text (encoded as UTF-8) or bytes to encode.
+- `at` (`tuple[float, float]` or `None`): Centre of the label in pixels; [`scene`](#scene) needs it, [`random_scene`](#random_scene) places a
+  code without.
+- `seed` (`int` or `None`): Seed of this code's texture realisations (noise, grain, warp waves,
+  creases, damage marks, occluder shapes), 0 to 2**64 - 1. Unset: the scene seed
+  mixed with a key of the code's format and text (identical codes are numbered),
+  so adding or reordering codes never changes the others.
+- `module_size` (`float` or `None`): Smallest module size in pixels after distortion, above 0 to 1000 (default 3).
+- `rotate` (`float` or `None`): Clockwise rotation in degrees.
+- `tilt` (`tuple[float, float]` or `None`): Perspective yaw and pitch in degrees, each -85 to 85.
+- `distance` (`float` or `None`): Camera distance in label diagonals, 0.5-100 (default 2.5); less is stronger.
+- `curve` (`float` or `None`): 0-80: wrap around a bottle, in degrees the label's half width covers.
+- `warp` (`float` or `None`): 0-10: smooth paper warp amplitude in modules.
+- `crumple` (`float` or `None`): 0-5: crumpled paper, height scale of sharp folds in modules (typically 0.5-3).
+- `mirror` (`bool`, default `False`): Draw the code mirrored.
+- `invert` (`bool`, default `False`): Draw the code light on dark.
+- `foreground` (`str` or `None`): Ink color, `RRGGBB` or `RRGGBBAA` (alpha makes the ink translucent).
+- `background` (`str` or `None`): Label color (`RRGGBB` or `RRGGBBAA`), or `"transparent"` for bare ink.
+- `contrast` (`float` or `None`): 0-1: contrast between ink and label (default 1, the colors as given).
+- `print_growth` (`float` or `None`): -1 to 1: print gain (positive) or loss in modules.
+- `quiet_zone` ([`QuietZone`](#quietzone) or `None`): Quiet zone in modules, one whole number or `(left, right, top, bottom)`.
+- `bar_height` (`int` or `None`): Bar height in modules for linear codes, 1-65535.
+- `human_readable` (`bool`, default `False`): Print the human-readable text; distortions apply to it too.
+- `guard_bars` (`bool` or `None`): Longer guard bars on EAN and UPC codes; unset means on.
+- `asterisks` (`bool`, default `False`): Print Code 39 (and Code 32) text between its start and stop asterisks.
+- `damage` (`float` or `None`): Share (0-1) of the symbol area damaged; for `"cells"`, of cells flipped.
+- `damage_kind` ([`DamageKind`](#damagekind) or `None`): What the damage looks like; `"dropout"` gives thermal printhead streaks.
+- `damage_mix` (`tuple[float, float, float, float, float, float]` or `None`): Weights of the kinds of `"mixed"` damage, six numbers >= 0, not all zero:
+  scratches, scuffs, voids, blots, dropout, tears (default 3, 2, 2.6, 1.4, 0.7,
+  0.3; tears only appear with `damage` of 0.08 and more).
+- `occluders` ([`Sequence[Occluder]`](#occluder) or `None`): Exactly these occluders.
+- `halftone` (`float` or `None`): 0-10: halftone screen period in modules (0 = solid ink).
+- `halftone_angles` (`tuple[float, float, float, float]` or `None`): Screen angles in degrees of the black, cyan, magenta and yellow screens
+  (default 15, 75, 0, 45).
+- `screen` (`float` or `None`): 0-10: shown on a display, pixel pitch in modules (0 = printed).
+- `specular` ([`Specular`](#specular) or `None`): Glossy stripe; see [`Specular`](#specular).
+- `side_shade` (`float` or `None`): 0-1: how much the dark sides of a curved label are shaded (default 0.3).
+- `samples` (`int` or `None`): 1-8: samples per pixel and side for anti-aliasing (default 3).
+- `grain` (`float` or `None`): 0-1: paper grain, mottling and fibres of the label (needs a label).
+- `rough_edges` (`float` or `None`): 0-1: ragged ink edges, ink bleeding and breaking along the paper's fibres.
+- `fade` (`float` or `None`): 0-1: faded, uneven ink in soft patches and mottles.
+- `bottle` (`str`, [`Bottle`](#bottle) or `None`): Opaque bottle color `RRGGBB`, or a [`Bottle`](#bottle) with its proportions, drawn
+  around the label; needs a `curve` of at least 1.
+- `options` ([`SymbolOptions`](#symboloptions)): Encoder options ([`SymbolOptions`](#symboloptions)).
+
+### RandomCode
+
+`class tapirscan.write.scenes.RandomCode(Code)`
+
+A code whose open options [`random_scene`](#random_scene) draws from the seed.
+
+Fields left unset are drawn as `"auto"` at `random` strength (each is
+only used some of the time, see `docs/GENERATING_BARCODES.md`); a number
+pins an option and a `(lo, hi)` range draws from it. The drawn values come
+back as an exact [`Code`](#code) in [`RandomScene`](#randomscene); `rotate` is never drawn.
+
+**Fields**
+
+- `tilt` ([`tuple[Draw, Draw]`](#draw) or `None`): Yaw and pitch in degrees; auto: 70 % of the codes get -40 to 40 each.
+- `curve` ([`Draw`](#draw) or `None`): Auto: 30 % of the codes get 0 to 60.
+- `warp` ([`Draw`](#draw) or `None`): Auto: 30 %: 0 to 1.5.
+- `crumple` ([`Draw`](#draw) or `None`): Auto: 15 %: 0.3 to 2.
+- `contrast` ([`Draw`](#draw) or `None`): Auto: 50 %: 1 minus 0 to 0.6.
+- `print_growth` ([`Draw`](#draw) or `None`): Auto: 50 %: -0.25 to 0.25.
+- `damage` ([`Draw`](#draw) or `None`): Auto: 20 %: 0 to 0.06.
+- `specular` ([`RandomSpecular`](#randomspecular) or `None`): Auto: 30 % get a stripe of strength 0.3 to 0.9, position -0.6 to 0.6,
+  width 0.16 to 0.4; each field can be pinned or ranged.
+- `occluders` ([`Draw`](#draw), [`Sequence[Occluder]`](#occluder) or `None`): A list places exactly those occluders (nothing more is drawn); a number or
+  range of 0-20 draws that many (kind `occluder_kind`); auto draws one with 15 %.
+- `occluder_kind` ([`OccluderKind`](#occluderkind) or `None`): Kind of the drawn occluders; mixed when unset.
+- `occluder_size` (`float` or `None`): 0.1-5: size factor of the drawn occluders (default 1).
+- `off_canvas` (`float` or `None`): Share (0-1) of a randomly placed code's width and height allowed off canvas.
+- `random` (`float` or `None`): 0-1: strength of this code's auto draws (default: the scene's); 0 draws
+  nothing.
+
+### Scene
+
+`class tapirscan.write.scenes.Scene`
+
+A synthetic image and the codes in it.
+
+**Fields**
+
+- `image` ([`WrittenImage`](#writtenimage)): The picture, gray or RGBA; its alpha is real on a transparent background.
+- `codes` ([`tuple[CodeTruth, ...]`](#codetruth)): Ground truth of each code in the scene.
+- `decoys` (`tuple[tuple[tuple[float, float], ...], ...]`): Corners of each decoy patch: places where a reader should find nothing.
+
+### CodeTruth
+
+`class tapirscan.write.scenes.CodeTruth`
+
+The ground truth of one code in a scene.
+
+`corners` and `outline` bound the bars or modules at their nominal size; printed
+text and longer guard bars lie outside them. `margin`, `margin_p5`, `errors`,
+`contrast` and `visible` are measured on the finished image at the centre of every
+module.
+
+**Fields**
+
+- `format` ([`WriteFormat`](#writeformat)): Format of the code.
+- `text` (`str`): Text a scanner should return.
+- `printed` (`str`): Printed line, empty without `human_readable`.
+- `corners` (`tuple[tuple[float, float], ...]`): Symbol corners in output pixels: top-left, top-right, bottom-right,
+  bottom-left.
+- `outline` (`tuple[tuple[float, float], ...]`): 64 points in pixels, clockwise from the top-left corner and 16 per edge; they
+  follow curve, warp and crumple.
+- `covered` (`float`): Share (0-1) of the symbol under occluders that are at least half opaque. A linear
+  code can still have a clean scan line, and `errors` 0.
+- `module_size` (`float`): Smallest module size in pixels after distortion.
+- `element_px` (`float`): Smallest bar or cell in pixels after print growth and downsampling.
+- `mirrored` (`bool`): Whether the code was drawn mirrored.
+- `inverted` (`bool`): Whether the code was drawn light on dark.
+- `margin` (`float`): Readability margin of the weakest intact module: 1 clean, 0 on the threshold,
+  negative wrong, -1 when nothing is visible. Of a linear code, the best of five scan
+  lines.
+- `margin_p5` (`float`): 5th percentile of the readability margin.
+- `errors` (`float`): Share of module centres on the wrong side, damage and occlusion included.
+- `contrast` (`float`): Mean light minus mean dark level, in 8-bit levels.
+- `visible` (`float`): Share (0-1) of module centres on the canvas and facing the camera.
+
+### RandomScene
+
+`class tapirscan.write.scenes.RandomScene`
+
+An exact scene with everything that [`random_scene`](#random_scene) drew.
+
+[`render`](#randomscenerender), or [`scene`](#scene) with the same fields, gives the same image every time and in
+every language.
+
+**Fields**
+
+- `width` (`int`): Canvas width in pixels.
+- `height` (`int`): Canvas height in pixels.
+- `seed` (`int`): Seed the scene was drawn from.
+- `channels` (`Literal[1, 4]`): 1 (gray) or 4 (RGBA).
+- `codes` ([`tuple[Code, ...]`](#code)): Every code with all its drawn options as exact values.
+- `effects` ([`SceneEffects`](#sceneeffects)): The whole-image effects, the ones you gave and the drawn ones.
+- `background` ([`SceneBackground`](#scenebackground) or `None`): Scene background; None draws a plain white canvas.
+- `decoys` (`int`): Number of decoy patches, places where a reader should find nothing.
+
+#### RandomScene.render
+
+```python
+RandomScene.render() -> Scene
+```
+
+Draw the scene exactly as stored.
+
+**Returns** [`Scene`](#scene-1)
+
+## Distortions
+
+### SceneEffects
+
+`class tapirscan.write.scenes.SceneEffects(TypedDict)`
+
+Whole-image camera and print effects; 0 or absent means off.
+
+Ranges are inclusive; [`scene`](#scene) raises [`WriteError`](#writeerror) for values outside them.
+
+**Fields**
+
+- `gradient` (`float`): 0-1: uneven illumination, a linear brightness ramp that keeps the mean.
+- `gradient_angle` (`float`): Direction in degrees in which the gradient gets brighter: 0 towards the
+  right, 90 towards the bottom (default 0).
+- `vignette` (`float`): 0-1: darkening towards the corners.
+- `shadow` (`float`): 0-1: a soft-edged shadow across part of the image.
+- `shadow_angle` (`float`): Direction in degrees in which the shadow lies: 0 the right side is dark,
+  90 the bottom (default 0).
+- `shadow_offset` (`float`): -0.5 to 0.5: the shadow's edge from the canvas centre along
+  `shadow_angle`, as a share of the shorter side (default 0).
+- `shadow_softness` (`float`): 0.001-1: width of the shadow's edge as a share of the shorter side
+  (default 0.08).
+- `glare` ([`Glare`](#glare)): One bright spot; see [`Glare`](#glare).
+- `defocus` (`float`): 0-50: defocus blur radius in pixels.
+- `blur` (`float`): 0-50: Gaussian blur sigma in pixels.
+- `motion_blur` (`float`): 0-200: linear motion blur length in pixels.
+- `motion_angle` (`float`): Direction of the motion blur in degrees (any finite angle).
+- `downsample` (`float`): 0, or 1-16: resolution is divided by this factor and scaled back up.
+- `noise` (`float`): 0-255: Gaussian sensor noise sigma in 8-bit levels.
+- `shot_noise` (`float`): 0-100: signal-dependent noise sigma at full white in 8-bit levels.
+- `salt_pepper` (`float`): 0-1: share of pixels hit by impulse noise, one channel with a little spread.
+- `gamma` (`float`): 0 (off), or 0.1-10: gamma applied to the final tones (above 1 darkens).
+- `jpeg_quality` (`int`): 1-100, or 0 for none: JPEG-like block quantisation, 4:2:0 chroma on color.
+- `chromatic` (`float`): 0-50: red/blue shift in pixels at the corners (color scenes only).
+- `warmth` (`float`): -1 to 1: white balance warmth, red gains and blue loses 0.3 x warmth of its
+  level (negative: cool; color scenes only).
+- `tint` (`float`): -1 to 1: white balance tint, green gains 0.1 x tint of its level (negative:
+  magenta; color scenes only).
+
+### Glare
+
+`class tapirscan.write.scenes.Glare(TypedDict)`
+
+One bright spot; all fields are required.
+
+**Fields**
+
+- `strength` (`float`): 0-1: share of the way each pixel at the spot's centre goes to white.
+- `x` (`float`): 0-1: centre across the canvas width (0 left edge, 1 right edge).
+- `y` (`float`): 0-1: centre down the canvas height (0 top edge, 1 bottom edge).
+- `radius` (`float`): 0.01-1: radius where the spot has fallen to 1/e of its strength, as a
+  share of the canvas's shorter side.
+
+### Specular
+
+`class tapirscan.write.scenes.Specular(TypedDict)`
+
+A glossy stripe; all fields are required.
+
+**Fields**
+
+- `strength` (`float`): 0-1: how far the stripe washes ink out towards white.
+- `position` (`float`): -1 to 1: where it sits across the label, as a share of the half label
+  width from the middle (-1 left edge, 1 right edge). On a flat label it is a
+  straight band; on a curved label (`curve`) the same share of the surface
+  angle `curve`, so the stripe runs along the bottle that far round.
+- `width` (`float`): 0.01-2: half width where the stripe has fallen to 1/e, in the units of
+  `position`.
+
+### RandomSpecular
+
+`class tapirscan.write.scenes.RandomSpecular(TypedDict)`
+
+A glossy stripe whose fields are [`Draw`](#draw) values (`"auto"` when omitted).
+
+**Fields**
+
+- `strength` ([`Draw`](#draw)): Strength of the stripe; see [`Specular.strength`](#specular).
+- `position` ([`Draw`](#draw)): Position of the stripe; see [`Specular.position`](#specular).
+- `width` ([`Draw`](#draw)): Width of the stripe; see [`Specular.width`](#specular).
+
+### Occluder
+
+`class tapirscan.write.scenes.Occluder(TypedDict)`
+
+One thing in front of a code, placed exactly.
+
+**Fields**
+
+- `kind` ([`OccluderKind`](#occluderkind)): What covers the code.
+- `at` (`tuple[float, float]`): In shares of the symbol ((0, 0) its top left, (1, 1) its bottom right),
+  each -5 to 5: sticker, tape and dirt are centred there, a finger reaches in
+  from the nearest label edge with its tip there.
+- `size` (`float`, optional): 0.1-5: size factor on its usual size (default 1).
+
+### OccluderKind
+
+What covers a code.
+
+One of `"sticker"`, `"tape"`, `"finger"`, `"dirt"`.
+
+### DamageKind
+
+What print damage looks like.
+
+`"mixed"`, the default, is a worn label with rare tears, and `"cells"` flips single
+modules.
+
+One of `"mixed"`, `"scratches"`, `"scuffs"`, `"voids"`, `"blots"`, `"dropout"`,
+`"tears"`, `"cells"`.
+
+### Bottle
+
+`class tapirscan.write.scenes.Bottle(TypedDict)`
+
+An opaque bottle around a curved label; only `color` is required.
+
+**Fields**
+
+- `color` (`str`): Opaque body color `RRGGBB`.
+- `cap` (`str`, optional): Cap color (default `ebebe6`).
+- `top` (`float`, optional): 0-3: body above the label's top edge, in label heights (default 0.4).
+- `bottom` (`float`, optional): 0-5: body below the label's bottom edge, in label heights (default 1.05).
+- `shoulder` (`float`, optional): 0.05-3: length of the shoulder to the neck (default 0.7).
+- `neck` (`float`, optional): 0.1-0.95: neck radius as a share of the body's (default 0.375).
+- `neck_length` (`float`, optional): 0-3: length of the neck (default 0.6).
+- `cap_length` (`float`, optional): 0.05-2: length of the cap (default 0.35).
+
+### Draw
+
+An open option of a random scene: a number is used as it is; `"auto"` (the
+default) draws it at the code's strength from the option's usual range; a
+`(lo, hi)` pair draws uniformly from that range at any strength.
+
+Type: `float`, `Literal["auto"]` or `tuple[float, float]`.
+
+## Backgrounds
+
+### SceneBackground
+
+Scene background, as in JavaScript; colors are `RRGGBB` or `RRGGBBAA`
+(an alpha below `ff` needs `channels=4`).
+
+Type: [`SolidBackground`](#solidbackground), [`GradientBackground`](#gradientbackground), [`TextureBackground`](#texturebackground), [`ClutterBackground`](#clutterbackground), [`TransparentBackground`](#transparentbackground) or [`ImageBackground`](#imagebackground).
+
+### SolidBackground
+
+`class tapirscan.write.scenes.SolidBackground(TypedDict)`
+
+One color, `RRGGBB` or `RRGGBBAA`.
+
+**Fields**
+
+- `type` (`Literal["solid"]`): Discriminator; always "solid".
+- `color` (`str`): Color, `RRGGBB` or `RRGGBBAA`.
+
+### GradientBackground
+
+`class tapirscan.write.scenes.GradientBackground(_Gradient)`
+
+A linear blend. It needs the colors `from` and `to`, `RRGGBB` or `RRGGBBAA`.
+
+**Fields**
+
+- `type` (`Literal["gradient"]`): Discriminator; always "gradient".
+- `angle` (`float`, optional): Direction in degrees, 0 (default) towards the right and 90 to the bottom.
+
+### TextureBackground
+
+`class tapirscan.write.scenes.TextureBackground(TypedDict)`
+
+A color modulated by smooth noise; `amount` 0-1 is the depth.
+
+**Fields**
+
+- `type` (`Literal["texture"]`): Discriminator; always "texture".
+- `color` (`str`): Base color, `RRGGBB` or `RRGGBBAA`.
+- `amount` (`float`, optional): 0-1: depth of the noise modulation.
+
+### ClutterBackground
+
+`class tapirscan.write.scenes.ClutterBackground(TypedDict)`
+
+Random shapes and lines over a texture.
+
+**Fields**
+
+- `type` (`Literal["clutter"]`): Discriminator; always "clutter".
+
+### ImageBackground
+
+`class tapirscan.write.scenes.ImageBackground(TypedDict)`
+
+A caller-supplied image, scaled to cover the scene.
+
+**Fields**
+
+- `type` (`Literal["image"]`): Discriminator; always "image".
+- `image` ([`ImageInput`](API.md#imageinput)): A path, a file, a Pillow image or an array, as for [`tapirscan.scan`](API.md#scan).
+
+### TransparentBackground
+
+`class tapirscan.write.scenes.TransparentBackground(TypedDict)`
+
+No background, only a real alpha channel; the scene needs `channels=4`.
+
+**Fields**
+
+- `type` (`Literal["transparent"]`): Discriminator; always "transparent".
 
 ## Texts for QR codes
 

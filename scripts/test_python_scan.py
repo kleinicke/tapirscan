@@ -218,7 +218,7 @@ class Results(unittest.TestCase):
 
     def test_type_hints(self) -> None:
         """The types of the fields resolve at runtime, as Pydantic needs."""
-        for module in (tapirscan, write):
+        for module in (tapirscan, write, write.scenes):
             for name in module.__all__:
                 value = getattr(module, name)
                 if not isinstance(value, type):

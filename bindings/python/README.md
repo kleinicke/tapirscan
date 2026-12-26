@@ -364,7 +364,7 @@ write.image("QRCode", login).save("wifi.png")
 and text of each, to test readers:
 
 ```python
-from tapirscan.write import Code, scene
+from tapirscan.write.scenes import Code, scene
 
 sample = scene(
     1280,
@@ -385,7 +385,7 @@ for truth in sample.codes:
 returns the exact scene:
 
 ```python
-from tapirscan.write import RandomCode, random_scene
+from tapirscan.write.scenes import RandomCode, random_scene
 
 exact = random_scene(1280, 720, [RandomCode("QRCode", "hello", curve=(10, 30))], seed=7)
 sample = exact.render()

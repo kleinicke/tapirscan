@@ -54,10 +54,10 @@ Generating barcodes has [its own reference](API_WRITE.md).
         """# Python API reference: generating barcodes
 
 ```python
-from tapirscan.write import image, svg
+from tapirscan import write
 
-image("EAN13", "400638133393", module_size=3).save("label.png")
-page = svg("QRCode", "https://example.com")
+write.image("EAN13", "400638133393", module_size=3).save("label.png")
+page = write.svg("QRCode", "https://example.com")
 ```
 
 `tapirscan.write` needs nothing but the installed package. The guide
@@ -70,6 +70,10 @@ examples; reading barcodes has [its own reference](API.md).
                 "Options": "RenderOptions SymbolOptions Padding QuietZone Logo Variant "
                 "ModuleShape EyeShape",
                 "Formats": "WRITE_FORMATS WriteFormat Payload",
+                "Checks and errors": "VerifyResult VerifyContrast VerifyFailure "
+                "WriteError WriteErrorCode",
+            },
+            "tapirscan.write.scenes": {
                 "Test scenes": "scene random_scene Code RandomCode Scene CodeTruth "
                 "RandomScene",
                 "Distortions": "SceneEffects Glare Specular RandomSpecular Occluder "
@@ -77,8 +81,6 @@ examples; reading barcodes has [its own reference](API.md).
                 "Backgrounds": "SceneBackground SolidBackground GradientBackground "
                 "TextureBackground ClutterBackground ImageBackground "
                 "TransparentBackground",
-                "Checks and errors": "VerifyResult VerifyContrast VerifyFailure "
-                "WriteError WriteErrorCode",
             },
             "tapirscan.write.payload": {
                 "Texts for QR codes": "url wifi vcard mecard mailto matmsg tel sms geo "

@@ -20,13 +20,13 @@ from typing import Any, Literal
 
 import tapirscan
 from tapirscan import write
-from tapirscan.write import _FIXED_BY_VERIFY, _known
+from tapirscan.write import _FIXED_BY_VERIFY, _known, scenes
 
 MAX_IMAGE_BYTES = 64 * 1024 * 1024
 MAX_PIXELS = 64_000_000
 MIN_SIDE, MAX_SIDE, MAX_CODES = 16, 8192, 64
 
-# Whole-image effects per preset; see `tapirscan.write.SceneEffects`.
+# Whole-image effects per preset; see `tapirscan.write.scenes.SceneEffects`.
 SCENE_PRESETS: dict[str, dict[str, Any]] = {
     "clean": {},
     "mild": {"blur": 0.8, "noise": 4, "gradient": 0.2, "jpeg_quality": 85},
@@ -299,11 +299,11 @@ def build_server(  # noqa: C901, PLR0915
             if not {"format", "data"} <= spec.keys():
                 msg = f"Each code needs format and data, not only {sorted(spec)}."
                 raise ValueError(msg)
-            _known(spec, frozenset(f.name for f in fields(write.Code)), "code option")
+            _known(spec, frozenset(f.name for f in fields(scenes.Code)), "code option")
             fmt, data = spec.pop("format"), spec.pop("data")
             at = spec.pop("at", None)
-            specs.append(write.Code(fmt, data, at=tuple(at) if at else None, **spec))
-        scene = write.random_scene(
+            specs.append(scenes.Code(fmt, data, at=tuple(at) if at else None, **spec))
+        scene = scenes.random_scene(
             width,
             height,
             specs,

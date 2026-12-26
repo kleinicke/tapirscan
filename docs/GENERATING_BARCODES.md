@@ -372,12 +372,12 @@ QR Code only (Micro QR, rMQR and every other format reject these options with
 `height`, padding and fractional module sizes. Default values give the plain
 code, byte for byte.
 
-| Option (JS / Python)           | Values                                                      | Effect                                                                                                    |
-| ------------------------------ | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `moduleShape` / `module_shape` | `"square"` (default), `"rounded"`, `"dots"`                 | shape of the data modules                                                                                 |
-| `eyeShape` / `eye_shape`       | `"square"` (default), `"rounded"`, `"circle"`               | shape of the finder and alignment patterns; `"square"` is the only shape every reader handles (see below) |
-| `eyeColor` / `eye_color`       | hex `RRGGBB` or `RRGGBBAA`, default the foreground          | color of the finder patterns                                                                              |
-| `logo`                         | `{ image, size?, margin?, round? }` / a picture or `Logo`   | a picture in the middle; the modules under it are left out                                                |
+| Option (JS / Python)           | Values                                                    | Effect                                                                                                    |
+| ------------------------------ | --------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `moduleShape` / `module_shape` | `"square"` (default), `"rounded"`, `"dots"`               | shape of the data modules                                                                                 |
+| `eyeShape` / `eye_shape`       | `"square"` (default), `"rounded"`, `"circle"`             | shape of the finder and alignment patterns; `"square"` is the only shape every reader handles (see below) |
+| `eyeColor` / `eye_color`       | hex `RRGGBB` or `RRGGBBAA`, default the foreground        | color of the finder patterns                                                                              |
+| `logo`                         | `{ image, size?, margin?, round? }` / a picture or `Logo` | a picture in the middle; the modules under it are left out                                                |
 
 ```js
 const logo = { image: { width: 64, height: 64, data: rgba }, size: 0.18, round: true };
@@ -757,7 +757,7 @@ const { image, codes } = writer.scene({
 ```
 
 ```python
-from tapirscan.write import Code, scene
+from tapirscan.write.scenes import Code, scene
 
 sample = scene(
     1920,
@@ -822,7 +822,7 @@ const { image, codes } = writer.scene(exact);
 ```
 
 ```python
-from tapirscan.write import RandomCode, random_scene
+from tapirscan.write.scenes import RandomCode, random_scene
 
 exact = random_scene(
     1920,
@@ -893,7 +893,7 @@ ctx.putImageData(toImageData(image), 0, 0);
 
 ```python
 from PIL import Image
-from tapirscan.write import Code, scene
+from tapirscan.write.scenes import Code, scene
 
 photo = Image.open("shelf.jpg")  # or a uint8 NumPy array
 out = scene(

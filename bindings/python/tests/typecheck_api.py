@@ -16,16 +16,18 @@ from tapirscan import (
     ScanResult,
 )
 from tapirscan.write import (
-    Code,
-    CodeTruth,
     Logo,
-    RandomCode,
-    RandomScene,
     VerifyResult,
     WrittenImage,
-    random_scene,
     svg,
     verify,
+)
+from tapirscan.write.scenes import (
+    Code,
+    CodeTruth,
+    RandomCode,
+    RandomScene,
+    random_scene,
 )
 from typing_extensions import assert_type
 

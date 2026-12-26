@@ -28,23 +28,25 @@ sys.path.insert(
 import tapirscan
 from tapirscan import FormatName, ImageInput, PixelImage, _library
 from tapirscan.write import (
-    Code,
-    CodeTruth,
-    ImageBackground,
     Logo,
-    RandomCode,
-    Scene,
-    SceneEffects,
     SymbolOptions,
     WriteError,
     WrittenImage,
     encode,
     image,
     payload,
-    random_scene,
-    scene,
     svg,
     verify,
+)
+from tapirscan.write.scenes import (
+    Code,
+    CodeTruth,
+    ImageBackground,
+    RandomCode,
+    Scene,
+    SceneEffects,
+    random_scene,
+    scene,
 )
 
 HAS_READER = any(_library.directory.glob("*tapirscan.*"))
