@@ -1,15 +1,15 @@
 //! Ordered, bounded recovery of linear symbols inside localized source regions.
 use super::{
-    BOXED_LINEAR, Found, SHORT_RETAIL, averaged_pixels, is_label_sheet_sized, is_large_frame,
-    is_linear_read, requested,
+    BOXED_LINEAR, Found, SHORT_RETAIL, averaged_pixels, is_label_sheet_sized, is_linear_read,
+    requested,
 };
 use crate::Format;
+use crate::multiformat::fast_profile;
 use crate::multiformat::formats::{
     CODABAR, CODE11, DATALOGIC25, IATA25, INDUSTRIAL25, ITF, LINEAR_MASK, MATRIX25, MSI_PLESSEY,
     PHARMACODE, RETAIL_MASK, UPCE,
 };
 use crate::multiformat::numeric::{f64_f32, f64_usize, usize_f64};
-use crate::multiformat::{fast_profile, stripes};
 use crate::scanner::geometry::{distance, overlap_quads};
 use crate::scanner::pipeline::Voted;
 use crate::scanner::read::Read;
@@ -383,7 +383,7 @@ impl Scanner {
             // DataBar Expanded gained most (Low reads them best).
             let oriented_mask = mask & BOXED_LINEAR;
             let boxes_here;
-            let (boxes, (mut found, mut pending)) = if let Some(retail) = retail {
+            let (boxes, (mut found, pending)) = if let Some(retail) = retail {
                 (&retail.boxes, retail.linear.clone())
             } else {
                 let mut voted = voted.unwrap_or_else(|| Voted::new(image, false, sampler));
@@ -413,34 +413,20 @@ impl Scanner {
                     found.extend(extra);
                 }
             }
-            // Segment voting (and the retail boxes, on its 768-pixel raster) can miss thin
-            // and partial symbols, such as rows of small labels on a large sheet. Frames
-            // without a linear read fall back to the sparse search's stripe boxes and those
-            // that the retail scan took for textures, which don't count as unread codes; reads
-            // of 2D formats do not stop it. Large label sheets carry many short Code 128
-            // fields: one read there also takes the stripe boxes, with retail selected only on
-            // frames above twice that raster.
-            let linear_read = reads.iter().chain(found.iter()).any(is_linear_read);
-            let large = is_large_frame(image.width, image.height);
-            let label_sheet = is_label_sheet_sized(image.width, image.height)
-                && reads
-                    .iter()
-                    .chain(found.iter())
-                    .any(|read| read.format == Format::Code128);
-            if oriented_mask != 0 && (!linear_read || (label_sheet && (retail.is_none() || large)))
+            // Frames without a linear read fall back to the boxes that the retail scan took for
+            // textures, which don't count as unread codes; reads of 2D formats do not stop it.
+            // Large label sheets carry many short Code 128 fields: one read there also takes
+            // these boxes.
+            let has = |test: fn(&Read) -> bool| reads.iter().chain(&found).any(test);
+            let is_sheet = is_label_sheet_sized(image.width, image.height)
+                && has(|read| read.format == Format::Code128);
+            if let Some(pipeline::Retail { textures, .. }) = retail
+                && oriented_mask != 0
+                && (is_sheet || !has(is_linear_read))
             {
-                let stripes = stripes::detect(image);
-                if !stripes.is_empty() {
-                    let (extra, regions) =
-                        fast_linear::recover_proposals(image, &stripes, oriented_mask, sampler);
-                    found.extend(extra);
-                    pending.extend(regions);
-                }
-                if let Some(pipeline::Retail { textures, .. }) = retail {
-                    let (extra, _) =
-                        fast_linear::recover_proposals(image, textures, oriented_mask, sampler);
-                    found.extend(extra);
-                }
+                let (extra, _) =
+                    fast_linear::recover_proposals(image, textures, oriented_mask, sampler);
+                found.extend(extra);
             }
             reads.extend(found);
             // Bars blurred together, or about one pixel wide, leave no edges to

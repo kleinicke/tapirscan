@@ -81,7 +81,6 @@ mod row_sweep;
 pub mod sampling;
 pub mod shear;
 pub mod small_symbols;
-pub mod stripes;
 pub mod syntax;
 pub(crate) mod telepen;
 pub mod two_of_five;

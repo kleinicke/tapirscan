@@ -357,7 +357,7 @@ class Scanners(unittest.TestCase):
         )
         gray = bytearray(IMAGE.data)
         for start in range(30 * 480, 150 * 480, 480):
-            gray[start + 100 : start + 300] = b"\x78\0\x78\xff" * 50
+            gray[start + 100 : start + 300] = b"\xff" * 200
         report = scanner.inspect(PixelImage(gray, width=480, height=180))
         self.assertFalse(report)
         self.assertIn(None, [region.format for region in report.undecoded])

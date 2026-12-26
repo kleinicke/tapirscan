@@ -42,8 +42,8 @@
 //! | **`recover_linear_regions`**, inside localized boxes         |   | x |
 //! | sheets: unread and further boxes with Low's budget per box   |   | x |
 //! | other linear formats in retail boxes                         |   | x |
-//! | unread or label frames: stripe boxes (sparse search), and    |   |   |
-//! | the boxes that the retail scan took for textures             |   | x |
+//! | unread or label frames: the boxes that the retail scan took  |   |   |
+//! | for textures                                                 |   | x |
 //! | small reads: boxes of a finer vote; sheets (6 values): what  |   |   |
 //! | is unread of the boxes of a vote near full size              |   | x |
 //! | nothing at all read: best boxes of votes with faint edges    |   |   |
