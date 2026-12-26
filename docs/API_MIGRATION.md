@@ -52,7 +52,8 @@ The [release notes](../CHANGELOG.md#200) have the details.
   text `+A123…`. It was a `Code39Extended` with the text `a123…`.
 - `rect` no longer starts below 0 when a corner lies outside the image.
 - Python and the MCP server: transparent parts of a Pillow image or file count as white. A light code
-  on transparent ground is no longer read, so lay it on a dark ground first.
+  on transparent ground is no longer read, so lay it on a dark ground first. The alpha channel of an
+  array is ignored, as before.
 
 ### Python
 

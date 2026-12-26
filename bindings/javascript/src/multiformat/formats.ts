@@ -23,6 +23,8 @@ export function resolveFormats(input: readonly string[] | string = "common"): Fo
 /** Groups that this version no longer has, and what formats are called elsewhere. */
 const otherNames: Record<string, string> = {
   common1d: 'Use ["retail", "Code128", "Code39", "ITF"].',
+  linear: 'Use "1D".',
+  matrix: 'Use "2D".',
   gs1: 'Use ["extended", "GS1Composite"]; they read codes without GS1 data too.',
   pharmacy: 'Use "PZN" for Germany or "Code32" for Italy.',
   pharmazentralnummer: 'Did you mean "PZN"?',

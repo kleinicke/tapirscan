@@ -81,6 +81,7 @@ else:  # A type checker reports these names itself.
             "common_formats": 'tapirscan.FORMAT_GROUPS["common"]',
             "linear_formats": 'tapirscan.FORMAT_GROUPS["1D"]',
             "matrix_formats": 'tapirscan.FORMAT_GROUPS["2D"]',
+            "ScanSession": "a set of (barcode.format, barcode.text)",
         }.get(name)
         hint = f"; use `{now}`" if now else ""
         msg = f"module 'tapirscan' has no attribute {name!r}{hint}"

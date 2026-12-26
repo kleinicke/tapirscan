@@ -272,7 +272,8 @@ class Scanner:
 
 def _check(name: str, value: object, allowed: tuple[object, ...]) -> None:
     if value not in allowed:
-        msg = f"{name} must be one of {allowed}, not {value!r}"
+        hint = "; 'high' replaces it" if value == "very-high" else ""
+        msg = f"{name} must be one of {allowed}, not {value!r}{hint}"
         raise ValueError(msg)
 
 

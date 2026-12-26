@@ -292,7 +292,10 @@ export class Scanner {
       options.mode !== undefined &&
       (typeof options.mode !== "string" || !hasKey(modes, options.mode))
     )
-      throw new TypeError('mode must be "low", "medium" or "high"');
+      throw new TypeError(
+        'mode must be "low", "medium" or "high"' +
+          ((options.mode as unknown) === "very-high" ? ', which replaces "very-high"' : ""),
+      );
     const mode = options.mode ?? "medium";
     const formats = resolveFormats(options.formats);
     const addOnPolicy = options.eanAddOnPolicy === undefined ? "ignore" : options.eanAddOnPolicy;

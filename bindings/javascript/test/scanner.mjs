@@ -220,6 +220,7 @@ test("explicit buffers default stride and validate storage across engine paths",
       ])
         assert.throws(() => scanner.inspect(invalid), { name: "TypeError", message });
       for (const [formats, message] of [
+        ["linear", /: linear\. Use "1D"\.$/],
         ["EAN-13", /: EAN-13\. Did you mean "EAN13"\?$/],
         [["qr"], /: qr\. Did you mean "QRCode"\?$/],
         ["pharmacy", /: pharmacy\. Use "PZN" for Germany or "Code32" for Italy\.$/],

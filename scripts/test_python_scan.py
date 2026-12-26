@@ -786,6 +786,13 @@ class Formats(unittest.TestCase):
             set(typing.get_args(tapirscan.FormatName)), {*map(str, BarcodeFormat)}
         )
 
+    def test_gone_names(self) -> None:
+        """The errors for names of 1.8.1 say what replaced them."""
+        with self.assertRaisesRegex(ValueError, "'high' replaces it"):
+            Scanner(typing.cast("Any", "very-high"))
+        with self.assertRaisesRegex(AttributeError, "barcode.format, barcode.text"):
+            _ = typing.cast("Any", tapirscan).ScanSession
+
     def test_messages(self) -> None:
         """A misspelled name gets the right one."""
         cases: list[tuple[Any, str]] = [
@@ -797,6 +804,7 @@ class Formats(unittest.TestCase):
             (["EAN13", "gs1"], r"""'gs1'\. Use \["extended", "GS1Composite"\]"""),
             ("common1D", r"""'common1D'\. Use \["retail", "Code128", """),
             ("ItalianPharmacode", r"Did you mean 'Code32'\?"),
+            ("linear", r"'linear'\. Use '1D'\."),
             ("Pharmacy", r"Use 'PZN' for Germany or 'Code32' for Italy\."),
             ("nonsense", r"Unknown barcode format 'nonsense'\.$"),
             ([None], "Unknown barcode format None"),
