@@ -368,10 +368,38 @@ impl Line {
 struct Found {
     rows: Vec<Row>,
     hits: Vec<Hit>,
+    /// The last row address that started at every second pixel along the lines, and its line.
+    above: Vec<(usize, f32)>,
+    /// How many row addresses the lines show, without and with the last line.
+    seen: [usize; 2],
     /// How many rows and hits there were before the last line.
     before: [usize; 2],
 }
 impl Found {
+    /// Adds a row address and tells whether to look at its row. On a crowded line it takes one
+    /// close above that shows it or that of a neighbouring row at the same place: the stripes of
+    /// cardboard or metal show many row addresses, others on each line.
+    fn add(&mut self, hit: Hit, is_crowded: bool) -> bool {
+        /// Modules that rows are high at most.
+        const HIGHEST: f32 = 6.;
+        let place = f32_usize(hit.x) / 2;
+        if self.above.len() < place + 3 {
+            self.above.resize(place + 3, (0, f32::INFINITY));
+        }
+        let near = &mut self.above[place..place + 3];
+        let is_likely = !is_crowded
+            || near.iter().any(|&(address, y)| {
+                let apart = address.abs_diff(hit.address);
+                apart.min(52 - apart) <= 2 && (hit.y - y).abs() <= HIGHEST * hit.module
+            });
+        near[1] = (hit.address, hit.y);
+        self.seen[1] += 1;
+        if is_likely && self.hits.len() < MAX_HITS {
+            self.hits.push(hit);
+        }
+        is_likely
+    }
+
     /// Adds the rows and hits of the last line once more, at `y`.
     fn repeat(&mut self, y: f32) {
         let ends = [self.rows.len(), self.hits.len()];
@@ -389,6 +417,8 @@ impl Found {
         }
         self.hits.truncate(MAX_HITS);
         self.before = ends;
+        let [before, seen] = self.seen;
+        self.seen = [seen, 2 * seen - before];
     }
 }
 /// The codewords of a line from the run `from` on, each decoded once. Runs that are none have
@@ -498,19 +528,22 @@ fn read_line(line: &Line, inverse: bool, y: f32, composite: bool, found: &mut Fo
     let tables = tables();
     let Line { edges, runs, .. } = line;
     found.before = [found.rows.len(), found.hits.len()];
+    let is_crowded = found.seen[1] - found.seen[0] > CROWDED;
+    found.seen[0] = found.seen[1];
     for at in line.bars(inverse) {
         let Some((address, module, starts, ends)) = line.side(at) else {
             continue;
         };
         let x = f(edges[at]);
-        if found.hits.len() < MAX_HITS {
-            found.hits.push(Hit {
-                address,
-                x,
-                end: f(edges[at + 6]),
-                y,
-                module,
-            });
+        let hit = Hit {
+            address,
+            x,
+            end: f(edges[at + 6]),
+            y,
+            module,
+        };
+        if !found.add(hit, is_crowded) {
+            continue;
         }
         if composite && ends {
             right_rows(line, at, (address, module), y, &mut found.rows);
@@ -1180,7 +1213,7 @@ impl Scanner {
 
     /// How many row addresses its lines show.
     fn hits(&self) -> usize {
-        self.found.iter().map(|found| found.hits.len()).sum()
+        self.found.iter().map(|found| found.seen[1]).sum()
     }
 }
 /// The sampled columns of a column scan: for each word of eight pixels the
@@ -1485,9 +1518,20 @@ mod tests {
             (line[0], [f(y), f(h - 1 - y)])
         });
         let [found, ..] = scanner.found;
-        let mut regions = regions::Regions::default();
-        assert!(assemble(&found.rows, |x, y| [x, y], &mut regions).is_empty());
         found
+    }
+    /// What the rows that whole scan lines show form.
+    fn assembled(found: &Found) -> Vec<Detection> {
+        let mut regions = regions::Regions::default();
+        assemble(&found.rows, |x, y| [x, y], &mut regions)
+    }
+    /// The modules of a symbol of one column that reads "A".
+    fn symbol_a() -> Vec<String> {
+        let row = |row| {
+            let [left, right] = [0, 68].map(|side| t::SIDE[(t::RAP_START[side] + 51 + row) % 52]);
+            format!("{left:010b}{:017b}{right:010b}1", A[row])
+        };
+        (0..11).map(row).collect()
     }
     fn rescued(
         found: &Found,
@@ -1505,16 +1549,11 @@ mod tests {
     }
     #[test]
     fn slanted_rows_are_read_along_their_row_addresses() {
-        let rows: Vec<String> = (0..11)
-            .map(|row| {
-                let [left, right] =
-                    [0, 68].map(|side| t::SIDE[(t::RAP_START[side] + 51 + row) % 52]);
-                format!("{left:010b}{:017b}{right:010b}1", A[row])
-            })
-            .collect();
+        let rows = symbol_a();
         // Rows drop by a row and a half over the width of the symbol.
         let dark = slanted(&rows, 8);
         let found = scan([170, 120], false, &dark);
+        assert!(assembled(&found).is_empty());
         let (reads, unread) = rescued(&found, false, dark);
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, "A");
@@ -1522,6 +1561,24 @@ mod tests {
         // Without its codewords the row addresses remain.
         let (reads, unread) = rescued(&found, false, |_, _| false);
         assert!(reads.is_empty() && unread);
+    }
+    #[test]
+    fn stripes_beside_a_symbol_are_not_taken_for_its_rows() {
+        let rows = symbol_a();
+        let symbol = slanted(&rows, 0);
+        // Forty row addresses on every line, each far from the one above it.
+        let found = scan([1000, 120], false, |x, y| {
+            let Some(along) = x.checked_sub(180) else {
+                return symbol(x, y);
+            };
+            let pattern = t::SIDE[(along / 20 * 11 + y * 20) % 52];
+            pattern >> (9 - along % 20 / 2) & 1 == 1
+        });
+        let reads = assembled(&found);
+        assert_eq!(reads.len(), 1);
+        assert_eq!(reads[0].text, "A");
+        let stripes = found.hits.iter().filter(|hit| hit.x > 170.).count();
+        assert!(found.seen[1] > 4000 && stripes < 200, "{stripes}");
     }
     /// A three-row CC-A whose rows no scan line follows reads along its row
     /// addresses like a `MicroPDF417`.
@@ -1537,6 +1594,7 @@ mod tests {
         .map(String::from);
         let dark = slanted(&rows, 3);
         let found = scan([340, 80], true, &dark);
+        assert!(assembled(&found).is_empty());
         assert!(rescued(&found, false, &dark).0.is_empty());
         let (reads, _) = rescued(&found, true, dark);
         assert_eq!(reads.len(), 1);

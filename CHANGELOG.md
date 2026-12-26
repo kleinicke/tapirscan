@@ -96,6 +96,8 @@ Processor instructions for a picture, compared with 1.8.1 on 74 photos:
   camera pointed at a wall, and a tenth or less if the frame has strong noise. With the retail
   formats alone, a blank frame takes about as long as before, and a structured one, such as a wall,
   40 % less.
+- Finely striped ground, such as cardboard, fabric or brushed metal, takes less work with all formats, and
+  MicroPDF417 labels on it are read more often.
 - The time varies less between nearly equal images, such as frames turned by a fraction of a degree.
 - Packed gray images are scanned in place and are the cheapest input.
 - Stopping at the first code (`stop_after_first`, in Python `scan_first`) ends sooner, and threads
