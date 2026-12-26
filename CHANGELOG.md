@@ -56,8 +56,8 @@ which were kept apart while the scanner was developed:
   and ink-jet Data Matrix symbols in large photos.
 - **Wide gaps**: Code 39, Codabar and Code 11 are read with wide gaps between the characters.
 - **Postal codes** that are blurred, seen at an angle or crossed by the edge of a shadow are read more
-  often in Medium, and as often with all postal formats selected as with one. Searching for all of
-  them takes less work.
+  often in Medium, and as often with all postal formats selected as with one. So are light ones on
+  dark ground, up to about 85 pixels high. Searching for all of them takes less work.
 - **Add-ons** of two or five digits beside EAN and UPC codes are read more often at steep angles, on
   curved labels and in small print, far less often wrongly where they are cut off, and in about two
   thirds of the time. In return, those under glare, on wavy paper or much paler than the code are
