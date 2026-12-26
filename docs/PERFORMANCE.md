@@ -24,7 +24,7 @@ so Tapirscan's average scan was slower at both sizes. See the
    dispose a scanner on every call; in the browser that also starts a worker.
 3. **Pick the mode for the job.** `medium` for photos and camera frames, `low`
    when codes are large and sharp and every frame must be fast, `high` only
-   when an image needs it: it takes about three times as long, and four to five times
+   when an image needs it: it takes three to four times as long, and up to five times
    where there is nothing to read. Low is faster per frame but reads fewer blurred and
    small codes, so a camera can take longer to its first read.
 4. **Scan the size you need.** Camera frames of 1-2 megapixels (720p, 1080p) are
