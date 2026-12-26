@@ -4,7 +4,7 @@
 
 use crate::Format;
 use crate::multiformat::databar_tables::{OMNI_FINDERS as FINDERS, OMNI_WEIGHTS as WEIGHTS};
-use crate::multiformat::linear::Read;
+use crate::multiformat::linear::{MIN_MODULE, Read};
 use crate::multiformat::syntax::Syntax;
 use crate::multiformat::{Detection, regions};
 use std::array::from_fn;
@@ -47,6 +47,11 @@ pub(crate) fn characters() -> &'static [Characters; 2] {
 /// modules gives about 1.1, while a perspective gradient cancels out because
 /// the characters lie on opposite sides of the finder.
 const HALF_PITCH: std::ops::Range<f32> = 0.9..1.08;
+/// The same for a half around a bottle, whose ends bend away.
+const BENT_PITCH: std::ops::Range<f32> = 0.8..1.08;
+/// Largest errors of the finder and of the characters of a [`flattened`] half: it is fitted
+/// to what it is compared with.
+const FLATTENED_ERRORS: [f32; 2] = [0.07, 0.11];
 /// Largest difference between the logarithms of the module gradients of two
 /// stacked halves, which lie in one perspective, when one of them was seen on
 /// no more than [`WEAK_SUPPORT`] rows.
@@ -87,19 +92,45 @@ impl Half {
     /// The half of these runs: its outer character, its finder and its inner character, which
     /// is printed the other way round.
     fn new(r: &[f32; 21], right: bool) -> Option<Self> {
-        let inner: [f32; 8] = from_fn(|i| r[20 - i]);
-        let [outer_width, finder_width, inner_width] =
-            [&r[..8], &r[8..13], &inner].map(|r| r.iter().sum::<f32>());
-        if !HALF_PITCH.contains(&((outer_width + inner_width) * 15. / (31. * finder_width))) {
-            return None;
-        }
-        let (finder, finder_error) = match_finder(&r[8..], &FINDERS, false)?;
-        if finder_error >= 0.15 {
+        let [outer, finder, inner] = [&r[..8], &r[8..13], &r[13..]].map(|r| r.iter().sum::<f32>());
+        let pitch = (outer + inner) * 15. / (31. * finder);
+        let slope = inner / 15. / (outer / 16.);
+        let flat = || {
+            // All finders end with two single modules, which hold as much with spread ink.
+            let singles = (r[11] + r[12]) * 15. / finder;
+            if !BENT_PITCH.contains(&pitch)
+                || !(1.2..2.8).contains(&singles)
+                || finder < 15. * MIN_MODULE
+            {
+                return None;
+            }
+            let (runs, found) = flattened(r)?;
+            Self::read(&runs, right, found, slope, FLATTENED_ERRORS)
+        };
+        // The fit makes too much of the noise in the edges of some halves.
+        let plain = || {
+            let found = match_finder(&r[8..], &FINDERS, false)?;
+            Self::read(r, right, found, slope, [0.15, f32::INFINITY])
+        };
+        flat().or_else(|| HALF_PITCH.contains(&pitch).then(plain)?)
+    }
+
+    fn read(
+        r: &[f32; 21],
+        right: bool,
+        (finder, finder_error): (usize, f32),
+        slope: f32,
+        errors: [f32; 2],
+    ) -> Option<Self> {
+        if finder_error >= errors[0] {
             return None;
         }
         let [outside, inside] = characters();
         let outer: Character<8> = outside.read(r)?;
-        let inner: Character<8> = inside.read(&inner)?;
+        let inner: Character<8> = inside.read(&from_fn::<_, 8, _>(|i| r[20 - i]))?;
+        if outer.error.max(inner.error) >= errors[1] {
+            return None;
+        }
         let weights = &WEIGHTS[2 * usize::from(right)..];
         Some(Self {
             right,
@@ -108,9 +139,43 @@ impl Half {
             check_sum: check_sum(&outer.widths, &weights[0])
                 + check_sum(&inner.widths, &weights[1]),
             error: (finder_error + outer.error + inner.error) / 3.,
-            slope: inner_width / 15. / (outer_width / 16.),
+            slope,
         })
     }
+}
+
+/// The runs of a half in modules, as if printed flat and without spread ink, and its finder with
+/// its error. The characters and the finder have known widths, which tells how the module changes
+/// along the half, and the runs of the finder tell how much ink has spread into every second one.
+fn flattened(r: &[f32; 21]) -> Option<([f32; 21], (usize, f32))> {
+    // Modules up to the ends of the characters and of the finder.
+    const ENDS: [f32; 4] = [0., 16., 31., 46.];
+    let mut edges = [0.; 22];
+    for (i, run) in r.iter().enumerate() {
+        edges[i + 1] = edges[i] + run;
+    }
+    // The cubic through the ends, by divided differences.
+    let x = [0, 8, 13, 21].map(|i| edges[i]);
+    let first: [f32; 3] = from_fn(|i| (ENDS[i + 1] - ENDS[i]) / (x[i + 1] - x[i]));
+    let second: [f32; 2] = from_fn(|i| (first[i + 1] - first[i]) / (x[i + 2] - x[i]));
+    let third = (second[1] - second[0]) / (x[3] - x[0]);
+    let modules = edges.map(|at| at * (first[0] + (at - x[1]) * (second[0] + (at - x[2]) * third)));
+    let runs: [f32; 21] = from_fn(|i| modules[i + 1] - modules[i]);
+    let sign = |i: usize| if i.is_multiple_of(2) { 1. } else { -1. };
+    let alternating = |widths: [f32; 5]| -> f32 { (0..5).map(|i| sign(i) * widths[i]).sum() };
+    let finder: [f32; 5] = from_fn(|i| runs[8 + i]);
+    let fits = FINDERS.iter().enumerate().map(|(i, pattern)| {
+        let pattern = pattern.map(f32::from);
+        let module = (75. - alternating(finder)) / (75. - alternating(pattern));
+        let spread = 15. * (1. - module);
+        let off = |i: usize| (finder[i] - pattern[i] * module - sign(i) * spread).abs();
+        (i, (0..5).map(off).sum::<f32>() / 15., module)
+    });
+    let (finder, error, module) = fits.min_by(|a, b| a.1.total_cmp(&b.1))?;
+    let spread = 15. * (1. - module);
+    let runs = from_fn(|i| runs[i] - sign(i) * spread);
+    (spread.abs() <= 0.8 * module && runs.iter().all(|&run| run > 0.05))
+        .then_some((runs, (finder, error)))
 }
 
 /// The finders of a symbol, as one number, for the sum of its weighted widths.
@@ -342,12 +407,53 @@ pub(crate) mod tests {
             ([0.88, 1.12], true),
             // Two 17-module DataBar Expanded characters around a similar finder.
             ([17. / 16., 17. / 15.], false),
-            ([0.82, 0.82], false),
+            // Both ends bend away, more than is accepted in the second case.
+            ([0.82, 0.82], true),
+            ([0.77, 0.77], false),
         ] {
             let half = stretched(&left, [&[[1, 9]], &[[14, 22]]], factors);
             assert_eq!(Half::at(&half, 0, false).is_some(), reads, "{factors:?}");
             let row = stretched(&row, [&[[1, 9], [35, 43]], &[[14, 30]]], factors);
             assert_eq!(decode(&row, 0).is_some(), reads, "{factors:?}");
+        }
+    }
+
+    #[test]
+    fn bent_halves_of_spread_ink_read() {
+        for values in [
+            [100, 200, 300, 400],
+            [2840, 1596, 0, 0],
+            [1500, 7, 900, 1300],
+        ] {
+            for (right, widths) in [false, true].into_iter().zip(halves_of(values)) {
+                let half = |spread: f32, turns: [f32; 2]| {
+                    // The edges in modules, then around a bottle seen between two turns.
+                    let mut edges = vec![0.; widths.len() + 1];
+                    for (i, &width) in widths.iter().enumerate() {
+                        edges[i + 1] = edges[i] + f32::from(width);
+                    }
+                    let length = edges[widths.len()];
+                    let place = |(i, edge): (usize, f32)| {
+                        let edge = edge + if i % 2 == 0 { -spread } else { spread } / 2.;
+                        let turn = turns[0] + (turns[1] - turns[0]) * edge / length;
+                        10_000. * turn.to_radians().sin()
+                    };
+                    let places: Vec<f32> = edges.into_iter().enumerate().map(place).collect();
+                    let runs: Vec<f32> = places.windows(2).map(|pair| pair[1] - pair[0]).collect();
+                    Half::at(&runs, 0, right).map(|(half, _)| half.value)
+                };
+                let flat = half(0., [-1., 1.]);
+                assert!(flat.is_some());
+                for (spread, turns) in [
+                    (-0.5, [-1., 1.]),
+                    (0.5, [-1., 1.]),
+                    (0., [-50., 50.]),
+                    (0.3, [0., 60.]),
+                    (0.3, [10., 62.]),
+                ] {
+                    assert_eq!(half(spread, turns), flat, "{right} {spread} {turns:?}");
+                }
+            }
         }
     }
 
