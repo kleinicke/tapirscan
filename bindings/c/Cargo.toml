@@ -16,4 +16,6 @@ tapirscan-api = { package = "tapirscan", path = "../rust", default-features = fa
 [profile.release]
 # Unwinding is caught at the C boundary; the pinned WASM builds remain unchanged.
 panic = "unwind"
+# The names of internal functions are a fifth of the library.
+strip = "symbols"
 # Fat LTO with one codegen unit measured 2-4% slower here than the defaults.

@@ -52,8 +52,6 @@ def link_arguments(target: str, linker: str | None, android_api: int) -> list[st
             "link-arg=-Wl,-z,max-page-size=16384",
             "-C",
             f"link-arg=-Wl,-soname,{name}",
-            "-C",
-            "strip=symbols",
         ]
     if "linux" in target:
         return ["-C", f"link-arg=-Wl,-soname,{name}"]
