@@ -34,7 +34,7 @@ WebAssembly SIMD; Node 20 or later is required.
 | Selection | Formats |
 | --- | --- |
 | `retail` | `EAN13`, `UPCA`, `EAN8`, `UPCE` |
-| `common` (default) | `retail`, `Code128`, `Code39`, `ITF`, `QRCode`, `DataMatrix` |
+| `common` (default) | `EAN13`, `UPCA`, `EAN8`, `UPCE`, `Code128`, `Code39`, `ITF`, `QRCode`, `DataMatrix` |
 | `extended` | `common`, `Codabar`, `Code93`, `DataBar`, `DataBarExpanded`, `DataBarLimited`, `PDF417`, `Aztec`, `MaxiCode`, `MicroQRCode` |
 | `all` | `extended`, `postal`, `MSIPlessey`, `Code11`, `Pharmacode`, `Telepen`, `Industrial25`, `IATA25`, `Matrix25`, `Datalogic25`, `MicroPDF417`, `RMQRCode`, `HanXin`, `DotCode`, `GS1Composite` |
 | `1D` | `retail`, `Code128`, `Code39`, `ITF`, `Codabar`, `Code93`, `DataBar`, `DataBarExpanded`, `DataBarLimited` |

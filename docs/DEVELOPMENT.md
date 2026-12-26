@@ -135,9 +135,9 @@ Format names, native bits, groups and reserved add-on flags are declared
 in `config/formats.json`. Run `python3 scripts/generate_formats.py` after changing
 it, then `python3 scripts/generate_formats.py --check`. The generated declarations
 of every binding are checked in; `verify_sources.py` also checks for drift.
-The same command updates the format matrices in the main, JavaScript and Python
-READMEs and `docs/FORMATS.md`. Their scope descriptions live in
-`config/format_scopes.json`; edit that file rather than the generated tables.
+The same command updates the format tables in the READMEs and `docs/FORMATS.md`. Their texts live in
+`config/format_table.json` (main README) and `config/format_scopes.json` (`docs/FORMATS.md`); edit
+those files rather than the generated tables. `scripts/draw_format_samples.py` draws the pictures.
 The writer's format list, error codes and ABI version live in
 `config/writer.json`; the same command generates them for the Rust crate, its
 ABI and the JavaScript and Python bindings.

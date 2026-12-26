@@ -1,0 +1,134 @@
+{
+  "Products in shops": {
+    "EAN13": ["EAN-13, JAN, ISBN", "Products worldwide, books", "13 digits"],
+    "UPCA": ["UPC-A", "Products in the USA and Canada", "12 digits"],
+    "EAN8": ["EAN-8", "Small packages", "8 digits"],
+    "UPCE": [
+      "UPC-E",
+      "Small packages in the USA and Canada",
+      "8 digits that stand for a UPC-A number"
+    ]
+  },
+  "Parcels, industry and links": {
+    "Code128": [
+      "Code 128, GS1-128, SSCC-18",
+      "Parcels, pallets, warehouses",
+      "letters, digits and signs, GS1 data"
+    ],
+    "Code39": [
+      "Code 39, LOGMARS",
+      "Industry, vehicles, inventory tags",
+      "capital letters, digits, spaces and - . $ / + %"
+    ],
+    "ITF": [
+      "Interleaved 2 of 5, ITF-14",
+      "Shipping cartons, airline baggage tags",
+      "an even number of digits"
+    ],
+    "QRCode": ["QR Code, GS1 QR Code", "Links, payments, Wi-Fi, menus", "any text"],
+    "DataMatrix": [
+      "Data Matrix, GS1 DataMatrix",
+      "Medicine packs, electronics, marked parts",
+      "any text"
+    ]
+  },
+  "Fresh food, tickets, ID cards, libraries": {
+    "DataBar": [
+      "GS1 DataBar, RSS-14, also stacked",
+      "Loose fruit and vegetables",
+      "product number"
+    ],
+    "DataBarExpanded": [
+      "GS1 DataBar Expanded, also stacked",
+      "Weighed food, coupons",
+      "product number with weight, price or date"
+    ],
+    "DataBarLimited": [
+      "GS1 DataBar Limited",
+      "Small medical items",
+      "product number that starts with 0 or 1"
+    ],
+    "Codabar": [
+      "Codabar, NW-7",
+      "Libraries, older blood bank and parcel labels",
+      "digits and - $ : / . +"
+    ],
+    "Code93": ["Code 93", "Logistics, Canadian mail", "letters, digits and signs"],
+    "PDF417": [
+      "PDF417, Macro PDF417",
+      "Driving licences in the USA and Canada, boarding passes",
+      "any text"
+    ],
+    "Aztec": ["Aztec Code, Aztec Rune", "Train and plane tickets", "any text"],
+    "MicroQRCode": [
+      "Micro QR Code",
+      "Small parts, circuit boards",
+      "up to 35 digits or 15 letters"
+    ],
+    "MaxiCode": ["MaxiCode", "UPS parcels", "up to 93 characters, often with postcode and country"]
+  },
+  "Rare formats": {
+    "MSIPlessey": ["MSI, Modified Plessey", "Shelf labels, warehouses", "digits"],
+    "Code11": ["Code 11, USD-8", "Telephone equipment", "digits and -"],
+    "Pharmacode": [
+      "Laetus Pharmacode, one track",
+      "Medicine packaging lines",
+      "a number, read from 32 to 131069"
+    ],
+    "Telepen": ["Telepen", "Libraries and universities in the UK", "letters, digits and signs"],
+    "Industrial25": [
+      "Industrial 2 of 5, Standard 2 of 5",
+      "Older warehouse and factory labels",
+      "digits"
+    ],
+    "IATA25": ["IATA 2 of 5, Airline 2 of 5", "Older air cargo labels", "digits"],
+    "Matrix25": ["Matrix 2 of 5", "Older warehouse and photo lab labels", "digits"],
+    "Datalogic25": ["Datalogic 2 of 5, China Post", "Older mail in China", "digits"],
+    "MicroPDF417": ["Micro PDF417", "Small labels", "up to 366 digits or 250 letters"],
+    "RMQRCode": [
+      "rMQR, Rectangular Micro QR Code",
+      "Narrow labels, tubes",
+      "up to 361 digits or 150 letters"
+    ],
+    "DotCode": ["DotCode", "Tobacco packs, fast printing lines", "any text"],
+    "HanXin": ["Han Xin Code", "China", "Chinese and other text"],
+    "GS1Composite": [
+      "GS1 Composite, CC-A, CC-B, CC-C",
+      "Small medical items",
+      "product number with batch, expiry date or other GS1 data"
+    ]
+  },
+  "Mail": {
+    "Mailmark": [
+      "Royal Mail Mailmark",
+      "United Kingdom, business mail",
+      "item number and postcode"
+    ],
+    "RM4SCC": [
+      "Royal Mail 4-state, CBC",
+      "United Kingdom, Singapore",
+      "postcode and delivery point"
+    ],
+    "KIX": ["PostNL KIX", "Netherlands", "postcode and house number"],
+    "IntelligentMail": [
+      "USPS Intelligent Mail, IMb",
+      "USA",
+      "tracking number, often with the ZIP code"
+    ],
+    "POSTNET": ["POSTNET", "USA, older letters", "ZIP code"],
+    "PLANET": ["PLANET", "USA, older letters", "tracking number"],
+    "AustraliaPost": ["Australia Post 4-state", "Australia", "delivery point and customer data"],
+    "JapanPost": ["Japan Post 4-state, Kasutama", "Japan", "postcode and house number"],
+    "KoreaPost": ["Korea Post", "South Korea", "the six-digit postcode used until 2015"]
+  },
+  "Code 39 and Telepen bars read as another text": {
+    "Code39Extended": [
+      "Full ASCII Code 39",
+      "Code 39 labels with small letters",
+      "letters, digits and signs"
+    ],
+    "Code32": ["Code 32", "Medicine in Italy", "9-digit medicine number"],
+    "PZN": ["PZN7, PZN8", "Medicine in Germany", "7- or 8-digit medicine number"],
+    "TelepenNumeric": ["Telepen Numeric", "Library cards in the UK", "digits"]
+  }
+}
