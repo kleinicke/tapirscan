@@ -106,7 +106,7 @@ fn smooth(pixels: &mut [u8], width: usize, most: u8) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::multiformat::qr_detect::policy_tests::draw_tapirscan;
+    use crate::multiformat::{numeric::usize_u32, qr_detect::policy_tests::draw_tapirscan};
     use crate::{Format, Image};
 
     const SIZE: [usize; 2] = [900, 700];
@@ -140,7 +140,8 @@ mod tests {
                 let (x, y) = (2 * x + right, 2 * y + down);
                 let column = (x * 26 + y * 15) / 120;
                 let row = (y * 26 + 15 * (2 * SIZE[0] - x)) / 120;
-                [60, 200][(column * 512 + row).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 63]
+                let hash = usize_u32(column * 512 + row).wrapping_mul(0x9e37_79b9);
+                [60, 200][usize::from(hash >> 31 != 0)]
             };
             let sum: usize = level(0, 0) + level(0, 1) + level(1, 0) + level(1, 1);
             u8::try_from(sum / 4).unwrap()
