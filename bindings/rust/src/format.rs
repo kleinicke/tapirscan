@@ -116,9 +116,9 @@ pub enum Format {
 }
 
 impl Format {
-    /// The list of every format, in native bit order. The group [`crate::Formats::ALL`] leaves out
-    /// those that only give the text of another format differently.
-    pub const ALL: &[Self] = &[
+    /// The formats in native bit order. To scan for every kind of barcode, use the group
+    /// [`crate::Formats::ALL`]: four of these replace the text of other formats by their own.
+    pub const VALUES: &[Self] = &[
         Self::Ean13,
         Self::Upca,
         Self::Ean8,

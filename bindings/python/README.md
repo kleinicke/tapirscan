@@ -161,17 +161,17 @@ two barcodes.
 | `image_size` | `ImageSize(width, height)` of the scanned image.          |
 | `as_dict()`  | All of these as values for JSON; `bytes` become integers. |
 
-| `Barcode`           | Meaning                                                                                                                  |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `text`, `format`    | The decoded text and its format. A format equals its name: `barcode.format == "QRCode"`.                                 |
-| `polygon`, `center` | The four corners and their mean as `Point(x, y)`, in pixels from the top left of the image.                              |
-| `rect`              | The upright `Rect(left, top, width, height)` around the corners. Its `box` suits Pillow: `image.crop(barcode.rect.box)`. |
-| `content`           | The fields of a [structured text](#structured-content), or None.                                                         |
-| `payload_bytes`     | The data bytes that `text` was made from, for 2D and postal formats and Code 39 variants; otherwise None.                |
-| `gs1`               | Whether the symbol marks its data as GS1.                                                                                |
-| `ean_add_on`        | The digits of the [EAN/UPC supplement](#eanupc-supplements).                                                             |
-| `support`           | Evidence for the read. The barcodes are sorted by it, highest first.                                                     |
-| `as_dict()`         | Every field and `rect` as values for JSON.                                                                               |
+| `Barcode`           | Meaning                                                                                                                     |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `text`, `format`    | The decoded text and its format. A format equals its name: `barcode.format == "QRCode"`.                                    |
+| `polygon`, `center` | The four corners and their mean as `Point(x, y)`, in pixels from the top left of the image.                                 |
+| `rect`              | The upright `Rect(left, top, width, height)` around the corners. Its `box` suits Pillow: `image.crop(barcode.rect.box)`.    |
+| `content`           | The fields of a [structured text](#structured-content), or None.                                                            |
+| `payload_bytes`     | The data bytes that `text` was made from, for 2D and postal formats, Code 39 variants and `TelepenNumeric`; otherwise None. |
+| `gs1`               | Whether the symbol marks its data as GS1.                                                                                   |
+| `ean_add_on`        | The digits of the [EAN/UPC supplement](#eanupc-supplements).                                                                |
+| `support`           | Evidence for the read. The barcodes are sorted by it, highest first.                                                        |
+| `as_dict()`         | Every field and `rect` as values for JSON.                                                                                  |
 
 The [reference](https://tapirscan.dev/docs/python/api/#barcode) also has the rarer fields:
 messages split over several symbols, the parts of a GS1 Composite, the start and stop

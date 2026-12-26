@@ -76,7 +76,7 @@ pub fn zint_output(command: &mut Command) -> Vec<u8> {
 /// If the reader has no such format.
 #[must_use]
 pub fn reader_format(format: Format) -> tapirscan::Format {
-    *tapirscan::Format::ALL
+    *tapirscan::Format::VALUES
         .iter()
         .find(|r| r.as_str() == format.name())
         .expect("reader format")

@@ -37,7 +37,7 @@ fn groups_nest() {
         assert_ne!(small, large);
     }
     assert_eq!(Formats::ONE_D | Formats::TWO_D, Formats::EXTENDED);
-    let missing: Vec<_> = Format::ALL
+    let missing: Vec<_> = Format::VALUES
         .iter()
         .copied()
         .filter(|&format| Formats::ALL | format != Formats::ALL)
@@ -444,7 +444,7 @@ fn images_above_the_working_size_report_source_coordinates() {
 #[test]
 fn formats_display_their_schema_names() {
     use tapirscan::Format;
-    for format in Format::ALL {
+    for format in Format::VALUES {
         assert_eq!(format.to_string(), format.as_str());
     }
     assert_eq!(Format::QrCode.to_string(), "QRCode");

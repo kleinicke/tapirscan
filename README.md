@@ -49,12 +49,13 @@ formats, groups or both.
 
 <!-- END GENERATED FORMAT GROUPS -->
 
-Use `all` to find out which format you have, then select that one: it takes longer, and some rare
-formats have no check, so that other stripes in a picture can pass for a code. The formats of the
-last row are in no group, as they only give the text of `Code39` or `Telepen` differently. Python and
-JavaScript take the names as strings, for example `formats=["retail", "DataBar"]` in Python; the
-other languages have constants for them. The [format guide](docs/FORMATS.md) describes every format,
-its variants and EAN/UPC supplements.
+Use `all` to find out [which format you have](docs/FORMATS.md#which-format-is-it), then select that
+one: it takes longer, and some rare formats have no check, so that other stripes in a picture can
+pass for a code. `1D` and `2D` are the two halves of `extended`. The formats of the last row are in no
+group, as they only give the text of `Code39` or `Telepen` differently. Python and JavaScript take the
+names as strings, for example `formats=["retail", "DataBar"]` in Python; the other languages have
+constants for them. The [format guide](docs/FORMATS.md) describes every format, its variants and
+EAN/UPC supplements.
 
 ## Try it
 

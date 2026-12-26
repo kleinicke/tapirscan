@@ -394,7 +394,7 @@ payload when your application knows what it expects. Checksums reduce wrong
 reads but cannot rule them out.
 
 `payloadBytes` is supplied by the 2D formats (not `GS1Composite`), the postal formats, and
-the Code 39 variants (`Code32`, `PZN`, `Code39Extended`) as the raw Code 39 text.
+as the characters in the bars, `Code32`, `PZN`, `Code39Extended` and `TelepenNumeric`.
 It holds decoded data bytes before character-set interpretation, not raw
 codewords; Aztec Rune gives its value as decimal ASCII. Encoding `text` as UTF-8
 does not reconstruct these bytes. Use `Uint8Array.from(barcode.payloadBytes)`

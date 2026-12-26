@@ -551,8 +551,9 @@ The format names as an enum, each member equal to its name.
 
 `FORMAT_GROUPS: Mapping[FormatGroup, tuple[BarcodeFormat, ...]]`
 
-The formats of each group. `"common"` is the default. `list(BarcodeFormat)` also has
-those that `"all"` leaves out, which only give the text of another one differently.
+The formats of each group. `"common"` is the default. To scan for every kind of
+barcode, use `"all"` and not `list(BarcodeFormat)`: four of its formats replace the text
+of others.
 
 ### FormatSelection
 

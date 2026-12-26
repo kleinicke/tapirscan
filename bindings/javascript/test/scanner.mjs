@@ -222,6 +222,7 @@ test("explicit buffers default stride and validate storage across engine paths",
       for (const [formats, message] of [
         ["EAN-13", /: EAN-13\. Did you mean "EAN13"\?$/],
         [["qr"], /: qr\. Did you mean "QRCode"\?$/],
+        ["pharmacy", /: pharmacy\. Use "PZN" for Germany or "Code32" for Italy\.$/],
         ["DotMatrix", /: DotMatrix\. See https:/],
       ])
         assert.throws(() => scanner.inspect(image, { formats }), { name: "TypeError", message });

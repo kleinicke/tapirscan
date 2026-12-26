@@ -115,8 +115,8 @@ Results are identical with and without `parallel`, and WebAssembly ignores it.
 Groups: `Formats::RETAIL`, `COMMON`, `EXTENDED`, `ALL`, `ONE_D`, `TWO_D`, `POSTAL`, also with other
 formats, such as `Formats::RETAIL | Format::DataBar`. The
 [format guide](https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md#format-matrix) lists
-their formats. The list `Format::ALL` also has the four formats that `Formats::ALL` leaves out,
-which only give the text of another format differently. `Read` accepts a supplement when
+their formats. The list `Format::VALUES` also has the four that `Formats::ALL` leaves out, because
+they replace the text of other formats. `Read` accepts a supplement when
 present; `Require` drops retail reads without one. Non-retail formats are
 unaffected.
 

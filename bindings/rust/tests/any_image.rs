@@ -77,7 +77,9 @@ fn any_image_gives_the_same_finite_result_twice() {
     for (mode, images) in [(Mode::Low, 80), (Mode::Medium, 80), (Mode::High, 20)] {
         let options = ScannerOptions {
             mode,
-            formats: Format::ALL.iter().fold(Formats::ALL, |all, &one| all | one),
+            formats: Format::VALUES
+                .iter()
+                .fold(Formats::ALL, |all, &one| all | one),
             ean_add_on_policy: EanAddOnPolicy::Read,
             ..ScannerOptions::default()
         };

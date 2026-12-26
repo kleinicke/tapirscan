@@ -116,6 +116,7 @@ TypeScript reports every use of an old name. Plain JavaScript doesn't, so search
 | The type of `gs1` and `reader_initialization` (`readerInitialization`) of a barcode | They are plain booleans, not optional ones. In C they are 0 or 1, never -1                           |
 | Java: the constructors of `Barcode` with fewer arguments                            | Pass all of them                                                                                     |
 | Rust: the features `mode-low`, `mode-medium`, `mode-high`, `mode-very-high`         | Delete them; every build has all modes                                                               |
+| Rust: the list `Format::ALL`                                                        | `Format::VALUES`; to scan for every kind of barcode, use the group `Formats::ALL`                    |
 | Rust: a `match` on `Mode` or `EanAddOnPolicy`                                       | Add a `_` arm: later versions can add values                                                         |
 | Rust: `Error::Engine`                                                               | Removed, as no function returned it. `Error` is `#[non_exhaustive]`: a `match` on it needs a `_` arm |
 | Java: the environment variable `TAPIRSCAN_LIBRARY_DIR`                              | `-Dtapirscan.library=FILE`, or the library search path of the system                                 |

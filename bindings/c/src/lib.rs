@@ -414,7 +414,7 @@ pub extern "C" fn tapirscan_format_name(format: u64) -> *const c_char {
     static NAMES: OnceLock<Vec<(u64, CString)>> = OnceLock::new();
     NAMES
         .get_or_init(|| {
-            Format::ALL
+            Format::VALUES
                 .iter()
                 .filter_map(|f| Some((*f as u64, CString::new(f.as_str()).ok()?)))
                 .collect()
@@ -857,7 +857,7 @@ unsafe fn parse(
         let format = match format {
             None => None,
             Some(bits) => Some(
-                *Format::ALL
+                *Format::VALUES
                     .iter()
                     .find(|f| **f as u64 == bits)
                     .ok_or_else(|| invalid("format is not one format bit"))?,

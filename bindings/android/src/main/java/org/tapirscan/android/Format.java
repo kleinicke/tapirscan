@@ -5,7 +5,10 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.Set;
 
-/** A supported barcode symbology. */
+/**
+ * A supported barcode symbology. To scan for every kind of barcode, use {@link #ALL} and not
+ * {@link #values()}: four of these formats replace the text of others.
+ */
 public enum Format {
     /** EAN-13 retail barcode. */
     EAN13(1L, "EAN13"),

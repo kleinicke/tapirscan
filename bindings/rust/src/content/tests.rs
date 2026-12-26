@@ -87,7 +87,7 @@ fn gs1_element_strings() {
 fn symbology_identifiers_in_front_of_the_text() {
     let elements = "0109506000134352";
     let link = "https://id.gs1.org/01/09506000134352";
-    for &format in Format::ALL {
+    for &format in Format::VALUES {
         let plain = Syntax::Plain.identifier(format, elements);
         for syntax in [
             Syntax::Plain,

@@ -61,18 +61,24 @@ def known_names() -> dict[str, str]:
     return {plain_name(name): str(name) for name in (*FORMAT_BITS, *FORMAT_GROUPS)}
 
 
-# The groups that this version no longer has.
-REMOVED_GROUPS = {
-    "common1D": ' Use ["retail", "Code128", "Code39", "ITF"].',
-    "gs1": ' Use ["extended", "GS1Composite"]; they read codes without GS1 data too.',
+# Names that the search for a close one would miss: groups that this version no longer
+# has, and what formats are called elsewhere.
+OTHER_NAMES = {
+    "common1d": 'Use ["retail", "Code128", "Code39", "ITF"].',
+    "gs1": 'Use ["extended", "GS1Composite"]; they read codes without GS1 data too.',
+    "pharmacy": "Use 'PZN' for Germany or 'Code32' for Italy.",
+    "pharmazentralnummer": "Did you mean 'PZN'?",
+    "italianpharmacode": "Did you mean 'Code32'?",
+    "aic": "Did you mean 'Code32'?",
+    "code39fullascii": "Did you mean 'Code39Extended'?",
 }
 
 
 def suggestion(name: str) -> str:
     """Return " Did you mean ...?" for a misspelled format or group, or ""."""
-    if name in REMOVED_GROUPS:
-        return REMOVED_GROUPS[name]
     known, plain = known_names(), plain_name(name)
+    if plain in OTHER_NAMES:
+        return f" {OTHER_NAMES[plain]}"
     close = [plain] if plain in known else get_close_matches(plain, known)
     if not close and plain:  # An abbreviation, such as "QR".
         close = [key for key in known if key.startswith(plain)][:3]

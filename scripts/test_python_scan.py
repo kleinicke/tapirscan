@@ -796,6 +796,8 @@ class Formats(unittest.TestCase):
             ("Datamatrx", r"Did you mean 'DataMatrix'"),
             (["EAN13", "gs1"], r"""'gs1'\. Use \["extended", "GS1Composite"\]"""),
             ("common1D", r"""'common1D'\. Use \["retail", "Code128", """),
+            ("ItalianPharmacode", r"Did you mean 'Code32'\?"),
+            ("Pharmacy", r"Use 'PZN' for Germany or 'Code32' for Italy\."),
             ("nonsense", r"Unknown barcode format 'nonsense'\.$"),
             ([None], "Unknown barcode format None"),
             ([], "empty"),

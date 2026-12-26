@@ -205,18 +205,18 @@ return all (`maxNumberOfSymbols` caps zxing-wasm at 255; use `barcodes.slice(0, 
 Effort is a mode, fixed when the scanner is created: in the browser import
 `tapirscan/browser/<mode>`; the core, `tapirscan/browser` and Python take `mode`.
 
-| Reference reader                                                       | Tapirscan                                                                 |
-| ---------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| `tryHarder: false`                                                     | Low (fast frames; Medium reads more blurred ones)                         |
-| `tryHarder: true` (zxing-wasm default)                                 | Medium (default); High for hard stills                                    |
-| `minLineCount`, `isPure`, `tryDownscale`                               | no equivalent                                                             |
-| `binarizer`, `tryDenoise`, `tryInvert`                                 | no equivalent                                                             |
-| `tryRotate`                                                            | no option; orientation is always searched                                 |
-| `tryCode39ExtendedMode`                                                | select `Code39Extended`                                                   |
-| `textMode`, `characterSet`, `returnErrors`, `validateOptionalChecksum` | no equivalent                                                             |
-| `eanAddOnSymbol` Ignore / Read / Require                               | `eanAddOnPolicy` `"ignore"` / `"read"` / `"require"`                      |
-| `bytes` / `getRawBytes()`                                              | `payload_bytes` / `payloadBytes`: 2D and postal formats, Code 39 variants |
-| `orientation`, `isMirrored`, `ecLevel`                                 | none; derive rotation from `polygon`                                      |
+| Reference reader                                                       | Tapirscan                                                                                   |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `tryHarder: false`                                                     | Low (fast frames; Medium reads more blurred ones)                                           |
+| `tryHarder: true` (zxing-wasm default)                                 | Medium (default); High for hard stills                                                      |
+| `minLineCount`, `isPure`, `tryDownscale`                               | no equivalent                                                                               |
+| `binarizer`, `tryDenoise`, `tryInvert`                                 | no equivalent                                                                               |
+| `tryRotate`                                                            | no option; orientation is always searched                                                   |
+| `tryCode39ExtendedMode`                                                | select `Code39Extended`                                                                     |
+| `textMode`, `characterSet`, `returnErrors`, `validateOptionalChecksum` | no equivalent                                                                               |
+| `eanAddOnSymbol` Ignore / Read / Require                               | `eanAddOnPolicy` `"ignore"` / `"read"` / `"require"`                                        |
+| `bytes` / `getRawBytes()`                                              | `payload_bytes` / `payloadBytes`: 2D and postal formats, Code 39 variants, `TelepenNumeric` |
+| `orientation`, `isMirrored`, `ecLevel`                                 | none; derive rotation from `polygon`                                                        |
 
 ## No result
 

@@ -20,16 +20,21 @@ export function resolveFormats(input: readonly string[] | string = "common"): Fo
   });
   return [...new Set(formats)];
 }
-/** The groups that this version no longer has. */
-const removed: Record<string, string> = {
-  common1D: 'Use ["retail", "Code128", "Code39", "ITF"].',
+/** Groups that this version no longer has, and what formats are called elsewhere. */
+const otherNames: Record<string, string> = {
+  common1d: 'Use ["retail", "Code128", "Code39", "ITF"].',
   gs1: 'Use ["extended", "GS1Composite"]; they read codes without GS1 data too.',
+  pharmacy: 'Use "PZN" for Germany or "Code32" for Italy.',
+  pharmazentralnummer: 'Did you mean "PZN"?',
+  italianpharmacode: 'Did you mean "Code32"?',
+  aic: 'Did you mean "Code32"?',
+  code39fullascii: 'Did you mean "Code39Extended"?',
 };
 /** The known name that `name` most likely means: `qr`, `EAN-13` and `code_128` are common. */
 function hintFor(name: string): string {
-  if (hasKey(removed, name)) return removed[name]!;
   const plain = (text: string) => text.toLowerCase().replaceAll(/[^a-z\d]/g, "");
   const wanted = plain(name);
+  if (hasKey(otherNames, wanted)) return otherNames[wanted];
   const known = [...Object.keys(formatGroups), ...Object.keys(formatBits)];
   const meant =
     known.find((each) => plain(each) === wanted) ??

@@ -66,18 +66,31 @@ Which group to choose:
 - `common`, the default, has what most apps meet, and `retail` what is on packages in shops. For
   loose produce and coupons, add `DataBar` and `DataBarExpanded` to it.
 - `extended` adds the formats of tickets, ID cards, parcels, hospitals and libraries.
-- `all` tells you which format an unknown code has; then select that one. It takes longer, and some
-  of its formats have no check or a weak one (`MSIPlessey`, `Code11`, `Pharmacode` and the 2 of 5
-  formats), so that other stripes in a picture can pass for a code.
+- `all` tells you [which format an unknown code has](#which-format-is-it); then select that one. It
+  takes longer, and some of its formats have no check or a weak one (`MSIPlessey`, `Code11`,
+  `Pharmacode` and the 2 of 5 formats), so that other stripes in a picture can pass for a code.
+- `1D` and `2D` are the bar codes and the 2D codes of `extended`. They leave out what is rare: every
+  2D format together takes two and a half to three times the work of `2D`.
 - `postal` is for letters. Labels of parcels use formats of `common` and `extended`.
 
-A format is a way to turn bars into text. `Code32`, `PZN` and `Code39Extended` report
-other text than `Code39` for the same bars, and `TelepenNumeric` reads the characters of
-a Telepen label as pairs of digits, so each is a format of its own. No group has these
-four: with them, a plain Code 39 number could come back as a pharmacy number. A variant with the
-same text as its base format, such as ITF-14, SSCC-18, LOGMARS, HIBC or a stacked
+### Which format is it?
+
+Scan the code with `all`. The result names the format to select, except for four formats that are in
+no group. They give the text of the same bars differently, and nothing in a symbol says for sure
+which text is meant: with them, a plain Code 39 number could come back as a pharmacy number.
+
+| `all` finds                                                            | Select           | Which then gives |
+| ---------------------------------------------------------------------- | ---------------- | ---------------- |
+| `Code39` with six digits and capitals, such as `0CSSBD`, on a medicine | `Code32`         | `012345676`      |
+| `Code39` with a hyphen and seven or eight digits, such as `-02532876`  | `PZN`            | `02532876`       |
+| `Code39` with `+`, `/`, `$` or `%` before letters, such as `T+A+P+I+R` | `Code39Extended` | `Tapir`          |
+| `Telepen` with odd or invisible characters where digits are printed    | `TelepenNumeric` | the digits       |
+
+A variant with the same text as its base format, such as ITF-14, SSCC-18, LOGMARS, HIBC or a stacked
 DataBar, is reported as the base format; many are recognized by their
 [content](CONTENT.md#variants-of-a-symbology).
+
+### Groups and names in your language
 
 Constants follow each language: Rust `Formats::ONE_D`, C `TAPIRSCAN_FORMATS_1D`,
 C++ `Formats::one_d()`, Java `Format.ONE_D` and Swift `.oneD`. A selection can mix groups and
@@ -210,8 +223,15 @@ of a shift character and a letter: `+H+I` is `hi`, `$I` a tab, `/A` `!`, `%V`
 the expanded text (`hi`), with the raw text in the payload bytes. Nothing in a symbol says
 which one is meant: plain data such as `A+B` would change its meaning.
 
-If both are selected, symbols without shift characters, or with pairs that are not valid, are
-`Code39`. With `Code39Extended` alone, those with invalid pairs are undecoded regions.
+If both are selected, symbols without shift characters, health industry labels (HIBC) and those with
+pairs that are not valid are `Code39`. With `Code39Extended` alone, those with invalid pairs are
+undecoded regions.
+
+### Telepen (Telepen, TelepenNumeric)
+
+`Telepen` returns ASCII text, and digits where the symbol says that it holds pairs of them. Older
+labels hold pairs of digits without saying so. `TelepenNumeric` reads those: it gives the digits, with
+the characters that `Telepen` would return in the payload bytes.
 
 ### MSI Plessey
 

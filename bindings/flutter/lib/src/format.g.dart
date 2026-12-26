@@ -3,6 +3,8 @@
 
 /// A supported barcode symbology. Enable only the formats you need: each 2D
 /// format searches the whole image. New formats may be added in minor releases.
+/// To scan for every kind of barcode, use [all] and not [values]: four of these
+/// formats replace the text of others.
 enum Format {
   /// EAN-13 retail barcode.
   ean13('EAN13', 1),
