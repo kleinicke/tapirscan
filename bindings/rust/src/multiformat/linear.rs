@@ -891,6 +891,14 @@ fn c128_goes_on<'a>(runs: impl Iterator<Item = &'a f32>, module: f32) -> bool {
         })
         && elements >= 4
 }
+/// Whether the last of the characters, from the start on, is the check of the others.
+fn c128_checks(values: &[usize]) -> bool {
+    let Some((check, [start, data @ ..])) = values.split_last() else {
+        return false;
+    };
+    let sum: usize = data.iter().zip(1..).map(|(n, i)| i * n).sum();
+    (start + sum) % 103 == *check
+}
 fn code128(r: &[f32], s: usize, retain_failed: bool) -> Option<Read> {
     let module = r[s..s + 6].iter().sum::<f32>() / 11.;
     // All start patterns begin with two modules, one and one.
@@ -947,8 +955,15 @@ fn code128(r: &[f32], s: usize, retain_failed: bool) -> Option<Read> {
         })?;
         err += e;
         if v == 106 {
+            // Clear characters and their check make a label safe that is trimmed or framed on
+            // one side only.
+            let enclosed = !edge_start
+                && weak == 0
+                && s > 1
+                && side_quiet(after(r, at + 7), module, 2.5)
+                && c128_checks(&values);
             if !c128_stop(&r[at..], edge_start || weak > 0)
-                || !quiet(r, s, at + 7, module, 2.5)
+                || !(enclosed || quiet(r, s, at + 7, module, 2.5))
                 || c128_goes_on(r[at + 7..].iter(), r[at..at + 6].iter().sum::<f32>() / 11.)
                 || values.len() < 3
                 // Edge-matched characters rely on the check; keep them a minority.
@@ -956,16 +971,8 @@ fn code128(r: &[f32], s: usize, retain_failed: bool) -> Option<Read> {
             {
                 return None;
             }
-            let check = values.pop()?;
-            let valid = (values[0]
-                + values
-                    .iter()
-                    .enumerate()
-                    .skip(1)
-                    .map(|(i, &n)| i * n)
-                    .sum::<usize>())
-                % 103
-                == check;
+            let valid = c128_checks(&values);
+            values.pop();
             if !valid && (!retain_failed || edge_start || weak > 0) {
                 return None;
             }
