@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypedDict, cast
 
 from tapirscan import _images
-from tapirscan._format_registry import BarcodeFormat  # noqa: TC001 - like `os`.
+from tapirscan._format_registry import FORMAT_BITS, BarcodeFormat
 from tapirscan._formats import plain_name, suggestion
 from tapirscan._inputs import ImageError, ImageInput, PixelImage
 
@@ -946,7 +946,7 @@ class VerifyContrast:
 
 @dataclass(frozen=True)
 class VerifyResult:
-    """What `verify` found."""
+    """What `verify` found. It is true if every try was read."""
 
     ok: bool
     """True when every try decoded to the encoded text."""
@@ -961,6 +961,10 @@ class VerifyResult:
     warnings: list[str]
     """Things a pass does not prove, e.g. rounded or circle eyes that OpenCV-based
     readers do not read (`verify` only tries the Tapirscan scanner)."""
+
+    def __bool__(self) -> bool:
+        """Return `ok`."""
+        return self.ok
 
 
 _VERIFY_SIZES = (2.5, 3.0, 4.0)
@@ -991,17 +995,19 @@ def verify(
 
     Args:
         format: As in `image`.
-        data: As in `image`.
+        data: As in `image`. The scanner has to return the same text, or the same bytes
+            if this is bytes.
         scanner_mode: The effort of the scans.
         options: As in `image`, without those that set the scale: `module_size`,
             `module_mm`, `dpi`, `width`, `height`, `snap` and `rotate`.
 
     Raises:
-        WriteError: As in `image`, and for an option that sets the scale.
+        WriteError: As in `image`, for an option that sets the scale, and for
+            `DXFilmEdge`, which Tapirscan doesn't read.
 
     Example:
         >>> result = verify("QRCode", "https://example.com/menu", module_shape="dots")
-        >>> if not result.ok:
+        >>> if not result:
         ...     print(result.failures)
 
     """
@@ -1011,7 +1017,10 @@ def verify(
             msg = f"`{key}` is set by verify"
             raise _invalid(msg)
     symbol = {k: v for k, v in options.items() if k in SymbolOptions.__optional_keys__}
-    expected = encode(format, data, **cast("SymbolOptions", symbol)).text
+    code = encode(format, data, **cast("SymbolOptions", symbol))
+    if code.format not in FORMAT_BITS:
+        msg = f"Tapirscan doesn't read {code.format}"
+        raise WriteError(code="unsupported", message=msg)
     tries = [
         (size, rotate, blur)
         for size in _VERIFY_SIZES
@@ -1026,12 +1035,16 @@ def verify(
         drawn.append(_gray(img, blur=blur))
     from tapirscan import Scanner  # noqa: PLC0415
 
-    scanner = Scanner(mode=scanner_mode, formats=cast("Any", format))
+    scanner = Scanner(mode=scanner_mode, formats=cast("Any", code.format))
     failures: list[VerifyFailure] = []
     for (size, rotate, blur), pixels in zip(tries, drawn, strict=True):
-        texts = scanner.scan(pixels).values
-        if expected in texts:
+        found = scanner.scan(pixels)
+        if code.text in found.values or (
+            not isinstance(data, str)
+            and bytes(data) in [barcode.payload_bytes for barcode in found]
+        ):
             continue
+        texts = found.values
         reason = f"read {texts[0]!r}" if texts else "not decoded"
         failures.append(
             {"module_size": size, "rotate": rotate, "blur": blur, "reason": reason}
@@ -1043,7 +1056,7 @@ def verify(
         _over(options.get("eye_color", options.get("foreground", "000000")), page)
     )
     warnings = []
-    if format == "QRCode" and options.get("eye_shape", "square") != "square":
+    if code.format == "QRCode" and options.get("eye_shape", "square") != "square":
         warnings.append(
             "verify only tests the Tapirscan scanner; "
             "OpenCV-based readers will not read rounded or circle eyes"

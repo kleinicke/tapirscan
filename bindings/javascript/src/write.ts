@@ -896,7 +896,9 @@ class WasmWriter implements Writer {
       if ((options as Record<string, unknown>)[key] !== undefined)
         throw invalid(`\`${key}\` is set by verify`);
     const { scanner: scannerOptions, ...drawing } = options;
-    const expected = this.encode(format, data, symbolOnly(drawing)).text;
+    const { format: name, text: expected } = this.encode(format, data, symbolOnly(drawing));
+    if (name === "DXFilmEdge")
+      throw new WriteError("unsupported", `Tapirscan doesn't read ${name}`);
     const tries = VERIFY_SIZES.flatMap((moduleSize) =>
       VERIFY_ROTATIONS.flatMap((rotate) =>
         [false, true].map((blur) => ({ moduleSize, rotate, blur })),
@@ -925,18 +927,22 @@ class WasmWriter implements Writer {
     const scanner = await Scanner.create({
       mode: "medium",
       ...scannerOptions,
-      // Lint resolves `tapirscan` without the tsconfig path and sees the wider type.
-      // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
-      formats: [format as Exclude<WriteFormat, "DXFilmEdge">],
+      formats: [name],
     });
     const failures: VerifyFailure[] = [];
     try {
       tries.forEach((t, i) => {
-        const found = scanner.scan(images[i]).barcodes.map((b) => b.text);
-        if (!found.includes(expected))
+        const { barcodes } = scanner.scan(images[i]);
+        const read = barcodes.some(
+          (b) =>
+            b.text === expected ||
+            (typeof data !== "string" && b.payloadBytes?.join() === data.join()),
+        );
+        if (!read)
           failures.push({
             ...t,
-            reason: found.length === 0 ? "not decoded" : `read ${JSON.stringify(found[0])}`,
+            reason:
+              barcodes.length === 0 ? "not decoded" : `read ${JSON.stringify(barcodes[0].text)}`,
           });
       });
     } finally {
@@ -949,7 +955,7 @@ class WasmWriter implements Writer {
       failures,
       contrast,
       warnings:
-        format === "QRCode" && drawing.eyeShape !== undefined && drawing.eyeShape !== "square"
+        name === "QRCode" && drawing.eyeShape !== undefined && drawing.eyeShape !== "square"
           ? [
               "verify only tests the Tapirscan scanner; OpenCV-based readers will not read rounded or circle eyes",
             ]

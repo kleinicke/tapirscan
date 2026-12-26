@@ -465,7 +465,7 @@ from tapirscan.write import verify
 result = verify(
     "QRCode", "https://example.com/menu", module_shape="rounded", logo=logo, version=10
 )
-if not result.ok:
+if not result:  # or result.ok
     # [{"module_size": 2.5, "rotate": 15.0, "blur": True, "reason": "not decoded"}]
     print(result.failures)
 ```
@@ -473,8 +473,9 @@ if not result.ok:
 It takes the same symbol and style options as `image`, except those that set the
 scale (`moduleSize`, `moduleMm`, `dpi`, `width`, `height`, `snap`, `rotate`),
 which are an error. It makes 12 tries (see the table), each read with the scanner
-restricted to the format; `ok` means all 12 decoded to the encoded text. The
-scanner is loaded when you call `verify`, never when you import the writer (in
+restricted to the format; `ok` means all 12 decoded to the encoded text (in Python
+the result itself is then true). Data given as bytes also passes if the scanner
+returns the same bytes. The scanner is loaded when you call `verify`, never when you import the writer (in
 JavaScript a `scanner` option takes scanner options such as `mode` and
 `loadWasm`; in Python the keyword is `scanner_mode`). `contrast` holds the WCAG
 ratios of foreground and of eye color against the background. `warnings` lists

@@ -902,6 +902,11 @@ class StyledQrTest(unittest.TestCase):
             with self.subTest(style=style), self.assertRaises(WriteError) as caught:
                 verify("QRCode", "x", **style)  # type: ignore[arg-type]
             self.assertEqual(caught.exception.code, "invalid_option")
+        self.assertTrue(verify("qrcode", "any case"))
+        self.assertTrue(verify("QRCode", bytes(range(128, 200))))  # Not text.
+        self.assertFalse(blank)
+        with self.assertRaisesRegex(WriteError, "doesn't read DXFilmEdge"):
+            verify("DXFilmEdge", "115-10/11A")
         with self.assertRaisesRegex(WriteError, "`module_size` is set by verify"):
             verify("QRCode", "x", module_size=3)
         with self.assertRaisesRegex(WriteError, "unknown option"):

@@ -1016,6 +1016,9 @@ test("verify reads a styled code back and reports contrast", async () => {
   assert.equal(result.warnings.length, 1);
   assert.match(result.warnings[0], /OpenCV/);
   assert.ok((await writer.verify("DataMatrix", "(01)09501101530003", { gs1: true })).ok);
+  const bytes = new Uint8Array(40).map((_, i) => 128 + i); // Not text.
+  assert.ok((await writer.verify("QRCode", bytes)).ok);
+  await assert.rejects(writer.verify("DXFilmEdge", "115-10/11A"), { code: "unsupported" });
   const plain = await writer.verify("QRCode", "plain", { scanner: { mode: "high" } });
   assert.deepEqual([plain.ok, plain.tried, plain.warnings], [true, 12, []]);
   // Ink with alpha is composited over the background, which is over white:
