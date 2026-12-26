@@ -540,16 +540,9 @@ fn link(groups: Vec<Group>, lags: &[f32; LAGS]) -> Vec<Linked> {
     linked
 }
 
-/// How evenly the light along a piece rises and falls in both of its halves, and in one at least.
-#[derive(Default)]
-pub(super) struct Evenness {
-    pub both: f32,
-    pub one: f32,
-}
-
 /// How evenly the light along a piece rises and falls, as bars make it: how like itself it is
-/// about a bar further on. 0 for weak or short waves.
-pub(super) fn evenness(frame: &Frame<'_>, piece: &Piece) -> Evenness {
+/// about a bar further on, in the better one of its halves. 0 for weak or short waves.
+pub(super) fn evenness(frame: &Frame<'_>, piece: &Piece) -> f32 {
     /// Spacing of the bars as shares of the width of a piece.
     const PITCHES: [f32; 2] = [0.14, 0.6];
     const MIN_LENGTH: f32 = 50.;
@@ -557,12 +550,10 @@ pub(super) fn evenness(frame: &Frame<'_>, piece: &Piece) -> Evenness {
     const MIN_SIZE: f32 = 2.;
     let [length, width] = [piece.length, piece.width].map(f64_f32);
     if length < MIN_LENGTH {
-        return Evenness::default();
+        return 0.;
     }
-    let line = [piece.centre, piece.axis].map(|p| p.map(f64_f32));
-    let count = f32_usize(length / STEP) + 1;
-    let over = [-0.1, 0., 0.1].map(|v| v * width).into_iter();
-    let dark = frame.strip(line.into(), over, (-length / 2., STEP), count);
+    let dark = along(frame, piece, [-0.1, 0., 0.1]);
+    let count = dark.len();
     let around = f32_usize(0.5 * width / STEP).max(4);
     let mut sums = vec![0.; count + 1];
     for (i, dark) in dark.iter().enumerate() {
@@ -574,22 +565,33 @@ pub(super) fn evenness(frame: &Frame<'_>, piece: &Piece) -> Evenness {
     };
     let waves: Vec<f32> = (0..count).map(|i| dark[i] - near(i)).collect();
     if dot(&waves, &waves) < MIN_SIZE * MIN_SIZE * usize_f32(count) {
-        return Evenness::default();
+        return 0.;
     }
     let [least, most] = PITCHES.map(|pitch| f32_usize(pitch * width / STEP));
-    let halves = waves.chunks_exact(count / 2).map(|half| {
+    let halves = waves.chunks_exact(count / 2);
+    let alike = halves.flat_map(|half| {
         let lags = least.max(4)..most.max(8).min(half.len() / 4);
-        let alike = lags.map(|lag| {
+        lags.map(move |lag| {
             let (a, b) = (&half[lag..], &half[..half.len() - lag]);
             dot(a, b) / (dot(a, a) * dot(b, b)).sqrt()
-        });
-        alike.fold(0., f32::max)
+        })
     });
-    let none = Evenness { both: 1., one: 0. };
-    halves.fold(none, |all, half| Evenness {
-        both: all.both.min(half),
-        one: all.one.max(half),
-    })
+    alike.fold(0., f32::max)
+}
+
+/// Whether a piece is darker than what lies on both sides of it.
+pub(super) fn stands_out(frame: &Frame<'_>, piece: &Piece) -> bool {
+    let [above, own, below] = [-0.8, 0., 0.8].map(|v| mean(&along(frame, piece, [v])));
+    own > above.max(below)
+}
+
+/// The darkness along a piece over places across it, in shares of its width.
+fn along<const N: usize>(frame: &Frame<'_>, piece: &Piece, across: [f32; N]) -> Vec<f32> {
+    let [length, width] = [piece.length, piece.width].map(f64_f32);
+    let line = [piece.centre, piece.axis].map(|p| p.map(f64_f32));
+    let across = across.map(|v| v * width).into_iter();
+    let count = f32_usize(length / STEP) + 1;
+    frame.strip(line.into(), across, (-length / 2., STEP), count)
 }
 
 /// Spacing of the bars in heights of the band, and at least in pixels.
@@ -619,6 +621,25 @@ fn strips<'a>(
         let strips = Strips::cut(frame, &band, two).into_iter();
         ways.zip(strips)
             .filter_map(|(band, strips)| Some((band, strips?)))
+    })
+}
+
+/// Whether a band looks like bars of one of the `shapes`.
+pub(super) fn may_hold(frame: &Frame<'_>, band: &Band, shapes: &[Shape]) -> bool {
+    /// Most that the paper on the evener side varies by, as a share of the contrast.
+    const VARIES: f32 = 0.2;
+    strips(frame, *band, shapes).any(|(band, strips)| {
+        let from = strips.from + usize_f32(strips.first) * STEP;
+        let count = strips.dark[1].len() - 2 * strips.first;
+        PAPER.iter().any(|&side| {
+            let paper = frame.strip_of(&band, across(side).into_iter(), (from, STEP), count);
+            let middle = mean(&paper);
+            let off = paper
+                .iter()
+                .map(|dark| (dark - middle).powi(2))
+                .sum::<f32>();
+            (off / usize_f32(count)).sqrt() < VARIES * strips.full
+        })
     })
 }
 

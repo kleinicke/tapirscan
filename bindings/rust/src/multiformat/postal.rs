@@ -115,15 +115,7 @@ pub fn detect(
     regions: &mut regions::Regions,
     binary_images: &mut binarization::Images<'_>,
 ) -> Vec<Detection> {
-    let (mut reads, boxes) = read_dark(
-        image,
-        size,
-        effort,
-        mask,
-        regions,
-        binary_images,
-        postal_gray::BANDS[0],
-    );
+    let (mut reads, boxes) = read_dark(image, size, effort, mask, regions, binary_images, true);
     if !reads.is_empty() {
         return reads;
     }
@@ -137,15 +129,7 @@ pub fn detect(
         let size = [right - left, bottom - top];
         let mut images = binarization::Images::new(&copy, size[0], size[1]);
         let mut ignored = regions::Regions::default();
-        let (found, ..) = read_dark(
-            &copy,
-            size,
-            effort,
-            mask,
-            &mut ignored,
-            &mut images,
-            postal_gray::BANDS[1],
-        );
+        let (found, ..) = read_dark(&copy, size, effort, mask, &mut ignored, &mut images, false);
         for mut read in found {
             for corner in &mut read.polygon {
                 *corner = [corner[0] + usize_f32(left), corner[1] + usize_f32(top)];
@@ -171,7 +155,7 @@ fn read_dark(
     mask: u64,
     regions: &mut regions::Regions,
     binary_images: &mut binarization::Images<'_>,
-    bands: usize,
+    whole: bool,
 ) -> (Vec<Detection>, Vec<Bounds>) {
     let mut boxes = Vec::new();
     let [width, height] = size;
@@ -209,17 +193,17 @@ fn read_dark(
     if effort > 0 && reads.is_empty() {
         // A second look also finds parts of two-state symbols, which pass their check by chance.
         // Even light hides what covers the end of a symbol, and a part of a KIX symbol is one.
-        let whole = |row: &Row| {
+        let complete = |row: &Row| {
             !row.two_state || !postal_strip::goes_on(Gray::new(image, width, height), row)
         };
         let readable = |row: &Row, look: Look| {
             read(image, size, row, &selected).is_some_and(|(format, _, row)| match look {
                 Look::Plain => true,
-                Look::Slanted => whole(&row),
-                Look::Levelled => format != Format::Kix && whole(&row),
+                Look::Slanted => complete(&row),
+                Look::Levelled => format != Format::Kix && complete(&row),
             })
         };
-        let (rows, light) = postal_gray::read(image, size, mask, bands, readable);
+        let (rows, light) = postal_gray::read(image, size, mask, whole, readable);
         consume(image, size, &rows, &selected, regions, &mut reads);
         boxes = light;
     }
@@ -258,7 +242,7 @@ fn read_reduced(
         mask,
         &mut ignored,
         &mut images,
-        postal_gray::BANDS[0],
+        true,
     );
     for value in reads.iter_mut().flat_map(|r| &mut r.polygon).flatten() {
         *value *= 2.;
@@ -367,6 +351,20 @@ mod tests {
             for selected in [bit, MASK] {
                 assert_eq!(scan(&gray, w, h, 1, selected), [text], "{module}");
             }
+        }
+    }
+
+    #[test]
+    fn small_and_large_light_symbols_read() {
+        let symbols = [
+            (AUSPOST_DUMP, "1139987520", 1., 0),
+            (POSTNET_DUMP, "123455", 1.3, 3),
+            (KIX_DUMP, "2500GG30250", 12., 1),
+        ];
+        for (dump, text, module, blur) in symbols {
+            let (dark, w, h) = render_on_paper(&zint_bars(dump), module, 3., blur);
+            let light: Vec<u8> = dark.iter().map(|light| !light).collect();
+            assert_eq!(scan(&light, w, h, 1, MASK), [text], "{module}");
         }
     }
 

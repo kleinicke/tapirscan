@@ -10,7 +10,7 @@ use crate::multiformat::formats::{
     AUSTRALIA_POST, INTELLIGENT_MAIL, JAPAN_POST, KIX, MAILMARK, PLANET, POSTNET, RM4SCC,
 };
 use crate::multiformat::four_state::{Piece, Row};
-use crate::multiformat::numeric::{f32_usize, f64_f32, usize_f32};
+use crate::multiformat::numeric::{f32_usize, f64_f32, usize_f32, usize_f64};
 use bands::{Band, Frame};
 use fit::Kind;
 use std::borrow::Cow;
@@ -41,14 +41,17 @@ fn shapes(mask: u64) -> Vec<Shape> {
     shapes.map(|(_, kind, bars)| (kind, bars)).collect()
 }
 
-/// The strongest bands searched in a frame, and in a box around light bars or a shadow.
-pub(crate) const BANDS: [usize; 2] = [bands::PIECES, 4];
+/// What is tried in a whole frame, and in a box around light bars or the edge of a shadow: the
+/// strongest pieces of bands, the most evenly striped bands that may also be symbols seen at an
+/// angle, and the ways to lay the bars of a shape into a band that are worth a fit.
+const WHOLE: [usize; 3] = [30, 6, 4];
+const BOX: [usize; 3] = [4, 1, 1];
 
-/// The most evenly striped bands that are also tried as symbols seen at an angle.
-const SLANTED: usize = 6;
+/// Light pieces of each copy of a frame that may be bars.
+const LIGHT_PIECES: usize = 4;
 
-/// Ways to lay the bars of a shape into a band that are worth a fit.
-const STARTS: usize = 4;
+/// Height in pixels up to which bars are read from gray levels, as higher ones stand apart.
+const HIGHEST: f32 = 45.;
 
 /// How a row was looked for: in the picture as it is, as a symbol seen at an angle, or with the
 /// steps in the light gone.
@@ -59,22 +62,31 @@ pub(crate) enum Look {
     Levelled,
 }
 
-/// The rows of dark bars of the symbols in a frame that `readable` accepts, and boxes
-/// around what may be rows of light bars: left, top, right and bottom.
+/// The rows of dark bars of the symbols in a frame that `readable` accepts, or if it is a `whole`
+/// one without any, boxes around what may be light bars: left, top, right and bottom.
 pub(crate) fn read(
     gray: &[u8],
     size: [usize; 2],
     mask: u64,
-    most: usize,
+    whole: bool,
     readable: impl Fn(&Row, Look) -> bool,
 ) -> (Vec<Row>, Vec<[usize; 4]>) {
     let light = Cow::Borrowed(&gray[..size[0] * size[1]]);
     let frames = Frame::copies(light, size);
-    let (bands, [dark, light]) = bands::find(&frames, most);
+    let ([most, slanted, ways], light) = if whole {
+        (WHOLE, LIGHT_PIECES)
+    } else {
+        (BOX, 0)
+    };
+    let [dark, light] = bands::pieces(&frames, [most, light]);
+    let mut bands = bands::bands(&frames, &dark, HIGHEST);
     let frame = &frames[0];
     let wanted = shapes(mask);
+    if !whole {
+        bands.retain(|band| starts::may_hold(frame, band, &wanted));
+    }
     let read = |band, slanted, look| {
-        row(frame, band, &wanted, slanted, STARTS, |row| {
+        row(frame, band, &wanted, slanted, ways, |row| {
             readable(row, look)
         })
     };
@@ -84,7 +96,7 @@ pub(crate) fn read(
         .collect();
     if found.is_empty() {
         // A second look, as symbols seen at an angle.
-        let rows = evenest(frame, bands).take(SLANTED);
+        let rows = evenest(frame, bands).take(slanted);
         found.extend(rows.filter_map(|band| read(band, true, Look::Slanted)));
         // Bars that a shadow crosses, in even light. That hides what covers the end of a
         // symbol, and KIX has no check that would tell.
@@ -95,12 +107,17 @@ pub(crate) fn read(
             }));
         }
     }
-    (found, light_boxes(frame, &light))
+    let boxes = if whole && found.is_empty() {
+        light_boxes(&frames, &light, &wanted)
+    } else {
+        Vec::new()
+    };
+    (found, boxes)
 }
 
 /// The bands, the most evenly striped first.
 fn evenest(frame: &Frame<'_>, bands: Vec<Band>) -> impl Iterator<Item = Band> {
-    let even = |band: Band| (starts::evenness(frame, &band.piece()).one, band);
+    let even = |band: Band| (starts::evenness(frame, &band.piece()), band);
     let mut rated: Vec<(f32, Band)> = bands.into_iter().map(even).collect();
     rated.sort_by(|a, b| b.0.total_cmp(&a.0));
     rated.into_iter().map(|(_, band)| band)
@@ -124,7 +141,7 @@ fn row(
 /// light, once it is even.
 fn level_row(
     frames: &[Frame<'_>],
-    pieces: &[Piece],
+    pieces: &[(usize, Piece)],
     shapes: &[Shape],
     readable: impl Fn(&Row) -> bool,
 ) -> Option<Row> {
@@ -132,12 +149,15 @@ fn level_row(
         return None;
     };
     let gains = level::Gains::new(half);
-    let lines = pieces.iter().map(|piece| (piece, line(piece)));
+    let whole = pieces
+        .iter()
+        .map(|&(k, piece)| piece.scaled(usize_f64(1 << k)));
+    let lines = whole.map(|piece| (piece, line(&piece)));
     // The piece may end at the edge of the shadow.
     let uneven = lines.filter(|(_, (along, [length, height]))| {
         gains.differ(*along, [2. * (length + height), *height])
     });
-    let rated = uneven.map(|(piece, line)| (starts::evenness(frame, piece).one, line));
+    let rated = uneven.map(|(piece, line)| (starts::evenness(frame, &piece), line));
     let best = rated.max_by(|a, b| a.0.total_cmp(&b.0));
     let (_, (along, [length, height])) = best?;
     // The edge of a shadow leaves at least half of a symbol to one of its pieces, and from the
@@ -151,7 +171,9 @@ fn level_row(
     let part = gains.level(frame, around);
     let size = [part.width, part.height];
     let copies = Frame::copies(part.light, size);
-    let (mut bands, _) = bands::find(&copies, BANDS[1]);
+    let [most, _, ways] = BOX;
+    let [pieces, _] = bands::pieces(&copies, [most, 0]);
+    let mut bands = bands::bands(&copies, &pieces, HIGHEST);
     bands.retain(|band| {
         let centre = shifted(band.centre);
         let length = band.length + 2. * band.height;
@@ -165,7 +187,7 @@ fn level_row(
     };
     // One way each: more of them also read more symbols wrongly whose end is covered.
     let read = |slanted| {
-        row(frame, band, shapes, slanted, 1, |row| {
+        row(frame, band, shapes, slanted, ways, |row| {
             readable(&placed(row))
         })
     };
@@ -192,44 +214,44 @@ fn around(
     [from(0), from(1), to(0, frame.width), to(1, frame.height)]
 }
 
-/// Boxes around the most evenly striped of the light `pieces`, with room for the ends of the
-/// symbols.
-fn light_boxes(frame: &Frame<'_>, pieces: &[Piece]) -> Vec<[usize; 4]> {
-    /// Boxes, and the least evenness.
+/// Boxes around light bars, with room for the ends of the symbols: around the bands that the
+/// `pieces` belong to where they look like bars, and as uneven light hides the ends of a band,
+/// around evenly striped pieces.
+fn light_boxes(
+    frames: &[Frame<'_>],
+    pieces: &[(usize, Piece)],
+    shapes: &[Shape],
+) -> Vec<[usize; 4]> {
+    /// Boxes, the least evenness, and lengths of a symbol in heights.
     const BOXES: usize = 2;
     const EVEN: f32 = 0.5;
-    let even = pieces
+    const LONGEST: f64 = 40.;
+    let inverted: Vec<Frame> = frames.iter().map(Frame::inverted).collect();
+    let frame = &inverted[0];
+    let bands = bands::bands(&inverted, pieces, 2. * HIGHEST).into_iter();
+    let bars = bands.filter(|band| starts::may_hold(frame, band, shapes));
+    let whole = pieces
         .iter()
-        .map(|piece| (starts::evenness(frame, piece).both, piece));
-    let mut even: Vec<_> = even.filter(|(even, _)| *even > EVEN).collect();
-    even.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let bounds = |(_, piece): (f32, &Piece)| {
-        let (along, [length, width]) = line(piece);
-        around(frame, along, [length / 2. + 6. * width, 2. * width])
-    };
-    // Several pieces of one symbol share a box.
+        .map(|&(k, piece)| piece.scaled(usize_f64(1 << k)));
+    let striped = whole.filter(|piece| {
+        piece.length < LONGEST * piece.width
+            && starts::evenness(frame, piece) > EVEN
+            && starts::stands_out(frame, piece)
+    });
+    let area = |[left, top, right, bottom]: [usize; 4]| (right - left) * (bottom - top);
     let mut boxes: Vec<[usize; 4]> = Vec::new();
-    for [left, top, right, bottom] in even.into_iter().map(bounds) {
-        let area = |[left, top, right, bottom]: [usize; 4]| {
-            right.saturating_sub(left) * bottom.saturating_sub(top)
+    for piece in bars.map(|band| band.piece()).chain(striped) {
+        let (along, [length, width]) = line(&piece);
+        let next = around(frame, along, [length / 2. + 6. * width, 2. * width]);
+        let joined = |b: &[usize; 4]| {
+            let [left, top] = [0, 1].map(|k| next[k].min(b[k]));
+            let [right, bottom] = [2, 3].map(|k| next[k].max(b[k]));
+            [left, top, right, bottom]
         };
-        let next = [left, top, right, bottom];
-        let shared = |b: [usize; 4]| {
-            let common = [
-                left.max(b[0]),
-                top.max(b[1]),
-                right.min(b[2]),
-                bottom.min(b[3]),
-            ];
-            10 * area(common) > 3 * area(b).min(area(next))
-        };
-        if let Some(b) = boxes.iter_mut().find(|b| shared(**b)) {
-            *b = [
-                left.min(b[0]),
-                top.min(b[1]),
-                right.max(b[2]),
-                bottom.max(b[3]),
-            ];
+        // Pieces of one symbol share a box.
+        let near = |b: &&mut [usize; 4]| area(joined(b)) <= area(**b) + area(next);
+        if let Some(b) = boxes.iter_mut().find(near) {
+            *b = joined(b);
         } else if boxes.len() < BOXES {
             boxes.push(next);
         }
@@ -259,7 +281,7 @@ mod tests {
         };
         for light in [40, 230] {
             assert!(
-                read(&stripes(light), size, u64::MAX, bands::PIECES, |_, _| true)
+                read(&stripes(light), size, u64::MAX, true, |_, _| true)
                     .0
                     .is_empty()
             );
@@ -274,14 +296,7 @@ mod tests {
             let ticks: Vec<Bar> = (0..52).map(tick).collect();
             for (module, degrees, blur) in [(1.25, 0., 1), (1.5, 10., 2), (3., 5., 2)] {
                 let (gray, width, height) = render_on_paper(&ticks, module, degrees, blur);
-                let rows = read(
-                    &gray,
-                    [width, height],
-                    POSTNET | PLANET,
-                    bands::PIECES,
-                    |_, _| true,
-                )
-                .0;
+                let rows = read(&gray, [width, height], POSTNET | PLANET, true, |_, _| true).0;
                 assert!(rows.is_empty(), "every {every} module {module}");
             }
         }
@@ -296,7 +311,7 @@ mod tests {
     /// Whether `bars` are read from a square picture.
     fn reads(gray: &[u8], width: usize, bars: &[Bar]) -> bool {
         let same = |row: &Row, _| row.bars == bars || row.rotated().bars == bars;
-        let (rows, _) = read(gray, [width, width], AUSTRALIA_POST, bands::PIECES, same);
+        let (rows, _) = read(gray, [width, width], AUSTRALIA_POST, true, same);
         !rows.is_empty()
     }
 
@@ -350,7 +365,7 @@ mod tests {
         let bars = [Bar::Full, Bar::Tracker, Bar::Ascender, Bar::Descender].repeat(16);
         let (gray, width, height) = render_on_paper(&bars, 2., 10., 1);
         let light: Vec<u8> = gray.iter().map(|g| 255 - g).collect();
-        let boxes = |gray: &[u8]| read(gray, [width, height], KIX, bands::PIECES, |_, _| false).1;
+        let boxes = |gray: &[u8]| read(gray, [width, height], KIX, true, |_, _| false).1;
         let none: Vec<[usize; 4]> = Vec::new();
         assert_eq!(boxes(&gray), none);
         let found = boxes(&light);

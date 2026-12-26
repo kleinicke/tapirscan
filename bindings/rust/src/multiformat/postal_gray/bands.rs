@@ -65,17 +65,12 @@ impl Band {
     }
 }
 
-/// Pieces of bands followed to their ends in one frame.
-pub(super) const PIECES: usize = 30;
-/// Heights of a band in pixels, and its least contrast in gray levels.
-const HEIGHTS: [f32; 2] = [5., 45.];
+/// Least height of a band in pixels, and its least contrast in gray levels.
+const MIN_HEIGHT: f32 = 5.;
 const MIN_CONTRAST: f32 = 6.;
 /// Least length of a band, in heights and in pixels.
 const MIN_ASPECT: f32 = 4.;
 const MIN_LENGTH: f32 = 44.;
-
-/// Light pieces that are kept of a frame.
-const LIGHT_PIECES: usize = 10;
 
 /// Gray levels of an image.
 pub(super) struct Frame<'a> {
@@ -123,6 +118,15 @@ impl<'a> Frame<'a> {
             light: Cow::Owned(light),
             width: self.width / 2,
             height: self.height / 2,
+        }
+    }
+
+    /// A copy with light and dark exchanged.
+    pub(super) fn inverted(&self) -> Self {
+        let light: Vec<u8> = self.light.iter().map(|light| !light).collect();
+        Self {
+            light: Cow::Owned(light),
+            ..*self
         }
     }
 
@@ -230,24 +234,33 @@ pub(super) fn point(centre: [f32; 2], axis: [f32; 2], u: f32, v: f32) -> [f32; 2
     ]
 }
 
-/// The bands of a frame that could hold a symbol, the strongest pieces' first, and the
-/// strongest dark pieces, at `most` so many, and light ones.
-pub(super) fn find(frames: &[Frame<'_>], most: usize) -> (Vec<Band>, [Vec<Piece>; 2]) {
-    let (mut pieces, mut light) = (Vec::new(), Vec::new());
-    let mut scale = 1.;
-    for frame in &frames[1..] {
-        scale *= 2.;
-        let [darker, lighter] = ridges(frame).map(Vec::into_iter);
-        pieces.extend(darker.map(|(piece, strength)| (frame, scale, piece, strength)));
-        let whole = |piece: Piece| piece.scaled(f64::from(scale));
-        light.extend(lighter.map(|(piece, strength)| (whole(piece), strength)));
+/// The strongest pieces of dark bands in the copies of a frame, at `most` so many, and of light
+/// ones, so many of each copy, all with the number of their copy.
+pub(super) fn pieces(frames: &[Frame<'_>], most: [usize; 2]) -> [Vec<(usize, Piece)>; 2] {
+    let strongest = |pieces: &mut Vec<(f32, (usize, Piece))>, most: usize| {
+        pieces.sort_by(|a, b| b.0.total_cmp(&a.0));
+        pieces.truncate(most);
+    };
+    let [mut dark, mut light] = [Vec::new(), Vec::new()];
+    for (k, frame) in frames.iter().enumerate().skip(1) {
+        let numbered = |(piece, strength)| (strength, (k, piece));
+        let [darker, lighter] = ridges(frame).map(|ridges| ridges.into_iter().map(numbered));
+        dark.extend(darker);
+        // The bars of a large symbol are stronger stripes in one copy than all of it in the next.
+        let mut lighter = lighter.collect();
+        strongest(&mut lighter, most[1]);
+        light.extend(lighter);
     }
-    light.sort_by(|a, b| b.1.total_cmp(&a.1));
-    light.truncate(LIGHT_PIECES);
-    pieces.sort_by(|a, b| b.3.total_cmp(&a.3));
-    pieces.truncate(most);
+    strongest(&mut dark, most[0]);
+    [dark, light].map(|pieces| pieces.into_iter().map(|(_, piece)| piece).collect())
+}
+
+/// The dark bands of a frame that `pieces` of its copies belong to and that could hold a symbol,
+/// up to the `highest`.
+pub(super) fn bands(frames: &[Frame<'_>], pieces: &[(usize, Piece)], highest: f32) -> Vec<Band> {
     let mut bands: Vec<Band> = Vec::new();
-    for (frame, scale, piece, _) in &pieces {
+    for &(k, ref piece) in pieces {
+        let scale = usize_f32(1 << k);
         let centre = piece.centre.map(|c| scale * f64_f32(c));
         let known = bands.iter().any(|b| {
             let [x, y] = [centre[0] - b.centre[0], centre[1] - b.centre[1]];
@@ -255,13 +268,10 @@ pub(super) fn find(frames: &[Frame<'_>], most: usize) -> (Vec<Band>, [Vec<Piece>
                 && (y * b.axis[0] - x * b.axis[1]).abs() < b.height / 2.
         });
         if !known {
-            bands.extend(follow(&frames[0], frame, *scale, piece));
+            bands.extend(follow(&frames[0], &frames[k], scale, piece, highest));
         }
     }
-    let dark = pieces.into_iter();
-    let dark = dark.map(|(_, scale, piece, _)| piece.scaled(f64::from(scale)));
-    let light = light.into_iter().map(|(piece, _)| piece);
-    (bands, [dark.collect(), light.collect()])
+    bands
 }
 
 /// Pieces of dark and of light ridges about as wide as small symbols are high, and how much
@@ -305,11 +315,9 @@ fn ridges(frame: &Frame<'_>) -> [Vec<(Piece, f32)>; 2] {
         let pieces = long_pieces(&bits, width, height).into_iter();
         pieces.map(|piece| (piece, strength(&piece))).collect()
     };
-    let dark = pieces(ridge.iter().map(|&r| r > 0.).collect());
-    // Light stripes are common on paper: they have to stand out by a share of its light.
-    let light = ridge.iter().zip(&smooth);
-    let light = pieces(light.map(|(r, s)| -r > 0.03 * s + 1.).collect());
-    [dark, light]
+    let dark = ridge.iter().map(|&r| r > 0.).collect();
+    let light = ridge.iter().map(|&r| r < 0.).collect();
+    [dark, light].map(pieces)
 }
 
 /// Variance of the bell curve that [`soften`] spreads each pixel by.
@@ -412,8 +420,15 @@ fn span(profile: &[f32], limit: f32, share: f32) -> Span {
 }
 
 /// Follow a piece of a band both ways to its ends in the copy that shows it, and measure
-/// the band in the whole frame, which is `scale` times as large.
-fn follow(frame: &Frame<'_>, copy: &Frame<'_>, scale: f32, piece: &Piece) -> Option<Band> {
+/// the band in the whole frame, which is `scale` times as large, if it is no higher than the
+/// `highest`.
+fn follow(
+    frame: &Frame<'_>,
+    copy: &Frame<'_>,
+    scale: f32,
+    piece: &Piece,
+    highest: f32,
+) -> Option<Band> {
     let [length, width] = [piece.length, piece.width].map(f64_f32);
     let [centre, axis] = [piece.centre, piece.axis].map(|p| p.map(f64_f32));
     let limit = width / 2. + 1.;
@@ -421,7 +436,7 @@ fn follow(frame: &Frame<'_>, copy: &Frame<'_>, scale: f32, piece: &Piece) -> Opt
     let there = profile(copy, centre, axis, 1.6 * width + 4., window);
     let (from, to, contrast) = span(&there, limit, EDGE);
     let height = to - from;
-    if !(HEIGHTS[0] - 1. ..=HEIGHTS[1]).contains(&(scale * height)) || contrast < MIN_CONTRAST {
+    if !(MIN_HEIGHT - 1. ..=highest).contains(&(scale * height)) || contrast < MIN_CONTRAST {
         return None;
     }
     let centre = point(centre, axis, 0., f32::midpoint(from, to));
@@ -446,7 +461,7 @@ fn follow(frame: &Frame<'_>, copy: &Frame<'_>, scale: f32, piece: &Piece) -> Opt
     let (from, to, _) = span(near, height / 2., EDGE);
     let height = to - from;
     let middle = f32::midpoint(from, to);
-    (length >= MIN_LENGTH && length >= MIN_ASPECT * height && height >= HEIGHTS[0]).then(|| Band {
+    (length >= MIN_LENGTH && length >= MIN_ASPECT * height && height >= MIN_HEIGHT).then(|| Band {
         centre: point(centre, axis, 0., middle),
         axis,
         length,
