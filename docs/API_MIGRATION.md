@@ -30,6 +30,7 @@ The scanner's native ABI is unchanged.
   without a check. **What was `all` is `extended`**, so write that to read the same formats as
   before. `common1D` is gone: use `["retail", "Code128", "Code39", "ITF"]`, or the same four with
   `|` or in a set in the other languages. The [table](FORMATS.md#format-matrix) has every group.
+- Writer: rebuild a self-built writer library or WASM (writer ABI 12).
 - [Python](#python), [JavaScript](#javascript) and the
   [other languages](#rust-c-c-java-android-swift-and-dart) rename or remove a few things.
 
@@ -75,7 +76,13 @@ old names are gone. The error for a missing attribute, such as `result.best` or
 | `ContentField`, `Diagnostics`, `Layout`, `ValueRange` (types)                  | Removed                                                                                                       |
 | `from tapirscan.results import ...`, `.formats`, `.content`, `.inputs`         | `from tapirscan import ...`                                                                                   |
 | `write.VerifyOptions` (type)                                                   | `write.RenderOptions`                                                                                         |
-| `WrittenImage.save("code.jpg")` wrote a PNG                                    | It raises a `ValueError`; use `to_pil().save("code.jpg")`                                                     |
+| `WrittenImage.save("code.jpg")` wrote a PNG                                    | It raises a `ValueError`; use `flatten().to_pil().convert("RGB").save("code.jpg")`                            |
+| `write.image(...)` with a color was gray                                       | It is RGBA; `channels=1` makes it gray                                                                        |
+| `write.encode(..., gs1=True).text` had brackets                                | `printed` has them                                                                                            |
+| `Logo(64, 64, rgba)`, `Logo.from_image(...)`, `logo={"width": 64, ...}`        | `logo="logo.png"` or `Logo("logo.png", size=0.25)`, with any picture that `scan` takes                        |
+| `from tapirscan.write import scene, Code`, and the other names for test scenes | `from tapirscan.write.scenes import scene, Code`                                                              |
+| `Code("QRCode", "x", (320, 240))`                                              | `Code("QRCode", "x", at=(320, 240))`                                                                          |
+| `seed="123"` in a scene                                                        | `seed=123`                                                                                                    |
 | `pip install tapirscan[pillow]`                                                | `pip install tapirscan`, which installs Pillow                                                                |
 
 `scan` now opens files itself. If you replace `Image.open(path)` by the path, photos are
@@ -103,6 +110,8 @@ TypeScript reports every use of an old name. Plain JavaScript doesn't, so search
 | The error codes `"abi_mode"`, `"abi_turbo"`                               | `"abi_version"` for every WASM file of another version                                      |
 | `barcode.gs1 === undefined`, `barcode.readerInitialization === undefined` | Never; both are always `true` or `false`                                                    |
 | `experimentalTurbo: 2`                                                    | `mode: "low"`                                                                               |
+| `writer.image(...)` with a color was gray                                 | It is RGBA; `channels: 1` makes it gray                                                     |
+| `writer.encode(..., { gs1: true }).text` had brackets                     | `printed` has them                                                                          |
 
 ### Rust, C, C++, Java, Android, Swift and Dart
 
@@ -119,6 +128,8 @@ TypeScript reports every use of an old name. Plain JavaScript doesn't, so search
 | Rust: the list `Format::ALL`                                                        | `Format::VALUES`; to scan for every kind of barcode, use the group `Formats::ALL`                    |
 | Rust: a `match` on `Mode` or `EanAddOnPolicy`                                       | Add a `_` arm: later versions can add values                                                         |
 | Rust: `Error::Engine`                                                               | Removed, as no function returned it. `Error` is `#[non_exhaustive]`: a `match` on it needs a `_` arm |
+| Rust: `image.to_png()`, `png::png(&image)`                                          | `image.to_png(None)`, `png::png(&image, None)`; `Some(300.0)` states the dpi                         |
+| Rust: `text` of a GS1 `Symbol` had brackets                                         | `printed` has them                                                                                   |
 | Java: the environment variable `TAPIRSCAN_LIBRARY_DIR`                              | `-Dtapirscan.library=FILE`, or the library search path of the system                                 |
 
 ## Upgrading from 1.7.0

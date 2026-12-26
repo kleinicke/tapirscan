@@ -124,8 +124,33 @@ Processor instructions for a picture, compared with 1.8.1 on 74 photos:
   - The MCP server turns photos upright.
   - The [API reference](bindings/python/API.md) is sorted by topic, with links between the names,
     the arguments and errors of every function, and a separate page for generating barcodes.
-  - `from tapirscan.write.payload import wifi` works, and the help of the payload functions names
-    every argument of `wifi`, `vcard` and `epc`.
+
+### Generating barcodes
+
+The [migration guide](docs/API_MIGRATION.md#upgrading-from-181) lists what changed in the API of the
+writer, `tapirscan/write` and `tapirscan.write`.
+
+- **Colors**: `image` returns RGBA pixels if a color isn't gray or is transparent, or if there is a
+  logo. Before, a blue code came out gray unless `channels` was 4.
+- **Logos**: a QR Code with a logo gets the smallest version that the logo fits in. Before, a short
+  link with a logo was an error. In Python, `logo` takes a path, a Pillow image or an array, as `scan`
+  does, and so does the background of a test scene.
+- **Print size**: a PNG states the `dpi` that it was drawn for, so that programs print it in its real
+  size.
+- **`text` is what a scanner returns**: GS1 data without brackets, which `printed` keeps, MaxiCode with
+  its address, and all bytes of a Code 128. `verify` failed for these codes before, and for bytes that
+  aren't text.
+- `ecc` takes the letters `"L"`, `"M"`, `"Q"` and `"H"` for QR Code, Micro QR and rMQR in Python and
+  JavaScript.
+- A MaxiCode mode without an address (4 to 6) is an error together with `primary`, which was ignored.
+- Python: the payloads take `date`, `datetime` and `timedelta` for events, birthdays and payments, and
+  `from tapirscan.write.payload import wifi` works.
+- Python: errors name the option, list the names there are and suggest a close one, and the result of
+  `verify` is true if every try was read.
+- Python: test scenes have a module of their own, `tapirscan.write.scenes`.
+- The MCP server puts a `logo` from its allowed folders into QR Codes. The ending of `save_to` decides
+  between PNG and SVG; before, `code.svg` could hold a PNG. Misspelled options of a scene's code are
+  errors.
 
 ### Added
 
@@ -147,7 +172,6 @@ Processor instructions for a picture, compared with 1.8.1 on 74 photos:
   never decoded itself.
 - `parse_content` accepts a text behind any symbology identifier. Before, it knew five of the GS1
   ones, without the `]z1` of Aztec Codes, and found no web address behind `]Q1`.
-- The writer API (`tapirscan/write`, `tapirscan.write`) is no longer a preview.
 
 ### Changed
 
