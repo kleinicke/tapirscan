@@ -460,6 +460,7 @@ the creation policy `ignore` (default), `read` or `require` (`Ignore`, `Read`,
 With `read`, every format, including the main EAN/UPC values, reads exactly as
 with `ignore`; `require` also drops EAN/UPC reads without a readable supplement.
 A supplement must start 4.5 to 16 modules after the main symbol's last bar and
-needs about 3.5 bar-free modules after it (or the edge of the label). A
-two-digit supplement followed by a separator bar, such as a five-digit one cut
-by the image border, is not reported.
+needs about 3 bar-free modules after it. Before the edge of the image or of a
+label on dark ground, 1.5 are enough. A two-digit supplement followed by a
+separator bar, such as a five-digit one cut by the image border, is not
+reported.

@@ -2,20 +2,15 @@
 //!
 //! Supplements concern retail reads only. The scan itself runs exactly as with the
 //! `ignore` policy, so every other format reads the same with or without them; this
-//! stage then reads the supplement beside every EAN/UPC result from grayscale
-//! profiles across the decoded symbol ([`addon_profile`]) and,
-//! under `require`, withholds retail results without one.
+//! stage then reads the supplement beside every EAN/UPC result with the fit of the
+//! symbol ([`fast_linear::read_add_on`]) and, under `require`, withholds retail results
+//! without one.
 
-use crate::multiformat::addon_profile;
-use crate::multiformat::numeric::f64_f32;
+use crate::multiformat::fast_profile::Sampler;
+use crate::scanner::fast_linear;
 use crate::scanner::{Gray, Quad, ScanOptions, read};
 use crate::types::{EanAddOnPolicy, EngineScan, UndecodedRegion};
 use serde_json::{Value, json};
-
-/// Grayscale profiles across an EAN/UPC result on which the supplement reader looks for a
-/// supplement in Low and in Medium; two must agree. The extra profiles cross supplements that
-/// only part of the symbol height shows sharply.
-const SUPPLEMENT_PROFILES: [usize; 2] = [3, 5];
 
 /// Attach supplements to the retail results of `scan`, a multiple-result scan under
 /// the `ignore` policy, then apply `policy` and the caller's single-result option.
@@ -28,15 +23,12 @@ pub(super) fn apply(
     let start = crate::timer::Timer::start();
     // `ignore` only reaches here for a composite selection, for the rest below.
     let attach = policy != EanAddOnPolicy::Ignore;
+    let mut sampler = Sampler::default();
     for barcode in scan.barcodes.iter_mut().filter(|_| attach) {
         if read::is_retail(barcode.format) {
-            barcode.ean_add_on = addon_profile::read(
-                image,
-                &barcode.polygon.map(|point| point.map(f64_f32)),
-                barcode.format,
-                &barcode.text,
-                SUPPLEMENT_PROFILES[usize::from(options.effort.is_medium())],
-            );
+            let (format, text) = (barcode.format, &barcode.text);
+            barcode.ean_add_on =
+                fast_linear::read_add_on(image, barcode.polygon, format, text, &mut sampler);
         }
     }
     let mut withheld = Vec::new();

@@ -55,22 +55,7 @@ pub(crate) const DIGITS: [[u8; 4]; 10] = [
 pub(crate) const PARITY: [u8; 10] = [0, 11, 13, 14, 19, 25, 28, 21, 22, 26];
 /// UPC-E parity per check digit (number system 0); bit 5 is the first digit, set for G codes.
 pub(crate) const UPC_PARITY: [u8; 10] = [56, 52, 50, 49, 44, 38, 35, 42, 41, 37];
-/// EAN-5 parity pattern per check value; bit 4 is the first digit, set for G codes.
-pub(crate) const EAN5_PARITY: [u8; 10] = [24, 20, 18, 17, 12, 6, 3, 10, 9, 5];
 
-/// Parity pattern an EAN-2 or EAN-5 supplement of `digits` must show (bit 1 or 4
-/// is the first digit, set for G codes); `None` for other lengths.
-pub(crate) fn supplement_parity(digits: &[u8]) -> Option<u8> {
-    let d: Vec<u32> = digits.iter().map(|&x| u32::from(x)).collect();
-    match d.len() {
-        2 => u8::try_from((d[0] * 10 + d[1]) % 4).ok(),
-        5 => {
-            let check = (3 * (d[0] + d[2] + d[4]) + 9 * (d[1] + d[3])) % 10;
-            Some(EAN5_PARITY[check as usize])
-        }
-        _ => None,
-    }
-}
 pub(crate) const C39_ALPHABET: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-. $/+%*";
 /// Smallest module width, in pixels, that the run-length matchers accept.
 pub(crate) const MIN_MODULE: f32 = 0.65;
@@ -794,71 +779,10 @@ fn ean(r: &[f32], s: usize, mask: u64, retain_failed: bool) -> Option<Read> {
     }
     failed
 }
-/// The supplement beside the `format` symbol that reads `text` on a row.
-pub(crate) fn supplement(
-    r: &[f32],
-    first_black: bool,
-    format: Format,
-    text: &str,
-) -> Option<String> {
-    let main = (usize::from(!first_black)..r.len())
-        .step_by(2)
-        .filter_map(|s| ean(r, s, format as u64, false))
-        .find(|read| read.text == text)?;
-    let (start, end) = (main.start, main.end);
-    let module = r[start..start + 3].iter().sum::<f32>() / 3.;
-    let ink = guard_ink(&r[start..]);
-    let blurred = (format != Format::Upce).then(|| ean_widening(r, start, (end - start - 11) / 4));
-    [[ink, -ink], blurred.unwrap_or_default()]
-        .into_iter()
-        .find_map(|wider| ean_addon(r, end, module, wider))
-}
 /// How much wider than a module the ink makes the bars of the guard that starts `r`.
 fn guard_ink(r: &[f32]) -> f32 {
     let black = f32::midpoint(r[0], r[2]);
     ((black - r[1]) / (black + r[1])).clamp(-0.45, 0.45)
-}
-fn ean_addon(r: &[f32], base_end: usize, module: f32, [bars, spaces]: [f32; 2]) -> Option<String> {
-    let gap = *r.get(base_end)?;
-    if !(module * UNEVEN_QUIET[0]..=module * 30.).contains(&gap) {
-        return None;
-    }
-    let s = base_end + 1;
-    if s + 13 > r.len() || error(&r[s..], &[1, 1, 2]) > 0.23 {
-        return None;
-    }
-    for count in [5, 2] {
-        let end = s + 3 + count * 4 + (count - 1) * 2;
-        if end > r.len()
-            || (end < r.len() && r[end] < module * if end + 1 == r.len() { 0.5 } else { 4. })
-        {
-            continue;
-        }
-        let mut digits = Vec::new();
-        let mut parity = 0u8;
-        let mut at = s + 3;
-        for i in 0..count {
-            let Some(((value, _), even)) = either_digit(&r[at..], [spaces, bars]) else {
-                break;
-            };
-            digits.push(value);
-            parity = parity * 2 + u8::from(even);
-            at += 4;
-            if i + 1 < count {
-                if error(&r[at..], &[1, 1]) > 0.23 {
-                    break;
-                }
-                at += 2;
-            }
-        }
-        if digits.len() != count {
-            continue;
-        }
-        if supplement_parity(&digits) == Some(parity) {
-            return Some(digits.iter().map(|&d| char::from(b'0' + d)).collect());
-        }
-    }
-    None
 }
 /// Whether a UPC-E with these last four of its six middle digits leaves out the zeros of its
 /// number by the first rule that suits it. The other forms of a number are never printed.
@@ -2611,28 +2535,6 @@ mod tests {
         assert_eq!(ean_reads(&wrong, UPCE), unread);
         *wrong.last_mut().unwrap() = 6.;
         assert_eq!(ean_reads(&wrong, UPCE), None);
-    }
-    #[test]
-    fn add_ons_are_read_behind_a_narrow_gap_and_after_blur() {
-        let symbol = ean13_runs("4006381333931");
-        // The add-on 12: guard, even or odd digits by its value modulo four, separator.
-        let mut addon = vec![1., 1., 2.];
-        addon.extend(DIGITS[1].map(f32::from));
-        addon.extend([1., 1.]);
-        addon.extend(DIGITS[2].map(f32::from));
-        for (gap, blur) in [(9., 0.), (3., 0.), (9., 0.25)] {
-            let mut runs = symbol.clone();
-            *runs.last_mut().unwrap() = gap;
-            runs.extend(&addon);
-            runs.push(10.);
-            let mut runs = printed(&runs, blur, 0.);
-            if blur > 0. {
-                runs[1..4].fill(1.);
-            }
-            let read = supplement(&runs, false, Format::Ean13, "4006381333931");
-            assert_eq!(read.as_deref(), Some("12"), "gap {gap}, blur {blur}");
-        }
-        assert!(supplement(&symbol, false, Format::Ean13, "4006381333931").is_none());
     }
     #[test]
     fn a_margin_cut_by_the_edge_of_the_image_is_enough_beside_a_full_one() {

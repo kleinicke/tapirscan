@@ -1,4 +1,3 @@
-pub mod addon_profile;
 pub mod australia_post;
 pub mod aztec;
 pub mod aztec_detect;

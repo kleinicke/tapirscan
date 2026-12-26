@@ -861,6 +861,40 @@ pub(crate) fn read_beside(
     }
 }
 
+/// The add-on beside the symbol of `format` with outline `q` that reads `text`.
+pub(crate) fn read_add_on(
+    im: Gray<'_>,
+    q: Quad,
+    format: Format,
+    text: &str,
+    sampler: &mut Sampler,
+) -> Option<String> {
+    /// Lines whose mean is the row, between these shares of the symbol's height: the bars of an
+    /// add-on often begin lower, below its digits.
+    const LINES: usize = 13;
+    const FROM: f64 = 0.4;
+    const TO: f64 = 0.7;
+    gray_ean::addon::read(format, text, |pad| {
+        let share = 1. + 2. * pad;
+        let count = samples(q, share);
+        // Those that lie in the image on the first and the last line.
+        let [first, last] = [FROM, TO].map(|v| {
+            let [start, end] = [0., 1.].map(|u| point(q, u, v));
+            samples_in_image(im, [start, end, end, start], pad, count)
+        });
+        let (first, last) = (first?, last?);
+        let seen = first.start.max(last.start)..first.end.min(last.end);
+        let line = |i| FROM + (TO - FROM) * usize_f64(i) / usize_f64(LINES - 1);
+        let ends = [-pad, 1. + pad];
+        let sum = sum_rows(im, q, ends, (0..LINES).map(line), count, sampler);
+        let row = sum.get(seen.clone()).filter(|row| row.len() > 1)?;
+        let end =
+            |u: f64| f64_f32((u + pad) / share * usize_f64(count - 1) - usize_f64(seen.start));
+        let mean = row.iter().map(|v| v / usize_f32(LINES)).collect();
+        Some((mean, [end(0.), end(1.)]))
+    })
+}
+
 /// The retail symbol of the selected formats in box `q`, which has at least about as many
 /// bars as are given, or the parts that [`side_by_side`] sees if the `bars` are not known.
 fn read_gray_symbol(

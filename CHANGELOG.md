@@ -56,6 +56,10 @@ which were kept apart while the scanner was developed:
 - **Wide gaps**: Code 39, Codabar and Code 11 are read with wide gaps between the characters.
 - **Postal codes** that are blurred, seen at an angle or crossed by the edge of a shadow are read more
   often in Medium, and searching for all of them takes less work.
+- **Add-ons** of two or five digits beside EAN and UPC codes are read more often at steep angles, on
+  curved labels and in small print, far less often wrongly where they are cut off, and in about two
+  thirds of the time. In return, those under glare, on wavy paper or much paler than the code are
+  read less often.
 - MSI Plessey is read without a check digit and from one digit on, ITF from two digits on.
 - MicroPDF417 codes that hold Code 128 or GS1 data, a lot or serial number, or a 05 or 06 macro, and
   MaxiCode symbols that hold only the address are read. Before, they were left out.

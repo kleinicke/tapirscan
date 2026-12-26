@@ -17,6 +17,7 @@ use crate::multiformat::numeric::{f32_usize, usize_f32};
 use std::ops::{Range, RangeInclusive};
 use std::sync::OnceLock;
 
+pub(crate) mod addon;
 mod path;
 
 /// Samples per module.
@@ -842,6 +843,34 @@ struct Set {
 }
 
 impl Set {
+    /// The `digits` of `set` between the bars of `context`, where digit `i` begins `place(i)`
+    /// modules behind the first bar.
+    fn new(
+        edges: &Edges,
+        set: fn(usize) -> Modules,
+        context: Modules,
+        digits: Range<usize>,
+        place: impl Fn(usize) -> usize,
+    ) -> Self {
+        let drawn = |bits: Modules, from: usize| {
+            let mut drawn = [0.; 7 * SUB];
+            edges.draw(bits, QUIET + from, &mut drawn);
+            drawn
+        };
+        let alone = drawn(set(0), 0);
+        let places = digits.clone().map(place);
+        let all: [Shape; 10] = std::array::from_fn(|v| drawn(set(v), 0));
+        let shapes = std::array::from_fn(|i| all.map(|shape| shape[i] - alone[i]));
+        Self {
+            first: places
+                .map(|at| drawn(context & !(0x7f << at) | set(0) << at, at))
+                .collect(),
+            shapes,
+            norms: std::array::from_fn(|v| shapes.iter().map(|s| s[v] * s[v]).sum()),
+            digits,
+        }
+    }
+
     /// The costs of all digits in place `i` that begins with `seen`.
     fn costs(&self, i: usize, seen: &[f32]) -> Costs {
         let mut rest = self.first[i - self.digits.start];
@@ -1039,27 +1068,13 @@ impl Reader<'_> {
     fn sets(&self, number: Number, sigma: f32, growth: f32) -> [Set; 3] {
         let edges = Edges::new(sigma, growth);
         let context = self.modules(number);
-        let drawn = |bits: Modules, from: usize| {
-            let mut drawn = [0.; 7 * SUB];
-            edges.draw(bits, QUIET + from, &mut drawn);
-            drawn
-        };
         let (half, count) = (self.symbol.half(), self.symbol.count());
         let digits = [0..half, 0..half, half..count];
         std::array::from_fn(|k| {
-            let (set, digits) = ([set_a, set_b, set_c][k], digits[k].clone());
-            let alone = drawn(set(0), 0);
-            let places = digits.clone().map(|i| self.symbol.digit(i));
-            let all: [Shape; 10] = std::array::from_fn(|v| drawn(set(v), 0));
-            let shapes = std::array::from_fn(|i| all.map(|shape| shape[i] - alone[i]));
-            Set {
-                first: places
-                    .map(|at| drawn(context & !(0x7f << at) | set(0) << at, at))
-                    .collect(),
-                shapes,
-                norms: std::array::from_fn(|v| shapes.iter().map(|s| s[v] * s[v]).sum()),
-                digits,
-            }
+            let set = [set_a, set_b, set_c][k];
+            Set::new(&edges, set, context, digits[k].clone(), |i| {
+                self.symbol.digit(i)
+            })
         })
     }
 
@@ -1399,10 +1414,6 @@ impl Reader<'_> {
             let pairs = seen[span.clone()].iter().zip(&drawn[span]);
             pairs.map(|(s, d)| (s - d) * (s - d)).sum::<f32>() / usize_f32(length * SUB)
         };
-        let spread = |values: &[f32]| {
-            let mean = values.iter().sum::<f32>() / usize_f32(values.len());
-            values.iter().map(|v| (v - mean) * (v - mean)).sum::<f32>()
-        };
         let symbol = QUIET * SUB..(QUIET + self.symbol.modules()) * SUB;
         let stretches = |values| <[f32]>::windows(values, BLANK * SUB).step_by(SUB);
         let mut stretches = stretches(&seen[symbol.clone()]).zip(stretches(&drawn[symbol]));
@@ -1584,6 +1595,12 @@ fn places(t: f32) -> [f32; 5] {
 /// Modules from the start of the symbol to sample `i`.
 fn place(i: usize) -> f32 {
     (usize_f32(i) + 0.5) / usize_f32(SUB) - usize_f32(QUIET)
+}
+
+/// The sum of the squares of what the values differ from their mean.
+fn spread(values: &[f32]) -> f32 {
+    let mean = values.iter().sum::<f32>() / usize_f32(values.len());
+    values.iter().map(|v| (v - mean) * (v - mean)).sum()
 }
 
 /// Digit `i` of a number, from its last digit.
