@@ -14,12 +14,13 @@ import importlib
 import io
 import json
 from contextlib import suppress
+from dataclasses import fields
 from pathlib import Path
 from typing import Any, Literal
 
 import tapirscan
 from tapirscan import write
-from tapirscan.write import _FIXED_BY_VERIFY
+from tapirscan.write import _FIXED_BY_VERIFY, _known
 
 MAX_IMAGE_BYTES = 64 * 1024 * 1024
 MAX_PIXELS = 64_000_000
@@ -133,6 +134,17 @@ def _barcode_json(barcode: tapirscan.Barcode) -> dict[str, Any]:
     return out
 
 
+def _file_type(save_to: str | None, output: str | None) -> str:
+    """Return `svg` or `png`: what `save_to` ends in, else `output`, else `png`."""
+    if not save_to:
+        return output or "png"
+    ending = Path(save_to).suffix.lower().removeprefix(".")
+    if ending not in ([output] if output else ["svg", "png"]):
+        msg = f"save_to must end in .{output or 'svg or .png'}, not {save_to!r}."
+        raise ValueError(msg)
+    return ending
+
+
 def _save(files: Files, save_to: str | None, data: bytes | str) -> str | None:
     if not save_to:
         return None
@@ -160,7 +172,7 @@ def build_server(  # noqa: C901, PLR0915
     def scan_barcode_image(
         path: str | None = None,
         image_base64: str | None = None,
-        formats: str = "common",
+        formats: str | list[str] = "common",
         mode: Literal["low", "medium", "high"] = "medium",
     ) -> dict[str, Any]:
         """Scan an image and decode every barcode and QR code in it.
@@ -176,7 +188,8 @@ def build_server(  # noqa: C901, PLR0915
         image turned upright).
         """
         image = _read_image(files, path, image_base64)
-        selection: Any = [name.strip() for name in formats.split(",")]
+        names = formats.split(",") if isinstance(formats, str) else formats
+        selection: Any = [name.strip() for name in names]
         result = tapirscan.scan(image, mode=mode, formats=selection)
         return {
             "count": len(result),
@@ -188,29 +201,40 @@ def build_server(  # noqa: C901, PLR0915
     def generate_barcode(  # noqa: PLR0913, PLR0917
         format: str,  # noqa: A002
         data: str,
-        output: Literal["svg", "png"] = "png",
+        output: Literal["svg", "png"] | None = None,
         save_to: str | None = None,
         options: dict[str, Any] | None = None,
         check_readable: bool = False,  # noqa: FBT001, FBT002
     ) -> list[Any]:
-        """Generate a barcode or QR code image as PNG or SVG.
+        """Generate a barcode or QR code image as PNG (the default) or SVG.
 
         `format` is a name from list_barcode_formats (QRCode, EAN13, Code128,
         DataMatrix, PDF417, Aztec...). `data` is the text to encode (EAN/UPC need
         digits). `options` takes encoder and drawing options such as
         {"ecc": "Q", "module_size": 6, "foreground": "112233", "background":
         "ffffff", "human_readable": true, "padding": 8}, or "width": 400 instead of
-        "module_size". `save_to` writes the file inside the allowed folder. With
+        "module_size". `ecc` is the error correction of QR codes: L, M (default), Q or
+        H (strongest). Others are quiet_zone and bar_height (modules), rotate
+        (degrees), module_mm with dpi (physical size), gs1 (true for data such as
+        "(01)09501101530003"), version, variant ("SwissQR", "EPCQR"...) and, for QR
+        codes, module_shape ("rounded", "dots"), eye_shape and logo (a file inside the
+        allowed folder); an unknown name gets a list of all. `save_to` writes a .png
+        or .svg file inside the allowed folder. With
         check_readable the code is also scanned back at small sizes, slight rotation
         and blur, whatever its size here.
         """
         fmt: Any = format
+        file_type = _file_type(save_to, output)
         opts: Any = dict(options or {})
-        if opts.get("logo") is not None:  # Files only through the allowed folders.
-            opts["logo"] = _read_image(files, opts["logo"], None)
+        if (logo := opts.get("logo")) is not None:
+            if not isinstance(logo, str) or not logo:
+                msg = f"`logo` is the path of a file, not {logo!r}"
+                raise ValueError(msg)
+            opts["logo"] = _read_image(files, logo, None)  # Only from allowed folders.
         verification: dict[str, Any] | None = None
         if check_readable:
-            style = {k: v for k, v in opts.items() if k not in _FIXED_BY_VERIFY}
+            fixed = (*_FIXED_BY_VERIFY, "channels")
+            style = {k: v for k, v in opts.items() if k not in fixed}
             v = write.verify(fmt, data, **style)
             verification = {
                 "ok": v.ok,
@@ -227,7 +251,7 @@ def build_server(  # noqa: C901, PLR0915
             "text": info.text,
             "verification": verification,
         }
-        if output == "svg":
+        if file_type == "svg":
             svg = write.svg(fmt, data, **opts)
             meta["saved_to"] = _save(files, save_to, svg)
             return [json.dumps(meta), svg]
@@ -252,11 +276,14 @@ def build_server(  # noqa: C901, PLR0915
         Each entry of `codes` is {"format": "QRCode", "data": "hello", "at": [x, y]}
         (centre in pixels; omitted = placed automatically) plus optional
         distortions: rotate, tilt [yaw, pitch], curve, warp, crumple, damage (0-1),
-        module_size, foreground, background, human_readable. `preset` sets
+        module_size, foreground, background, human_readable. Encoder options such as
+        ecc go into "options": {"ecc": "H"}. `preset` sets
         whole-image camera effects (clean, mild, phone_photo, bad_print); `effects`
-        overrides single ones (blur, noise, glare, shadow, jpeg_quality...). The
-        result lists the exact ground truth (text, corners) of every code, so it
-        can be fed to scan_barcode_image to test how readable it is.
+        overrides single ones (blur, noise, shadow, jpeg_quality..., or glare as
+        {"strength": 0.8, "x": 0.3, "y": 0.4, "radius": 0.2}, all 0-1). `save_to`
+        writes a .png file. The result lists the exact ground truth (text, corners)
+        of every code, so it can be fed to scan_barcode_image to test how readable it
+        is.
         """
         if not (MIN_SIDE <= width <= MAX_SIDE and MIN_SIDE <= height <= MAX_SIDE):
             msg = f"width and height must be {MIN_SIDE}-{MAX_SIDE}."
@@ -264,6 +291,7 @@ def build_server(  # noqa: C901, PLR0915
         if not 1 <= len(codes) <= MAX_CODES:
             msg = f"Give 1-{MAX_CODES} codes."
             raise ValueError(msg)
+        _file_type(save_to, "png")
         fx: Any = {**SCENE_PRESETS[preset], **(effects or {})}
         specs = []
         for entry in codes:
@@ -271,6 +299,7 @@ def build_server(  # noqa: C901, PLR0915
             if not {"format", "data"} <= spec.keys():
                 msg = f"Each code needs format and data, not only {sorted(spec)}."
                 raise ValueError(msg)
+            _known(spec, frozenset(f.name for f in fields(write.Code)), "code option")
             fmt, data = spec.pop("format"), spec.pop("data")
             at = spec.pop("at", None)
             specs.append(write.Code(fmt, data, at=tuple(at) if at else None, **spec))

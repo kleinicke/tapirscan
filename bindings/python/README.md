@@ -432,12 +432,12 @@ Paths outside the allowed folders are refused. Python 3.10+ is required.
 
 ### Tools
 
-| Tool                   | What it does                                                                                                                                                                                                                                                 |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `scan_barcode_image`   | Decode every barcode and QR code in an image (`path` or `image_base64`). Returns text, format and position of each. Options: `formats` (`common`, `retail`, `1D`, `2D`, `gs1`, `all`, or names such as `QRCode,EAN13`) and `mode` (`low`, `medium`, `high`). |
-| `generate_barcode`     | Create a code as PNG (returned inline) or SVG. Takes `format`, `data`, `options` (error correction, module size, colors, human-readable text, size) and `save_to`. `check_readable` scans the result back at small sizes, slight rotation and blur.          |
-| `render_barcode_scene` | Draw codes into a synthetic photo with tilt, curvature, damage, blur, noise, glare and JPEG artefacts (presets `clean`, `mild`, `phone_photo`, `bad_print`). Returns the exact position of every code for testing readers.                                   |
-| `list_barcode_formats` | Formats that can be generated and scanned, and the scan keywords.                                                                                                                                                                                            |
+| Tool                   | What it does                                                                                                                                                                                                                                                                   |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `scan_barcode_image`   | Decode every barcode and QR code in an image (`path` or `image_base64`). Returns text, format and position of each. Options: `formats` (`common`, `retail`, `1D`, `2D`, `gs1`, `all`, or names such as `QRCode,EAN13`) and `mode` (`low`, `medium`, `high`).                   |
+| `generate_barcode`     | Create a code as PNG (returned inline) or SVG. Takes `format`, `data`, `options` (error correction, module size, colors, human-readable text, size, logo) and `save_to` (a `.png` or `.svg`). `check_readable` scans the result back at small sizes, slight rotation and blur. |
+| `render_barcode_scene` | Draw codes into a synthetic photo with tilt, curvature, damage, blur, noise, glare and JPEG artefacts (presets `clean`, `mild`, `phone_photo`, `bad_print`). Returns the exact position of every code for testing readers.                                                     |
+| `list_barcode_formats` | Formats that can be generated and scanned, and the scan keywords.                                                                                                                                                                                                              |
 
 ### Example requests
 

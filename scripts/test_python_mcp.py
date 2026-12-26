@@ -146,8 +146,9 @@ class McpServerTest(unittest.TestCase):
         listed = call(self.server, "list_barcode_formats", {})[1]
         self.assertEqual(set(listed["scan_keywords"]), set(FORMAT_GROUPS))
         write.image("QRCode", "mix").save(self.root / "mix.png")
-        found = scan(self.server, path="mix.png", formats="retail, QRCode")
-        self.assertEqual([b["text"] for b in found], ["mix"])
+        for formats in ("retail, QRCode", ["retail", "QRCode"]):
+            found = scan(self.server, path="mix.png", formats=formats)
+            self.assertEqual([b["text"] for b in found], ["mix"])
         self.assertEqual(scan(self.server, path="mix.png", formats="retail,1D"), [])
         with self.assertRaisesRegex(Exception, "Did you mean 'QRCode'"):
             scan(self.server, path="mix.png", formats="qrcode")
@@ -160,6 +161,46 @@ class McpServerTest(unittest.TestCase):
             {"format": "Code128", "data": "ABC-123", "output": "svg"},
         )
         self.assertTrue(blocks[1].text.startswith("<svg"))
+
+    def test_file_type(self) -> None:
+        """The ending of `save_to` decides, and nothing contradicts it."""
+        code = {"format": "QRCode", "data": "x"}
+        for name, start in (("a.svg", b"<svg"), ("a.PNG", b"\x89PNG")):
+            call(self.server, "generate_barcode", {**code, "save_to": name})
+            self.assertTrue((self.root / name).read_bytes().startswith(start))
+        for wrong in (
+            {"save_to": "b.jpg"},
+            {"save_to": "b"},
+            {"save_to": "b.svg", "output": "png"},
+        ):
+            with self.assertRaisesRegex(Exception, "save_to must end in"):
+                call(self.server, "generate_barcode", {**code, **wrong})
+        with self.assertRaisesRegex(Exception, r"must end in \.png"):
+            wrong = {"codes": [code], "save_to": "b.svg"}
+            call(self.server, "render_barcode_scene", wrong)
+        self.assertEqual(len(list(self.root.glob("b*"))), 0)
+
+    def test_check_with_channels(self) -> None:
+        """`channels` is an option of the image, not of the check."""
+        code = {"format": "QRCode", "data": "x", "check_readable": True}
+        blocks = call(
+            self.server, "generate_barcode", {**code, "options": {"channels": 4}}
+        )
+        self.assertTrue(meta(blocks)["verification"]["ok"])
+
+    def test_scene_options(self) -> None:
+        """Encoder options and a glare work as described, and typos are explained."""
+        code = {"format": "QRCode", "data": "x"}
+        glare = {"strength": 0.8, "x": 0.3, "y": 0.4, "radius": 0.2}
+        good = {
+            "codes": [{**code, "options": {"ecc": "H"}}],
+            "effects": {"glare": glare},
+        }
+        blocks = call(self.server, "render_barcode_scene", good)
+        self.assertEqual(meta(blocks)["codes"][0]["text"], "x")
+        with self.assertRaisesRegex(Exception, "unknown code option 'angle'.*rotate"):
+            wrong = {"codes": [{**code, "angle": 20}]}
+            call(self.server, "render_barcode_scene", wrong)
 
     def test_scene_ground_truth_is_readable(self) -> None:
         """A rendered scene's ground-truth codes scan back."""
@@ -184,6 +225,10 @@ class McpServerTest(unittest.TestCase):
             options = {"options": {"logo": name}, "check_readable": True}
             blocks = call(self.server, "generate_barcode", {**arguments, **options})
             self.assertTrue(meta(blocks)["verification"]["ok"])
+        for wrong in ({"image": "logo.png", "size": 0.3}, ""):
+            options = {"options": {"logo": wrong}}
+            with self.assertRaisesRegex(Exception, "path of a file"):
+                call(self.server, "generate_barcode", {**arguments, **options})
         with tempfile.TemporaryDirectory() as elsewhere:
             outside = str(Path(elsewhere) / "secret.png")
             write.image("QRCode", "secret").save(outside)
