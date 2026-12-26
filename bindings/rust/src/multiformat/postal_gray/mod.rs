@@ -53,23 +53,15 @@ const LIGHT_PIECES: usize = 4;
 /// Height in pixels up to which bars are read from gray levels, as higher ones stand apart.
 const HIGHEST: f32 = 45.;
 
-/// How a row was looked for: in the picture as it is, as a symbol seen at an angle, or with the
-/// steps in the light gone.
-#[derive(Clone, Copy)]
-pub(crate) enum Look {
-    Plain,
-    Slanted,
-    Levelled,
-}
-
-/// The rows of dark bars of the symbols in a frame that `readable` accepts, or if it is a `whole`
-/// one without any, boxes around what may be light bars: left, top, right and bottom.
+/// The rows of dark bars of the symbols in a frame that `readable` accepts, told whether the light
+/// was made even for them, or if it is a `whole` one without any, boxes around what may be light
+/// bars: left, top, right and bottom.
 pub(crate) fn read(
     gray: &[u8],
     size: [usize; 2],
     mask: u64,
     whole: bool,
-    readable: impl Fn(&Row, Look) -> bool,
+    readable: impl Fn(&Row, bool) -> bool,
 ) -> (Vec<Row>, Vec<[usize; 4]>) {
     let light = Cow::Borrowed(&gray[..size[0] * size[1]]);
     let frames = Frame::copies(light, size);
@@ -85,25 +77,23 @@ pub(crate) fn read(
     if !whole {
         bands.retain(|band| starts::may_hold(frame, band, &wanted));
     }
-    let read = |band, slanted, look| {
+    let read = |band, slanted| {
         row(frame, band, &wanted, slanted, ways, |row| {
-            readable(row, look)
+            readable(row, false)
         })
     };
     let rows = bands.iter();
-    let mut found: Vec<Row> = rows
-        .filter_map(|&band| read(band, false, Look::Plain))
-        .collect();
+    let mut found: Vec<Row> = rows.filter_map(|&band| read(band, false)).collect();
     if found.is_empty() {
         // A second look, as symbols seen at an angle.
         let rows = evenest(frame, bands).take(slanted);
-        found.extend(rows.filter_map(|band| read(band, true, Look::Slanted)));
+        found.extend(rows.filter_map(|band| read(band, true)));
         // Bars that a shadow crosses, in even light. That hides what covers the end of a
         // symbol, and KIX has no check that would tell.
         let mask = mask & !KIX;
         if found.is_empty() && mask != 0 {
             found.extend(level_row(&frames, &dark, &shapes(mask), |row| {
-                readable(row, Look::Levelled)
+                readable(row, true)
             }));
         }
     }
@@ -222,10 +212,9 @@ fn light_boxes(
     pieces: &[(usize, Piece)],
     shapes: &[Shape],
 ) -> Vec<[usize; 4]> {
-    /// Boxes, the least evenness, and lengths of a symbol in heights.
+    /// Boxes, and the least evenness of a stripe.
     const BOXES: usize = 2;
     const EVEN: f32 = 0.5;
-    const LONGEST: f64 = 40.;
     let inverted: Vec<Frame> = frames.iter().map(Frame::inverted).collect();
     let frame = &inverted[0];
     let bands = bands::bands(&inverted, pieces, 2. * HIGHEST).into_iter();
@@ -233,11 +222,8 @@ fn light_boxes(
     let whole = pieces
         .iter()
         .map(|&(k, piece)| piece.scaled(usize_f64(1 << k)));
-    let striped = whole.filter(|piece| {
-        piece.length < LONGEST * piece.width
-            && starts::evenness(frame, piece) > EVEN
-            && starts::stands_out(frame, piece)
-    });
+    let striped = whole
+        .filter(|piece| starts::evenness(frame, piece) > EVEN && starts::stands_out(frame, piece));
     let area = |[left, top, right, bottom]: [usize; 4]| (right - left) * (bottom - top);
     let mut boxes: Vec<[usize; 4]> = Vec::new();
     for piece in bars.map(|band| band.piece()).chain(striped) {

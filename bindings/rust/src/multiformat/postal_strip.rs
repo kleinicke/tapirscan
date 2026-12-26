@@ -20,8 +20,9 @@ const MARGIN: f32 = 0.4;
 const MAX_HEIGHT: usize = 2 * 14 * PER_BAR;
 /// Light of the ink as a share of that of the paper from which on it is no print.
 const FAINT: f32 = 0.75;
-/// Light of the place of a faint bar as a share of that of the paper.
-const FAINT_BAR: f32 = 0.97;
+/// Light of the place of a faint bar as a share of that of the paper, for bars of four kinds and
+/// of two: the check of the latter tells most parts of a symbol, and their blur looks like a bar.
+const FAINT_BAR: [f32; 2] = [0.97, 0.9];
 /// Light of the paper there and of that at the bars, the less as a share of the other, below
 /// which it may be an object that covers more of them.
 const COVER: f32 = 0.75;
@@ -113,6 +114,7 @@ pub(crate) fn goes_on(image: Gray<'_>, row: &Row) -> bool {
     // Every bar of four kinds crosses the middle. Short bars of two kinds end below it, and
     // the row may be upside down.
     let crossed: &[f32] = if row.two_state { &[0.22, 0.78] } else { &[0.5] };
+    let faint = FAINT_BAR[usize::from(row.two_state)];
     [(0., -1.), (count, 1.)].iter().any(|&(end, outwards)| {
         let light = |bars: f32, y: f32| image.projected(&to_image, end + outwards * bars, y);
         // For the length of a bar.
@@ -129,7 +131,7 @@ pub(crate) fn goes_on(image: Gray<'_>, row: &Row) -> bool {
         let (next, own) = (paper(0.6).reduce(f32::min), paper(-1.5).reduce(f32::max));
         crossed.iter().any(|&y| match (next, own, mean(0.6, y)) {
             (Some(next), Some(own), Some(bar)) => {
-                bar < (FAINT_BAR * next).max(COVER * own) || own < COVER * next
+                bar < (faint * next).max(COVER * own) || own < COVER * next
             }
             _ => true,
         })

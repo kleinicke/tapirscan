@@ -7,7 +7,6 @@ use crate::multiformat::formats::{
 };
 use crate::multiformat::four_state::{self, Bar, Row};
 use crate::multiformat::numeric::usize_f32;
-use crate::multiformat::postal_gray::Look;
 use crate::multiformat::sampling::Gray;
 use crate::multiformat::{
     Detection, australia_post, binarization, intelligent_mail, japan_post, kix, mailmark,
@@ -191,17 +190,14 @@ fn read_dark(
         }
     }
     if effort > 0 && reads.is_empty() {
-        // A second look also finds parts of two-state symbols, which pass their check by chance.
-        // Even light hides what covers the end of a symbol, and a part of a KIX symbol is one.
-        let complete = |row: &Row| {
-            !row.two_state || !postal_strip::goes_on(Gray::new(image, width, height), row)
+        // A part of a two-state symbol passes its check by chance. Even light hides what covers
+        // the end of a symbol, and a part of a KIX symbol is one.
+        let part = |row: &Row| {
+            row.two_state && postal_strip::goes_on(Gray::new(image, width, height), row)
         };
-        let readable = |row: &Row, look: Look| {
-            read(image, size, row, &selected).is_some_and(|(format, _, row)| match look {
-                Look::Plain => true,
-                Look::Slanted => complete(&row),
-                Look::Levelled => format != Format::Kix && complete(&row),
-            })
+        let readable = |row: &Row, even: bool| {
+            read(image, size, row, &selected)
+                .is_some_and(|(format, _, row)| !(even && format == Format::Kix || part(&row)))
         };
         let (rows, light) = postal_gray::read(image, size, mask, whole, readable);
         consume(image, size, &rows, &selected, regions, &mut reads);
@@ -480,6 +476,30 @@ mod tests {
         let sheet = symbol.repeat(MAX_COPIES + 2);
         let reads = scan(&sheet, width, sheet.len() / width, 0, POSTNET);
         assert_eq!(reads, ["123455"; MAX_COPIES]);
+    }
+
+    #[test]
+    fn parts_of_two_state_symbols_do_not_read() {
+        // zint --dump --barcode=POSTNET -d 123456789, which passes its check without 1234, too.
+        let dump = [
+            "80 A0 88 28 20 88 82 82 02 82 22 02 22",
+            "AA AA AA AA AA AA AA AA AA AA AA AA AA",
+            "AA AA AA AA AA AA AA AA AA AA AA AA AA",
+        ];
+        let (dark, width, height) = render_on_paper(&zint_bars(dump), 2., 0., 1);
+        let inked = |x: &usize| (0..height).any(|y| dark[y * width + x] < 200);
+        let first = (0..width).find(inked).unwrap();
+        // The last hidden bar is the twentieth, four pixels after the one before it.
+        for end in first + 77..first + 80 {
+            let pixels = dark.iter().enumerate();
+            let covered: Vec<u8> = pixels
+                .map(|(i, &g)| if i % width < end { 0 } else { g })
+                .collect();
+            let light: Vec<u8> = covered.iter().map(|g| !g).collect();
+            for gray in [covered, light] {
+                assert_eq!(scan(&gray, width, height, 1, POSTNET), [""; 0], "{end}");
+            }
+        }
     }
 
     #[test]
