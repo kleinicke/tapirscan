@@ -311,10 +311,9 @@ fn headers(image: Gray<'_>, grid: Transform) -> Vec<(usize, usize, Transform)> {
 pub fn detect(
     images: &mut binarization::Images<'_>,
     regions: &mut regions::Regions,
-) -> (Vec<Detection>, bool) {
+) -> Vec<Detection> {
     let (gray, [w, h]) = (images.gray(), images.size());
     let mut results: Vec<Detection> = Vec::new();
-    let mut limited = false;
     let (mut inverted, mut attempts) = (Vec::new(), 0);
     // Places on light and on dark paper that do not show a finder. A clear one of a symbol that
     // did not read may read from where the next threshold places it.
@@ -324,12 +323,9 @@ pub fn detect(
             continue;
         }
         let found = images.finders(mode);
-        let (found, cut) = &*found;
         let image = images.get(mode);
         let unclear = &mut unclear[mode / 2];
-        limited |= cut;
-        limited |= found.len() > 64;
-        for finder in found.iter().take(64) {
+        for finder in found.0.iter().take(64) {
             let at = [finder.x, finder.y];
             let is_there = |grid: &Transform| {
                 let center = map(grid, 3.5, 3.5);
@@ -362,7 +358,7 @@ pub fn detect(
                 .map(|place| headers(gray, place));
             for (_, info, frame) in found.find(|found| !found.is_empty()).unwrap_or_default() {
                 if attempts == MAX_ATTEMPTS {
-                    return (results, true);
+                    return results;
                 }
                 attempts += 1;
                 let layout = Layout::new(info);
@@ -401,7 +397,7 @@ pub fn detect(
             }
         }
     }
-    (results, limited)
+    results
 }
 
 #[cfg(test)]
@@ -433,7 +429,7 @@ pub(crate) mod tests {
     fn read(gray: &[u8], width: usize) -> usize {
         let size = [width, gray.len() / width];
         let mut images = binarization::Images::new(gray, size[0], size[1]);
-        let (reads, _) = detect(&mut images, &mut regions::Regions::default());
+        let reads = detect(&mut images, &mut regions::Regions::default());
         assert!(reads.iter().all(|read| read.text == "TAPIR"));
         reads.len()
     }

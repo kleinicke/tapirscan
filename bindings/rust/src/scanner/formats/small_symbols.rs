@@ -307,7 +307,7 @@ fn read_larger(
             continue;
         }
         let polygon = quad.map(|point| point.map(|v| v / scale));
-        let mut located = Scan {
+        let located = Scan {
             regions: vec![Region {
                 format: Format::DataMatrix,
                 polygon,
@@ -317,7 +317,7 @@ fn read_larger(
             ..Scan::default()
         };
         let size = [*width, *height];
-        let retries = matrix_retries(pixels, size, DATA_MATRIX, &mut located, &[]);
+        let retries = matrix_retries(pixels, size, DATA_MATRIX, &located, &[]);
         for mut read in retries.into_iter().flat_map(|retry| retry.barcodes) {
             read.polygon = read.polygon.map(|point| point.map(|v| scale * v));
             if !is_read(&read.polygon, scans, barcodes) {
@@ -355,7 +355,7 @@ fn read_crop(
     matrix_frontend::with_parallel(false, || {
         let mut scan = scan_reader_with(pixels, size, effort.request(format, 1), images);
         if effort.is_medium() {
-            let retries = matrix_retries(pixels, size, format, &mut scan, &[]);
+            let retries = matrix_retries(pixels, size, format, &scan, &[]);
             let more = retries.into_iter().flat_map(|retry| retry.barcodes);
             scan.barcodes.extend(more);
         }

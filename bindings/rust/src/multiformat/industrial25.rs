@@ -54,7 +54,7 @@ pub(crate) fn bar_pattern(wide: &[bool]) -> bool {
 }
 
 /// Industrial 2 of 5 runs starting at bar `s`; `r[s - 1]` must be the left quiet zone.
-pub(crate) fn decode(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
+pub(crate) fn decode(r: &[f32], s: usize) -> Option<Read> {
     if s == 0 || s + 11 > r.len() {
         return None;
     }
@@ -82,7 +82,6 @@ pub(crate) fn decode(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
         digits.push(two_of_five::digit(pattern)?);
         at += 10;
     }
-    *limited |= at + 5 <= r.len() && digits.len() >= MAX_DIGITS;
     None
 }
 

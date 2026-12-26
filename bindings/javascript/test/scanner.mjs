@@ -63,7 +63,6 @@ for (const mode of ["low", "medium", "high"]) {
         ),
       ).debug.scan;
       assert.deepEqual(native.barcodes, result.diagnostics.scan.barcodes);
-      assert.equal(native.unfinished, result.diagnostics.scan.unfinished);
       assert.throws(() => scanner.inspect({ ...image, data: new Uint8Array(1) }));
       const blank = scanner.inspect({
         ...image,
@@ -345,7 +344,7 @@ test("public results preserve semantic metadata independently of diagnostics", a
       ],
       undecoded: [],
       mode: "medium",
-      ...(flags & 2 ? { debug: { scan: { barcodes: [], unfinished: true } } } : {}),
+      ...(flags & 2 ? { debug: { scan: { barcodes: [] } } } : {}),
     });
     {
       const result = scanner.inspect(fixture().image);
@@ -363,37 +362,6 @@ test("public results preserve semantic metadata independently of diagnostics", a
         result.best.structuredAppend.index = 2;
       }, TypeError);
       assert.ok(result.diagnostics);
-    }
-  } finally {
-    scanner.dispose();
-  }
-});
-
-test("inspection reports localization limits", async () => {
-  const scanner = await Scanner.create({ mode: "low", formats: "EAN13" });
-  try {
-    for (const [workLimited, omitted] of [
-      [true, 0],
-      [false, 1],
-      [false, 0],
-    ]) {
-      scanner.host.scan = (_image, flags) => ({
-        barcodes: [],
-        undecoded: [],
-        mode: "low",
-        ...(flags & 2
-          ? {
-              debug: {
-                scan: { barcodes: [], unfinished: workLimited || omitted > 0 },
-                localization: { proposals: [], omitted, workLimited },
-              },
-            }
-          : {}),
-      });
-      {
-        const result = scanner.inspect(fixture().image);
-        assert.ok(result.diagnostics);
-      }
     }
   } finally {
     scanner.dispose();

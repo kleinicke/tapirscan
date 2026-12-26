@@ -525,14 +525,14 @@ impl Strips {
 }
 
 /// The strips of guards on `lines`, and whether there were too many.
-fn guard_strips(lines: &lines::Lines<u8>, step: usize, fine: usize) -> ([Strips; 6], bool) {
+fn guard_strips(lines: &lines::Lines<u8>, step: usize, fine: usize) -> [Strips; 6] {
     let Some(bands) = guard_bands(lines, step, fine) else {
         return strips_in(lines, step, fine, &[], true);
     };
     let found = strips_in(lines, step, fine, &bands, false);
     // A few pixels decide how many of the sparse rows show a guard. One strip in a band is
     // enough to look for the other symbols of a sheet.
-    let mut strips = found.0.iter().flat_map(|slot| &slot.all);
+    let mut strips = found.iter().flat_map(|slot| &slot.all);
     if strips.any(|strip| strip.fit().is_some()) {
         return strips_in(lines, step, fine, &bands, true);
     }
@@ -540,7 +540,7 @@ fn guard_strips(lines: &lines::Lines<u8>, step: usize, fine: usize) -> ([Strips;
 }
 
 /// The strips of guards in the `bands` of `lines`, on rows `fine` apart, and if `everywhere` also
-/// on rows `step` apart outside, and whether there were too many. Slots 0 and 1 hold guards
+/// on rows `step` apart outside. Slots 0 and 1 hold guards
 /// that match as printed, one per threshold mode. Slots 2 and 3 hold guards that match only
 /// after undoing print gain; they never mix with exact ones, so gain tolerance cannot disturb a
 /// symbol that localizes without it. Slots 4 and 5 hold start guards whose narrow bars blur into
@@ -551,9 +551,8 @@ fn strips_in(
     fine: usize,
     bands: &[(usize, usize)],
     everywhere: bool,
-) -> ([Strips; 6], bool) {
+) -> [Strips; 6] {
     let mut slots: [Strips; 6] = Default::default();
-    let mut limited = false;
     // The row before and its dark pixels at the two thresholds, which an equal row shares.
     let (mut row, mut previous) = (Vec::with_capacity(lines.width), Vec::new());
     let mut back = Vec::new();
@@ -638,8 +637,7 @@ fn strips_in(
                             Some(1) => first |= slot < 2 && low(module, step),
                             Some(2 | 3) => matched |= slot < 4 || patience > 0,
                             Some(LEAST_POINTS) => first_matches = FLAT_BANDS,
-                            Some(_) => {}
-                            None => limited = true,
+                            _ => {}
                         }
                     }
                 }
@@ -655,7 +653,7 @@ fn strips_in(
             next_y = y + 1;
         }
     }
-    (slots, limited)
+    slots
 }
 
 /// The corners of the symbol between a start guard `a` and a stop guard `b`, a sampling `step`
@@ -731,25 +729,23 @@ fn same_crop(p: &Quad, q: &Quad) -> bool {
 }
 
 /// The places where start and stop guards, or a start guard alone, show a symbol in one of
-/// four directions, and whether there were more than fit the limits.
+/// four directions.
 ///
 /// # Panics
 ///
 /// Panics if the supplied grayscale buffer or dimensions are inconsistent.
-pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<Proposal>, bool) {
+pub fn proposals(gray: &[u8], w: usize, h: usize) -> Vec<Proposal> {
     // Index 1 holds the proposals of the patient guard walk. They follow every
     // plain proposal, so a taller crop never decodes before the symbol it
     // might otherwise swallow.
     let mut out: [Vec<Proposal>; 2] = [Vec::new(), Vec::new()];
     let mut compact_out: [Vec<Proposal>; 2] = [Vec::new(), Vec::new()];
-    let mut limited = false;
     let mut compact_attempts = [0usize; 2];
     for degrees in [0f32, 90., 45., -45.] {
         let lines = lines::Lines::new(gray, [w, h], degrees);
         let original = |x: f32, y: f32| lines.to_image(x, y);
         let step = (lines.height / 400).max(1);
-        let (slots, full) = guard_strips(&lines, step, (step / 3).max(1));
-        limited |= full;
+        let slots = guard_strips(&lines, step, (step / 3).max(1));
         for (slot, patient) in (0..6).flat_map(|slot| [(slot, false), (slot, true)]) {
             let which = usize::from(patient);
             let mut fitted: Vec<_> = slots[slot].all.iter().filter_map(Strip::fit).collect();
@@ -779,8 +775,6 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<Proposal>, bool) {
                             module,
                             reversed: a.reversed,
                         });
-                    } else {
-                        limited = true;
                     }
                 }
                 if paired {
@@ -791,7 +785,6 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<Proposal>, bool) {
                     continue;
                 }
                 if compact_attempts[which] >= 64 {
-                    limited = true;
                     continue;
                 }
                 compact_attempts[which] += 1;
@@ -814,8 +807,6 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<Proposal>, bool) {
                             // These quads begin at the start guard.
                             reversed: false,
                         });
-                    } else {
-                        limited = true;
                     }
                 }
             }
@@ -826,9 +817,8 @@ pub fn proposals(gray: &[u8], w: usize, h: usize) -> (Vec<Proposal>, bool) {
     let mut ordered: Vec<_> = ordered
         .flat_map(|(full, compact)| full.into_iter().chain(compact))
         .collect();
-    limited |= ordered.len() > MOST_PROPOSALS;
     ordered.truncate(MOST_PROPOSALS);
-    (ordered, limited)
+    ordered
 }
 
 /// Gray level on the cubic surface through the 16 pixels around a place.
@@ -1026,7 +1016,7 @@ mod guard_tests {
         }
         let lines = lines::Lines::new(&image, [width, height], 0.);
         assert_eq!(guard_bands(&lines, 6, 2), Some(vec![(108, 132)]));
-        let (slots, _) = guard_strips(&lines, 6, 2);
+        let slots = guard_strips(&lines, 6, 2);
         let fit = slots[0].all.iter().find_map(Strip::fit).unwrap();
         assert!(
             fit.top <= 6. && fit.bottom >= 234.,

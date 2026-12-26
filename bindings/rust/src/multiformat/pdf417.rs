@@ -640,7 +640,7 @@ pub fn detect(
     h: usize,
     regions: &mut regions::Regions,
     mode: usize,
-) -> (Vec<Detection>, bool) {
+) -> Vec<Detection> {
     let localized = |regions: &regions::Regions| {
         regions
             .candidates
@@ -651,17 +651,16 @@ pub fn detect(
     let before = localized(regions);
     let most = GRID_REREADS[mode.min(1)];
     let mut unread = Unread::new(most);
-    let (results, limited) = detect_plain(gray, w, h, regions, &mut unread);
+    let results = detect_plain(gray, w, h, regions, &mut unread);
     // Blur in which the guards are still found but that merges the narrow runs of
     // every codeword: read the frame again after sharpening. Its regions stay those of
     // the plain pass.
     if results.is_empty() && localized(regions) > before && w * h <= SHARPEN_MAX_PIXELS {
         let sharp = qr_enhance::sharpen(gray, w, h);
-        let (sharp_results, sharp_limited) =
-            detect_plain(&sharp, w, h, &mut regions::Regions::default(), &mut unread);
-        return (sharp_results, limited || sharp_limited);
+        let regions = &mut regions::Regions::default();
+        return detect_plain(&sharp, w, h, regions, &mut unread);
     }
-    (results, limited)
+    results
 }
 
 /// What is known of the localized symbols that stay unread.
@@ -768,16 +767,15 @@ fn detect_plain(
     h: usize,
     regions: &mut regions::Regions,
     unread: &mut Unread,
-) -> (Vec<Detection>, bool) {
+) -> Vec<Detection> {
     let mut results: Vec<Detection> = Vec::new();
-    let (proposals, mut limited) = pdf_localize::proposals(gray, w, h);
     unread.left = unread.most;
     for pdf_localize::Proposal {
         quad: polygon,
         support,
         module,
         reversed,
-    } in proposals
+    } in pdf_localize::proposals(gray, w, h)
     {
         // The crop of a larger proposal can span several symbols of a sheet: only a read
         // of about the proposal's size covers it.
@@ -804,7 +802,6 @@ fn detect_plain(
             // The templates need the larger crop.
             let again = (Some(&scale) == scales.last()).then_some(&mut *unread);
             let reads = read_proposal(gray, (w, h), polygon, scale, reversed, again);
-            limited |= reads.is_none();
             found = reads.unwrap_or_default();
             if !found.is_empty() {
                 break;
@@ -827,7 +824,7 @@ fn detect_plain(
         }
     }
     drop_conflicting_corrections(&mut results);
-    (results, limited)
+    results
 }
 
 /// Two different payloads decoded at the same place cannot both be right.
@@ -882,7 +879,7 @@ mod tests {
         for degrees in [0., 5., -8.] {
             let (image, w, h) = turned(&symbol, 4., degrees);
             let mut regions = regions::Regions::default();
-            let (reads, _) = detect_plain(&image, w, h, &mut regions, &mut Unread::new(4));
+            let reads = detect_plain(&image, w, h, &mut regions, &mut Unread::new(4));
             assert_eq!(reads.len(), 1, "{degrees} degrees");
             assert_eq!(reads[0].text, grid::tests::TEXT);
         }
@@ -1022,7 +1019,7 @@ mod tests {
         let symbol = grid::tests::render(true, 3., 2.);
         let (pixels, width, height) = shown(&symbol, symbol.1 + 60, 60);
         let mut regions = regions::Regions::default();
-        let (reads, _) = detect_plain(&pixels, width, height, &mut regions, &mut Unread::new(4));
+        let reads = detect_plain(&pixels, width, height, &mut regions, &mut Unread::new(4));
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, grid::tests::TEXT);
     }
@@ -1032,10 +1029,10 @@ mod tests {
         let symbol = grid::tests::render(true, 3., 2.8);
         let (pixels, width, height) = shown(&symbol, symbol.1 + 60, 60);
         let mut regions = regions::Regions::default();
-        let (reads, _) = detect_plain(&pixels, width, height, &mut regions, &mut Unread::new(4));
+        let reads = detect_plain(&pixels, width, height, &mut regions, &mut Unread::new(4));
         assert!(reads.is_empty());
         let mut regions = regions::Regions::default();
-        let (reads, _) = detect(&pixels, width, height, &mut regions, 0);
+        let reads = detect(&pixels, width, height, &mut regions, 0);
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, grid::tests::TEXT);
     }
@@ -1048,7 +1045,7 @@ mod tests {
         });
         // As it is, then upside down.
         for reversed in [false, true] {
-            let place = pdf_localize::proposals(&sharp, w, h).0.swap_remove(0);
+            let place = pdf_localize::proposals(&sharp, w, h).swap_remove(0);
             assert_eq!(place.reversed, reversed);
             // Read by its bars and by template matching.
             for pixels in [&sharp, &blurred] {
@@ -1069,7 +1066,7 @@ mod tests {
     fn a_symbol_without_visible_narrow_bars_is_located_by_its_guard_and_reads() {
         let (pixels, width, height) = grid::tests::render(true, 4., 3.);
         let mut regions = regions::Regions::default();
-        let (reads, _) = detect_plain(&pixels, width, height, &mut regions, &mut Unread::new(24));
+        let reads = detect_plain(&pixels, width, height, &mut regions, &mut Unread::new(24));
         assert_eq!(reads.len(), 1);
         assert_eq!(reads[0].text, grid::tests::TEXT);
     }
@@ -1088,8 +1085,7 @@ mod tests {
                 })
                 .collect();
             let mut regions = regions::Regions::default();
-            let (reads, _) =
-                detect_plain(&pixels, width, height, &mut regions, &mut Unread::new(24));
+            let reads = detect_plain(&pixels, width, height, &mut regions, &mut Unread::new(24));
             assert_eq!(reads.len(), 1, "{scale}");
             assert_eq!(reads[0].text, grid::tests::TEXT);
         }
@@ -1109,8 +1105,7 @@ mod tests {
             .collect();
         for (pixels, width, height) in [(level, width, height), (turned, height, width)] {
             let mut regions = regions::Regions::default();
-            let (reads, _) =
-                detect_plain(&pixels, width, height, &mut regions, &mut Unread::new(24));
+            let reads = detect_plain(&pixels, width, height, &mut regions, &mut Unread::new(24));
             assert_eq!(reads.len(), 1, "{width} by {height}");
             assert_eq!(reads[0].text, grid::tests::TEXT);
         }
@@ -1225,7 +1220,7 @@ mod tests {
         for modules in [10 + 17 * 6, 10 + 17 * 7 + 9] {
             let (pixels, w, h) = shown(&symbol, 3 * modules, 60);
             let mut regions = regions::Regions::default();
-            let (reads, _) = detect_plain(&pixels, w, h, &mut regions, &mut Unread::new(4));
+            let reads = detect_plain(&pixels, w, h, &mut regions, &mut Unread::new(4));
             assert_eq!(reads.len(), 1, "{modules}");
             assert_eq!(reads[0].text, grid::tests::TEXT);
         }
@@ -1241,7 +1236,7 @@ mod tests {
         let mut unread = Unread::new(24);
         // Once, and not again after sharpening.
         for matched in [1, 0] {
-            let (reads, _) = detect_plain(&pixels[..w * h], w, h, &mut regions, &mut unread);
+            let reads = detect_plain(&pixels[..w * h], w, h, &mut regions, &mut unread);
             assert!(reads.is_empty());
             assert_eq!(unread.left, 24 - matched);
         }
@@ -1279,7 +1274,7 @@ mod tests {
                         pixels[(top + y + f32_usize(usize_f32(x) * slope)) * w + x] = pixel;
                     }
                 }
-                pdf_localize::proposals(&pixels, w, height).0.is_empty()
+                pdf_localize::proposals(&pixels, w, height).is_empty()
             });
             places.count()
         };
@@ -1304,7 +1299,7 @@ mod tests {
         for y in h - 8..h {
             pixels[y * w..][stop.clone()].copy_from_slice(&line[stop.clone()]);
         }
-        let (found, _) = pdf_localize::proposals(&pixels, w, h + 60);
+        let found = pdf_localize::proposals(&pixels, w, h + 60);
         let [_, _, [_, bottom], _] = found[0].quad;
         assert!((70. ..95.).contains(&bottom), "{bottom}");
     }
@@ -1321,7 +1316,7 @@ mod tests {
                 }
             }
         }
-        let (found, _) = pdf_localize::proposals(&pixels, width, height + 40);
+        let found = pdf_localize::proposals(&pixels, width, height + 40);
         assert!(found.iter().any(|p| {
             let side = |[x, y]: [f32; 2], [to, below]: [f32; 2]| (x - to).hypot(y - below);
             let (left, right) = (side(p.quad[0], p.quad[3]), side(p.quad[1], p.quad[2]));
@@ -1349,7 +1344,7 @@ mod tests {
                     }
                 })
                 .collect();
-            let (found, _) = pdf_localize::proposals(&pixels, width, tall);
+            let found = pdf_localize::proposals(&pixels, width, tall);
             assert!(
                 found.iter().any(|p| {
                     let [left, right] = [[0, 3], [1, 2]].map(|[a, b]| {
@@ -1370,7 +1365,7 @@ mod tests {
         for line in pixels.chunks_mut(width).skip(36).take(12) {
             line[..90].fill(30);
         }
-        let (boxes, _) = pdf_localize::proposals(&pixels, width, height);
+        let boxes = pdf_localize::proposals(&pixels, width, height);
         let tallest = boxes
             .iter()
             .map(|p| p.quad)
@@ -1391,7 +1386,7 @@ mod tests {
                 *to = level.min(paper);
             }
         }
-        let (found, _) = pdf_localize::proposals(&pixels, size.0, size.1);
+        let found = pdf_localize::proposals(&pixels, size.0, size.1);
         found
             .iter()
             .map(|p| p.quad)

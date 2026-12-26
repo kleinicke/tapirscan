@@ -140,13 +140,13 @@ fn row_pitch(offsets: &[usize], i: usize) -> Option<f32> {
     let (pitch, _) = ring_pitch(edges)?;
     (asymmetry(offsets, i, pitch) <= MAX_ASYMMETRY).then_some(pitch)
 }
-/// Returns the centers by support and whether the check budget cut any row short. Adds the
-/// places of small bullseyes that only a row shows to `near`.
+/// Returns the centers by support and adds the places of small bullseyes that only a row shows
+/// to `near`.
 fn centers_with_rows(
     image: Bits<'_>,
     row_cache: &binarization::RowOffsets,
     near: &mut Clusters<3>,
-) -> (Vec<Center>, bool) {
+) -> Vec<Center> {
     let Bits { dark, w, h } = image;
     let mut found = Clusters::new(w, h);
     let step = finder_budget::step_for(SCANNED_ROWS, w, h);
@@ -197,7 +197,7 @@ fn centers_with_rows(
     };
     let mut centers: Vec<Center> = found.means.into_iter().map(center).collect();
     centers.sort_by_key(|c| std::cmp::Reverse(c.support));
-    (centers, windows.limited)
+    centers
 }
 /// Whether the rings of the `[x, y, x pitch, y pitch]` bullseye with a hole of radius `hole`
 /// show along 16 rays too, with at most 20 wrong samples: stripes and other periodic textures
@@ -499,17 +499,17 @@ const SMALL_PITCH: f32 = 3.;
 const ENLARGED_CROPS: usize = 2;
 /// Rows that must show a bullseye before its crop is enlarged.
 const ENLARGED_SUPPORT: usize = 8;
-/// `MaxiCode` symbols in the frame, and whether a work limit cut the search. From Medium up
-/// (scanner mode 1 and above), crops around small bullseyes are searched at twice their size.
+/// `MaxiCode` symbols in the frame. From Medium up (scanner mode 1 and above), crops around small
+/// bullseyes are searched at twice their size.
 pub fn detect(
     images: &mut binarization::Images<'_>,
     regions: &mut regions::Regions,
     mode: DetectorMode,
-) -> (Vec<Detection>, bool) {
+) -> Vec<Detection> {
     let [w, h] = images.size();
     let mut near = Clusters::new(w, h);
     let is_close = mode == DetectorMode::CloseMaxiCode;
-    let (mut results, limited) = find(images, regions, &mut near, is_close);
+    let mut results = find(images, regions, &mut near, is_close);
     let mut near = near.means;
     near.retain(|(_, support)| mode.scanner() > 0 && *support >= ENLARGED_SUPPORT);
     near.sort_by_key(|(_, support)| std::cmp::Reverse(*support));
@@ -533,14 +533,14 @@ pub fn detect(
         let mut large = binarization::Images::new(&large, width, height);
         let unused = &mut regions::Regions::default();
         let near = &mut Clusters::new(width, height);
-        let (reads, _) = find(&mut large, unused, near, is_close);
+        let reads = find(&mut large, unused, near, is_close);
         let [left, top] = [left, top].map(usize_f32);
         results.extend(reads.into_iter().map(|read| Detection {
             polygon: read.polygon.map(|[x, y]| [left + x / 2., top + y / 2.]),
             ..read
         }));
     }
-    (results, limited)
+    results
 }
 /// The symbols of [`detect`] without enlarged crops. Adds the places of small bullseyes that
 /// only a row shows to `near`. They are looked for in the shared binary images or, if `is_close`,
@@ -551,10 +551,9 @@ fn find(
     regions: &mut regions::Regions,
     near: &mut Clusters<3>,
     is_close: bool,
-) -> (Vec<Detection>, bool) {
+) -> Vec<Detection> {
     let [w, h] = images.size();
     let mut results: Vec<Detection> = Vec::new();
-    let mut limited = false;
     let template = template();
     let gray = Gray::new(images.gray(), w, h);
     let mut refined = Refinements::default();
@@ -573,8 +572,7 @@ fn find(
             None => images.get_with_runs(mode),
         };
         let image = Bits { dark, w, h };
-        let (centers, cut) = centers_with_rows(image, row_cache, near);
-        limited |= cut || centers.len() > 32;
+        let centers = centers_with_rows(image, row_cache, near);
         for c in centers.into_iter().take(32) {
             let read = |d: &Detection| {
                 let [x, y] = regions::center(&d.polygon);
@@ -589,8 +587,7 @@ fn find(
             // The fit follows tilted symbols; on small ones its noisy ring edges can be a
             // little off, so the axis-aligned shape is tried after it.
             for shape in [fitted, [c.sx, 0., c.sy]] {
-                let (starts, cut) = starts(image, &c, shape, &template);
-                limited |= cut;
+                let starts = starts(image, &c, shape, &template);
                 for (error, t) in starts.iter().filter(|start| start.0 <= 2) {
                     let score = 1. - usize_f32(*error) / usize_f32(template.len());
                     regions.add(Format::MaxiCode, outline(t), score, c.support);
@@ -618,16 +615,16 @@ fn find(
             }
         }
     }
-    (results, limited)
+    results
 }
 /// The affine maps of the circular finder at `center`, `shape` times a rotation and a scale, under
-/// which the `template` fits: the best 32 with their errors, and whether there are more.
+/// which the `template` fits: the best 32 with their errors.
 fn starts(
     image: Bits<'_>,
     center: &Center,
     [a, b, d]: [f32; 3],
     template: &[([f32; 2], bool)],
-) -> (Vec<(usize, [f32; 6])>, bool) {
+) -> Vec<(usize, [f32; 6])> {
     let mut starts = Vec::new();
     for angle in 0..360u16 {
         let (sin, cos) = f32::from(angle).to_radians().sin_cos();
@@ -644,9 +641,8 @@ fn starts(
         }
     }
     starts.sort_by_key(|start| start.0);
-    let more = starts.len() > 32;
     starts.truncate(32);
-    (starts, more)
+    starts
 }
 
 #[cfg(test)]
@@ -656,7 +652,7 @@ mod bounded_work_tests {
     use crate::multiformat::{formats, take_finder_work};
     use crate::scanner::{ScanOptions, Scanner};
     use crate::types::EanAddOnPolicy;
-    fn centers(bits: &[bool], w: usize, h: usize) -> (Vec<Center>, bool) {
+    fn centers(bits: &[bool], w: usize, h: usize) -> Vec<Center> {
         let rows = binarization::RowOffsets::new(bits, w, h);
         let image = Bits { dark: bits, w, h };
         centers_with_rows(image, &rows, &mut Clusters::new(w, h))
@@ -828,8 +824,7 @@ mod bounded_work_tests {
         let (w, h) = (640, 360);
         let mut bits = pattern(w, h, |x, y| y < 120 && (x / 2 + y / 2) % 2 == 0);
         draw_bullseye(&mut bits, w, [500, 300]);
-        let (centers, limited) = centers(&bits, w, h);
-        assert!(limited, "the checkerboard band exhausts the initial checks");
+        let centers = centers(&bits, w, h);
         let found = centers
             .iter()
             .any(|c| (c.x - 500.).abs() < 2. && (c.y - 300.).abs() < 2.);
@@ -856,8 +851,7 @@ mod bounded_work_tests {
                 let quiet = |x: usize, y: usize| x.abs_diff(500) <= 40 && y.abs_diff(200) <= 40;
                 let mut bits = pattern(w, h, |x, y| covered(x, y) && !quiet(x, y) && texture(x, y));
                 draw_bullseye(&mut bits, w, [500, 200]);
-                let (centers, limited) = centers(&bits, w, h);
-                assert!(limited, "{name}, {place}: the texture exhausts the checks");
+                let centers = centers(&bits, w, h);
                 assert!(
                     centers
                         .iter()

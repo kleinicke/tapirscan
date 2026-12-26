@@ -197,18 +197,16 @@ impl Detection {
 pub struct Scan {
     pub barcodes: Vec<Detection>,
     pub regions: Vec<regions::Region>,
-    pub unfinished: bool,
 }
 impl Scan {
     /// The distinct ones of `reads`, strongest first, and the regions that none of them covers.
-    pub fn of(mut reads: Vec<Detection>, regions: regions::Regions, limited: bool) -> Self {
+    pub fn of(mut reads: Vec<Detection>, regions: regions::Regions) -> Self {
         linear_geometry::distinct(&mut reads);
         suppress_itf_fragments(&mut reads);
-        let (regions, too_many) = regions.finish(&reads);
+        let regions = regions.finish(&reads);
         Self {
             barcodes: reads,
             regions,
-            unfinished: limited || too_many,
         }
     }
 }
@@ -557,7 +555,7 @@ pub fn scan_with_images(
         return Scan::default();
     }
     let mask = request.mask & BUILT;
-    let (mut reads, limited, mut regions) = if mask & !formats::LINEAR_MASK == 0 {
+    let (mut reads, mut regions) = if mask & !formats::LINEAR_MASK == 0 {
         Default::default()
     } else {
         let readers = matrix_readers::selected(mask);
@@ -568,7 +566,7 @@ pub fn scan_with_images(
         let size = [width, height];
         reads.splice(..0, row_sweep::read(image, size, mask, &mut regions));
     }
-    Scan::of(reads, regions, limited)
+    Scan::of(reads, regions)
 }
 
 #[cfg(test)]

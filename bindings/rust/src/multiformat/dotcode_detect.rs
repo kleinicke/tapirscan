@@ -45,7 +45,7 @@ struct Dot {
 }
 
 /// The compact ones among the patches of an image.
-fn dots(patches: &[Patch], size: [usize; 2]) -> (Vec<Dot>, bool) {
+fn dots(patches: &[Patch], size: [usize; 2]) -> Vec<Dot> {
     let limit = usize_u32((size[0].min(size[1]) / 6).max(4));
     let mut found = Vec::new();
     for patch in patches {
@@ -60,14 +60,14 @@ fn dots(patches: &[Patch], size: [usize; 2]) -> (Vec<Dot>, bool) {
             continue;
         }
         if found.len() == MAX_DOTS {
-            return (found, true);
+            return found;
         }
         found.push(Dot {
             center: patch.center(),
             size: (patch.area() * 4. / std::f32::consts::PI).sqrt(),
         });
     }
-    (found, false)
+    found
 }
 
 /// How one pass finds its dots.
@@ -743,13 +743,12 @@ fn lattices(dots: &[Dot], size: [usize; 2], mut claimed: Vec<bool>) -> Vec<Vec<N
 }
 
 /// Read the `DotCode` symbols of a frame of this `size`.
-pub fn detect(gray: &[u8], size: [usize; 2], scanner: usize) -> (Vec<Detection>, bool) {
+pub fn detect(gray: &[u8], size: [usize; 2], scanner: usize) -> Vec<Detection> {
     let [width, height] = size;
     let image = Gray::new(gray, width, height);
     let mut results: Vec<Detection> = Vec::new();
-    let mut limited = false;
     if width == 0 || height == 0 {
-        return (results, limited);
+        return results;
     }
     let sharp = sharpen(gray, width, height);
     let mut images = binarization::Images::new(&sharp, width, height);
@@ -775,8 +774,7 @@ pub fn detect(gray: &[u8], size: [usize; 2], scanner: usize) -> (Vec<Detection>,
                 inverted,
             ),
         };
-        let (mut dots, cut) = dots(&patches, size);
-        limited |= cut;
+        let mut dots = dots(&patches, size);
         // Noise of a flat area is no dot. The rim of a large dot tells more than its middle.
         dots.retain(|dot| {
             let rim = (dot.center[0] + dot.size / 2.).min(usize_f32(width - 1));
@@ -793,7 +791,6 @@ pub fn detect(gray: &[u8], size: [usize; 2], scanner: usize) -> (Vec<Detection>,
         };
         let claimed = dots.iter().map(is_read).collect();
         let lattices = lattices(&dots, size, claimed);
-        limited |= lattices.len() > MAX_PATCHES;
         for nodes in lattices.iter().take(MAX_PATCHES) {
             let Some(lattice) = Lattice::new(&dots, nodes) else {
                 continue;
@@ -814,7 +811,7 @@ pub fn detect(gray: &[u8], size: [usize; 2], scanner: usize) -> (Vec<Detection>,
             }
         }
     }
-    (results, limited)
+    results
 }
 
 #[cfg(test)]
@@ -858,7 +855,7 @@ mod tests {
                     let (gray, side) = render(module, degrees, inverted);
                     // Low and the modes above it.
                     for scanner in [0, 1] {
-                        let (reads, _) = detect(&gray, [side; 2], scanner);
+                        let reads = detect(&gray, [side; 2], scanner);
                         let texts: Vec<&str> = reads.iter().map(|r| r.text.as_str()).collect();
                         assert_eq!(
                             texts,
@@ -877,7 +874,7 @@ mod tests {
         for (module, blur, scanner) in [(2.5, 0, 0), (4., 8, 1)] {
             for (degrees, inverted) in [(0., false), (17., false), (0., true), (17., true)] {
                 let (gray, side) = render(module, degrees, inverted);
-                let (reads, _) = detect(&blurred(gray, side, blur), [side; 2], scanner);
+                let reads = detect(&blurred(gray, side, blur), [side; 2], scanner);
                 let count = reads.len();
                 assert_eq!(
                     count, 1,
@@ -889,7 +886,7 @@ mod tests {
 
     /// How many symbols a square image of this `side` has.
     fn count(gray: &[u8], side: usize) -> usize {
-        detect(gray, [side; 2], 1).0.len()
+        detect(gray, [side; 2], 1).len()
     }
 
     #[test]

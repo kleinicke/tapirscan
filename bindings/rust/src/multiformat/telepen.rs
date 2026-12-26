@@ -196,12 +196,7 @@ fn payload(words: &[u8], variant: usize, legacy_numeric: bool) -> Option<(String
     Some((out, syntax))
 }
 
-pub(crate) fn decode(
-    runs: &[f32],
-    start: usize,
-    legacy_numeric: bool,
-    limited: &mut bool,
-) -> Option<Read> {
+pub(crate) fn decode(runs: &[f32], start: usize, legacy_numeric: bool) -> Option<Read> {
     let header = runs.get(start..start + 12)?;
     // All three starts begin with six narrow runs. Estimate ink spread before
     // classifying: a cheap prefix rejection avoids allocation on other formats.
@@ -253,7 +248,6 @@ pub(crate) fn decode(
             });
         }
         if words.len() >= MAX_CODEWORDS {
-            *limited = true;
             return None;
         }
         let (word, next, local_module, error) = character(runs, at, scale)?;

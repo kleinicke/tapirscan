@@ -113,7 +113,7 @@ fn growth(r: &[f32], at: usize, runs: usize) -> f32 {
 }
 
 /// IATA 2 of 5 runs starting at bar `s`; `r[s - 1]` must be the left quiet zone.
-pub(crate) fn iata(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
+pub(crate) fn iata(r: &[f32], s: usize) -> Option<Read> {
     if s == 0 || s + 13 > r.len() {
         return None;
     }
@@ -159,12 +159,11 @@ pub(crate) fn iata(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
         digits.push(digit(pattern)?);
         at += 10;
     }
-    *limited |= at + 3 <= r.len();
     None
 }
 
 /// Matrix 2 of 5 runs starting at bar `s`; `r[s - 1]` must be the left quiet zone.
-pub(crate) fn matrix(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
+pub(crate) fn matrix(r: &[f32], s: usize) -> Option<Read> {
     if s == 0 || s + 18 > r.len() {
         return None;
     }
@@ -207,14 +206,13 @@ pub(crate) fn matrix(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
         digits.push(read_matrix_digit(r, at, unit, spread)?);
         at += 6;
     }
-    *limited |= at + 5 <= r.len();
     None
 }
 
 /// Datalogic 2 of 5 runs starting at bar `s`; `r[s - 1]` must be the left quiet zone.
 /// Its guards and digits are the shortest of the family, so a read needs at least
 /// [`DATALOGIC_DIGITS`] digits.
-pub(crate) fn datalogic(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
+pub(crate) fn datalogic(r: &[f32], s: usize) -> Option<Read> {
     if s == 0 || s + 4 + 6 * DATALOGIC_DIGITS + 3 > r.len() {
         return None;
     }
@@ -257,7 +255,6 @@ pub(crate) fn datalogic(r: &[f32], s: usize, limited: &mut bool) -> Option<Read>
         digits.push(read_matrix_digit(r, at, unit, spread)?);
         at += 6;
     }
-    *limited |= at + 3 <= r.len();
     None
 }
 

@@ -114,9 +114,8 @@ fn code93_weak_characters_need_both_checks() {
     // Strong spread forces edge matching; a wrong K check must reject the symbol
     // without retaining a failed candidate.
     let runs = widths(&modules, 3., 1.35, false);
-    let mut limited = false;
     assert!(
-        decode_candidates(&runs, false, CODE93, &mut limited)
+        decode_candidates(&runs, false, CODE93)
             .iter()
             .all(|r| !r.decoded)
     );
@@ -253,9 +252,8 @@ fn code128_edge_matching_tolerates_ink_spread() {
         1.35,
         true,
     ));
-    let mut limited = false;
     assert!(
-        decode_candidates(&runs, false, CODE128, &mut limited)
+        decode_candidates(&runs, false, CODE128)
             .iter()
             .all(|r| !r.decoded)
     );

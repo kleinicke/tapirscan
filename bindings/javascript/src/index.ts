@@ -32,7 +32,7 @@ export interface ScanOptions {
   formats?: FormatSelection;
 }
 interface RawDiagnostics {
-  scan: { barcodes: RawDiagnosticBarcode[]; unfinished: boolean };
+  scan: { barcodes: RawDiagnosticBarcode[] };
   localization?: { proposals: { polygon: Quad; score?: number; text?: string }[] };
   [key: string]: unknown;
 }

@@ -186,7 +186,7 @@ pub(crate) fn finders_with_rows(
     found.sort_by_key(|f| std::cmp::Reverse(f.support));
     // Check directions in support order and stop after one finder more than are
     // kept: periodic textures produce tens of thousands of candidates, and beyond
-    // that count only `limited` depends on them.
+    // that count only whether there are more depends on them.
     let mut verified = 0;
     found.retain(|f| {
         if verified > MAX_FINDERS {
@@ -1203,8 +1203,7 @@ pub struct Pass {
     /// Threshold modes of [`crate::binarization::Images`], in search order. The foreground split
     /// follows standard modes only if they stop with work left and further symbols are likely.
     pub modes: std::ops::Range<usize>,
-    /// Decode attempts. A budget below [`FULL_BUDGET`] ends the pass at once and
-    /// without a work-limited flag.
+    /// Decode attempts. A budget below [`FULL_BUDGET`] ends the pass at once.
     pub budget: usize,
 }
 /// Threshold modes of the whole frame: the global, local and their inverses.
@@ -1263,8 +1262,11 @@ struct Search<'a> {
     /// [`FOREGROUND_ALLOWANCE`]. The global threshold depends on the whole frame, so a larger
     /// frame around the same symbols could otherwise starve the split that reads them.
     starved: bool,
+    /// Whether finders or symbols between them were left out, which the foreground split may
+    /// show better.
+    cut_short: bool,
 }
-/// The decode attempts are used up.
+/// The work that a search may do is used up.
 struct Spent;
 impl Search<'_> {
     /// Decode attempts that the pass may take: a sheet needs some for each of its symbols.
@@ -1293,7 +1295,7 @@ impl Search<'_> {
                 self.policy.patience
             };
             if count > 0 && self.attempts - last_read > patience {
-                self.regions.limited = true;
+                self.cut_short = true;
                 break;
             }
             let triple = indices.map(|i| &found.finders[i]);
@@ -1363,8 +1365,7 @@ impl Search<'_> {
         Ok(None)
     }
 }
-/// Detects QR Codes in the threshold modes of a pass and tells whether a work limit ended the
-/// search.
+/// Detects QR Codes in the threshold modes of a pass.
 ///
 /// # Panics
 ///
@@ -1374,7 +1375,7 @@ pub fn detect(
     regions: &mut regions::Regions,
     policy: Policy,
     Pass { modes, budget }: Pass,
-) -> (Vec<Detection>, bool) {
+) -> Vec<Detection> {
     let (gray, size) = (images.gray(), images.size());
     let whole = modes.start < STANDARD_MODES;
     let mut search = Search {
@@ -1389,8 +1390,8 @@ pub fn detect(
         misfits: 0,
         surface_work: 0,
         starved: false,
+        cut_short: false,
     };
-    let mut limited = false;
     let mut searched: Vec<(usize, Framed)> = Vec::new();
     for mode in modes {
         let standard = mode < STANDARD_MODES;
@@ -1399,7 +1400,7 @@ pub fn detect(
         // foreground split separates them.
         let likely =
             |(_, found): &(usize, Framed)| further_symbols_likely(count, starved, &found.finders);
-        if whole && !standard && !(search.regions.limited && searched.iter().any(likely)) {
+        if whole && !standard && !(search.cut_short && searched.iter().any(likely)) {
             break;
         }
         // Once a symbol is read the inverse local mode is skipped, and the modes before it decode
@@ -1423,7 +1424,7 @@ pub fn detect(
         if settled && finders.len() < 3 {
             continue;
         }
-        search.regions.limited |= *capped;
+        search.cut_short |= *capped;
         if standard {
             let recorded = &mut search.regions.qr_finders;
             let room = policy.recorded_finders.saturating_sub(recorded.len());
@@ -1432,25 +1433,24 @@ pub fn detect(
         }
         let found = Framed::new(finders);
         let image = images.get(mode);
-        if search.image(&View { image, gray, size }, &found).is_err() {
+        let spent = search.image(&View { image, gray, size }, &found).is_err();
+        if spent {
             if budget < FULL_BUDGET {
                 // A bounded extra pass stops quietly.
-                return (search.reads, false);
+                return search.reads;
             }
-            limited = true;
             search.starved =
                 standard && further_symbols_likely(search.reads.len(), true, &found.finders);
-            search.regions.limited |= search.starved;
+            search.cut_short |= search.starved;
         }
         searched.push((mode, found));
-        if limited && !search.starved {
+        if spent && !search.starved {
             break;
         }
     }
-    limited |= search.surface_work >= surface::WORK;
     for (mode, found) in &searched {
         let image = images.get(*mode);
-        let (reads, more) = missing::recover(
+        let reads = missing::recover(
             &View { image, gray, size },
             found,
             search.regions,
@@ -1458,7 +1458,6 @@ pub fn detect(
             &mut search.unread,
             &mut search.surface_work,
         );
-        limited |= more;
         for (read, support) in reads {
             let inside = |finder: &&Finder| regions::inside(&read.1, [finder.x, finder.y]);
             let finders = found.finders.iter().filter(inside);
@@ -1466,7 +1465,7 @@ pub fn detect(
             search.keep(read, support);
         }
     }
-    (search.reads, limited)
+    search.reads
 }
 
 #[cfg(test)]
@@ -2160,7 +2159,7 @@ pub(crate) mod policy_tests {
             let mut images = Images::new(&gray, w, h);
             let (policy, pass) = (Policy::for_mode(mode), Pass::standard());
             let regions = &mut Regions::default();
-            detect(&mut images, regions, policy, pass).0.len()
+            detect(&mut images, regions, policy, pass).len()
         };
         for mode in 0..2 {
             // The local threshold shows the shaded symbol's finders.

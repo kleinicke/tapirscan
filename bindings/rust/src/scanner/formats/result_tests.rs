@@ -13,15 +13,7 @@ fn explicit_unread_regions_survive_without_diagnostics() {
     };
     let start = crate::timer::Timer::start();
     let options = ScanOptions::default();
-    let result = ranked_result(
-        image,
-        vec![read],
-        vec![unread],
-        false,
-        None,
-        options,
-        &start,
-    );
+    let result = ranked_result(image, vec![read], vec![unread], None, options, &start);
     assert_eq!(result.barcodes.len(), 1);
     assert_eq!(result.undecoded.len(), 1);
     assert!((result.undecoded[0].polygon[0][0] - 3.).abs() < f64::EPSILON);

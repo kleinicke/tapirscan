@@ -132,9 +132,9 @@ fn cross(
 /// Reads that mark a sheet of symbols, whose rows between the scanned ones are searched too.
 const SHEET_READS: usize = 8;
 /// Bullseye proposals by support, not yet checked with [`is_bullseye`] (callers
-/// verify only the proposals they use), and whether the check budget cut rows short.
+/// verify only the proposals they use).
 #[cfg(test)]
-fn centers_with_rows(bits: &[bool], w: usize, h: usize) -> (Vec<Center>, bool) {
+fn centers_with_rows(bits: &[bool], w: usize, h: usize) -> Vec<Center> {
     let rows = binarization::RowOffsets::new(bits, w, h);
     centers_from_runs(w, h, bits, &rows, false, false)
 }
@@ -180,7 +180,7 @@ fn centers_from_runs(
     rows: &binarization::RowOffsets,
     skipped: bool,
     wide: bool,
-) -> (Vec<Center>, bool) {
+) -> Vec<Center> {
     let mut found = Measured::new(w, h);
     let mut refined = Measured::new(w, h);
     let step = finder_budget::row_step(w, h);
@@ -261,7 +261,7 @@ fn centers_from_runs(
         // centers that some window outside a texture found first, by support.
         found.sort_by_key(|c| c.texture);
     }
-    (found, windows.limited)
+    found
 }
 /// `found` followed by the `refined` centers that duplicate none of them.
 fn merge_refined(mut found: Measured, refined: Measured) -> Vec<Center> {
@@ -579,20 +579,14 @@ fn centered(t: &[f32; 8], n: usize) -> [f32; 8] {
     ]
 }
 /// The grids that match the bullseye among those whose rings 2, 3 or 5 are outlined by a
-/// component around the center, all grids of ring 2, and whether an outline was cut short. A
-/// connected ring supplies projective geometry even when a square, uniform-scale template
-/// cannot fit a perspective view.
-fn ring_transforms(
-    bits: &[bool],
-    [w, h]: [usize; 2],
-    center: &Center,
-) -> ([Vec<[f32; 8]>; 2], bool) {
+/// component around the center, and all grids of ring 2. A connected ring supplies projective
+/// geometry even when a square, uniform-scale template cannot fit a perspective view.
+fn ring_transforms(bits: &[bool], [w, h]: [usize; 2], center: &Center) -> [Vec<[f32; 8]>; 2] {
     /// Least and most of the expected number of pixels of a ring.
     const AREA: [f32; 2] = [0.5, 1.75];
     const LARGEST: f32 = 1.2;
     /// Places in modules at which two grids are compared.
     const CORNERS: [[f32; 2]; 4] = [[-4., -4.], [4., -4.], [4., 4.], [-4., 4.]];
-    let mut limited = false;
     let mut transforms: Vec<[f32; 8]> = Vec::new();
     let mut outlined = Vec::new();
     // Ring 5 and one more, at the largest scale.
@@ -633,7 +627,7 @@ fn ring_transforms(
                 let half = f32::from(ring) + 0.5;
                 let square = [[-half, -half], [half, -half], [half, half], [-half, half]];
                 let hull = components.hull(number);
-                let enclosing = dm_detect::enclosing_quad(&hull, &mut limited);
+                let enclosing = dm_detect::enclosing_quad(&hull);
                 let inscribed = dm_detect::quad(hull);
                 for quad in inscribed.into_iter().chain(enclosing) {
                     let Some(grid) = qr_detect::homography(square, quad) else {
@@ -658,14 +652,13 @@ fn ring_transforms(
             }
         }
     }
-    ([transforms, outlined], limited)
+    [transforms, outlined]
 }
-/// The grids around the bullseye `c` under which its rings show, and whether there were more
-/// than are tried.
-fn bullseye_transforms(bits: &[bool], [w, h]: [usize; 2], c: &Center) -> (Vec<[f32; 8]>, bool) {
+/// The grids around the bullseye `c` under which its rings show.
+fn bullseye_transforms(bits: &[bool], [w, h]: [usize; 2], c: &Center) -> Vec<[f32; 8]> {
     /// Square grids tried.
     const SQUARE: usize = 12;
-    let ([mut transforms, mut outlined], cut_short) = ring_transforms(bits, [w, h], c);
+    let [mut transforms, mut outlined] = ring_transforms(bits, [w, h], c);
     let mut grids = Vec::new();
     for &[cos, sin, turned] in turns() {
         for scale in [1., 0.9, 1.1] {
@@ -678,7 +671,6 @@ fn bullseye_transforms(bits: &[bool], [w, h]: [usize; 2], c: &Center) -> (Vec<[f
         }
     }
     grids.sort_by_key(|g| g.0);
-    let limited = cut_short || grids.len() > SQUARE;
     for (_, turn, module) in grids.into_iter().take(SQUARE) {
         transforms.push(transform(c, turn, module, 0));
         // Where a square template finds rings, the outline of ring 2 may place the symbol
@@ -697,7 +689,7 @@ fn bullseye_transforms(bits: &[bool], [w, h]: [usize; 2], c: &Center) -> (Vec<[f
             }
         }
     }
-    (transforms, limited)
+    transforms
 }
 /// Threshold pixels of the image `mode` and source grayscale share source-image coordinates.
 #[derive(Clone, Copy)]
@@ -730,7 +722,6 @@ struct Tries {
 /// The scanner may invoke the reader again within its own bounded recovery stage.
 pub struct Search {
     pub reads: Vec<Detection>,
-    pub limited: bool,
     /// Bullseye candidates that no threshold pass turned into a read.
     unresolved: Vec<(usize, Center)>,
     /// The grids from which no curved surface read, by threshold image.
@@ -746,7 +737,6 @@ impl Search {
     pub fn new(policy: Policy) -> Self {
         Self {
             reads: Vec::new(),
-            limited: false,
             unresolved: Vec::new(),
             resolved: Vec::new(),
             failed: Default::default(),
@@ -771,8 +761,7 @@ impl Search {
         let gray = images.gray();
         let (bits, rows) = images.get_with_runs(mode);
         // The global threshold also checks rows beside bullseye centers.
-        let (mut proposals, cut) = centers_from_runs(w, h, bits, rows, skipped, mode == 0);
-        self.limited |= cut;
+        let mut proposals = centers_from_runs(w, h, bits, rows, skipped, mode == 0);
         proposals.retain(|c| !self.is_read(c));
         let view = qr_detect::View {
             image: bits,
@@ -802,7 +791,6 @@ impl Search {
             // Noise yields proposals without end but no candidates, and no reads.
             let is_sheet = self.reads.len() >= read_before + MAX_CANDIDATES / 2;
             if !left_out || !is_sheet || failures > self.budget.failures {
-                self.limited |= left_out;
                 break;
             }
             self.budget.failures -= failures;
@@ -824,8 +812,7 @@ impl Search {
         c: &Center,
     ) -> Option<Detection> {
         let Threshold { view, mode } = input;
-        let (transforms, limited) = bullseye_transforms(view.image, view.size, c);
-        self.limited |= limited;
+        let transforms = bullseye_transforms(view.image, view.size, c);
         let mut tries = Tries::default();
         for t in &transforms {
             if let Some(read) = self.flat(input, regions, c, t, &mut tries) {
@@ -841,7 +828,6 @@ impl Search {
         for (_, t) in ranked.into_iter().take(2) {
             let budget = &mut self.budget.refine;
             let Some(t) = refinement::refine(input.gray(), t, c.module, mode, budget) else {
-                self.limited = true;
                 break;
             };
             if let Some(read) = self.flat(input, regions, c, &t, &mut tries) {
@@ -854,7 +840,6 @@ impl Search {
             &tries.seeds,
             c.support,
             budget,
-            &mut self.limited,
             &mut self.failed[mode],
         )
         .or(tries.rune)
@@ -932,16 +917,11 @@ impl Search {
                                 other.bytes == read.bytes && other.corrected <= read.corrected
                             })
                     })
-                    || curves::sample_rune(
-                        input,
-                        &grid_transform,
-                        &mut self.rune_gray_budget,
-                        &mut self.limited,
-                    )
-                    .and_then(|grid| decode(&grid))
-                    .is_some_and(|other| {
-                        other.bytes == read.bytes && other.corrected < read.corrected
-                    }));
+                    || curves::sample_rune(input, &grid_transform, &mut self.rune_gray_budget)
+                        .and_then(|grid| decode(&grid))
+                        .is_some_and(|other| {
+                            other.bytes == read.bytes && other.corrected < read.corrected
+                        }));
             if is_sure {
                 return Some(Detection::from_payload(
                     Format::Aztec,
@@ -951,7 +931,6 @@ impl Search {
                 ));
             }
             regions.add(Format::Aztec, outline, 0.5, c.support);
-            self.limited = true;
         }
         None
     }
@@ -967,7 +946,7 @@ pub fn detect(
     images: &mut binarization::Images<'_>,
     policy: Policy,
     effort: usize,
-) -> (Vec<Detection>, bool) {
+) -> Vec<Detection> {
     let mut search = Search::new(policy);
     for mode in 0..4 {
         search.threshold(images, [w, h], mode, false, regions);
@@ -988,7 +967,7 @@ pub fn detect(
     if effort > 0 {
         search.upscaled(gray, w, h);
     }
-    (search.reads, search.limited)
+    search.reads
 }
 
 #[cfg(test)]
@@ -1023,8 +1002,7 @@ mod bounded_work_tests {
                 let bits = pattern(w, h, |x, y| {
                     bullseye(x, y).unwrap_or_else(|| covered(x, y) && texture(x, y))
                 });
-                let (proposals, limited) = centers_with_rows(&bits, w, h);
-                assert!(limited, "{name}, {place}: the texture exhausts the checks");
+                let proposals = centers_with_rows(&bits, w, h);
                 let center = usize_f32(cx / 4 * 4 + 2);
                 let middle = usize_f32(cy / 4 * 4 + 2);
                 assert!(
@@ -1095,7 +1073,7 @@ mod bounded_work_tests {
         let mut search = Search::new(Policy::STANDARD);
         let mut found = regions::Regions::default();
         search.threshold(&mut images, [w, h], 2, false, &mut found);
-        assert!(search.reads.is_empty() && search.limited);
+        assert!(search.reads.is_empty());
     }
     #[test]
     fn periodic_textures_spend_bounded_bullseye_work() {
@@ -1112,7 +1090,7 @@ mod bounded_work_tests {
                 pattern(w, h, |x, y| (x / 5 + y / 5) % 2 == 0),
             ),
         ] {
-            let (proposals, _) = centers_with_rows(&bits, w, h);
+            let proposals = centers_with_rows(&bits, w, h);
             take_finder_work();
             let _ = select_candidates(&bits, w, h, &proposals);
             let work = take_finder_work();
@@ -1198,7 +1176,7 @@ pub(crate) mod reference_grid_tests {
         let (gray, side) = frame(3.2, 1.5);
         for (policy, effort) in [(Policy::LOW, 0), (Policy::STANDARD, 1)] {
             let mut images = binarization::Images::new(&gray, side, side);
-            let (reads, _) = detect(
+            let reads = detect(
                 side,
                 side,
                 &mut regions::Regions::default(),

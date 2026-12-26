@@ -70,18 +70,14 @@ fn every_ascii_character_and_binary_controls() {
             for (i, w) in r.iter_mut().enumerate() {
                 *w = *w * module + if i % 2 == 1 { spread } else { -spread };
             }
-            let read =
-                decode(&r, 1, false, &mut false).unwrap_or_else(|| panic!("{c} {module} {spread}"));
+            let read = decode(&r, 1, false).unwrap_or_else(|| panic!("{c} {module} {spread}"));
             assert_eq!(read.text.as_bytes(), &[c]);
             assert_eq!(read.end, r.len() - 1);
         }
     }
     let data: Vec<u8> = (0..64).collect();
     assert_eq!(
-        decode(&symbol(&data, 0), 1, false, &mut false)
-            .unwrap()
-            .text
-            .as_bytes(),
+        decode(&symbol(&data, 0), 1, false).unwrap().text.as_bytes(),
         data
     );
 }
@@ -90,19 +86,11 @@ fn every_ascii_character_and_binary_controls() {
 fn explicit_numeric_policy_never_guesses_ascii() {
     let words = [27, 39, 61, 83]; // 00 12 34 56
     let r = symbol(&words, 0);
-    assert_eq!(
-        decode(&r, 1, false, &mut false).unwrap().text.as_bytes(),
-        words
-    );
-    let read = decode(&r, 1, true, &mut false).unwrap();
+    assert_eq!(decode(&r, 1, false).unwrap().text.as_bytes(), words);
+    let read = decode(&r, 1, true).unwrap();
     assert_eq!(read.text, "00123456");
     assert_eq!(read.format, Format::TelepenNumeric);
-    assert_eq!(
-        decode(&symbol(&[17, 26], 0), 1, true, &mut false)
-            .unwrap()
-            .text,
-        "0X9X"
-    );
+    assert_eq!(decode(&symbol(&[17, 26], 0), 1, true).unwrap().text, "0X9X");
 }
 
 #[test]
@@ -116,39 +104,34 @@ fn aim_modes_and_single_direction_switch() {
         (&[b'A', 16, 27, 39], 2, false, "A0012", "]B4"),
     ];
     for (words, variant, legacy_numeric, text, identifier) in words {
-        let read = decode(&symbol(words, variant), 1, legacy_numeric, &mut false).unwrap();
+        let read = decode(&symbol(words, variant), 1, legacy_numeric).unwrap();
         assert_eq!(read.text, text);
         let found = read.syntax.identifier(read.format, &read.text);
         assert_eq!(found, Some(identifier), "{text}");
     }
-    assert!(decode(&symbol(&[27, 16, b'A', 16, 27], 1), 1, false, &mut false).is_none());
-    assert_eq!(
-        decode(&symbol(&[16], 0), 1, false, &mut false)
-            .unwrap()
-            .text,
-        "\x10"
-    );
+    assert!(decode(&symbol(&[27, 16, b'A', 16, 27], 1), 1, false).is_none());
+    assert_eq!(decode(&symbol(&[16], 0), 1, false).unwrap().text, "\x10");
 }
 
 #[test]
 fn rejects_checksum_parity_stop_and_truncation() {
     let good = symbol(b"TELEPEN", 0);
     for len in 0..good.len() {
-        assert!(decode(&good[..len], 1, false, &mut false).is_none());
+        assert!(decode(&good[..len], 1, false).is_none());
     }
     let mut bad = good.clone();
     bad[0] = 1.;
-    assert!(decode(&bad, 1, false, &mut false).is_none());
+    assert!(decode(&bad, 1, false).is_none());
     let mut bad = symbol(b"A", 0);
     let at = 13 + word_runs(WORDS[65]).len();
     let end = at + word_runs(WORDS[62]).len(); // checksum for 'A'
     bad.splice(at..end, word_runs(WORDS[61]));
-    assert!(decode(&bad, 1, false, &mut false).is_none());
+    assert!(decode(&bad, 1, false).is_none());
     for variant in 1..3 {
         let mut bad = symbol(b"AB", variant);
         let len = bad.len();
         bad[len - 12..len - 1].copy_from_slice(&good[good.len() - 12..good.len() - 1]);
-        assert!(decode(&bad, 1, false, &mut false).is_none());
+        assert!(decode(&bad, 1, false).is_none());
     }
     // A printed-module flip is visual damage, not necessarily a changed data
     // bit: edge fitting may recover the original word. Across the full ASCII
@@ -161,7 +144,7 @@ fn rejects_checksum_parity_stop_and_truncation() {
             }
             let mut damaged = symbol(&[c], 0);
             damaged.splice(13..13 + word_runs(WORDS[usize::from(c)]).len(), r);
-            if let Some(read) = decode(&damaged, 1, false, &mut false) {
+            if let Some(read) = decode(&damaged, 1, false) {
                 assert_eq!(
                     read.text.as_bytes(),
                     &[c],
@@ -175,23 +158,18 @@ fn rejects_checksum_parity_stop_and_truncation() {
 
 #[test]
 fn bounded_work_and_no_cross_symbol_join() {
-    let mut limited = false;
-    assert!(decode(&symbol(&[b'A'; 128], 0), 1, false, &mut limited).is_none());
-    assert!(limited);
+    assert!(decode(&symbol(&[b'A'; 128], 0), 1, false).is_none());
     let first = symbol(b"FIRST", 0);
     let second = symbol(b"SECOND", 0);
     let mut both = first.clone();
     both.extend_from_slice(&second[1..]);
-    let read = decode(&both, 1, false, &mut false).unwrap();
+    let read = decode(&both, 1, false).unwrap();
     assert_eq!(read.text, "FIRST");
     assert_eq!(read.end, first.len() - 1);
-    assert_eq!(
-        decode(&both, first.len(), false, &mut false).unwrap().text,
-        "SECOND"
-    );
+    assert_eq!(decode(&both, first.len(), false).unwrap().text, "SECOND");
     for n in 32..300 {
-        assert!(decode(&vec![1.; n], 1, false, &mut false).is_none());
-        assert!(decode(&vec![3.; n], 1, false, &mut false).is_none());
+        assert!(decode(&vec![1.; n], 1, false).is_none());
+        assert!(decode(&vec![3.; n], 1, false).is_none());
     }
 }
 
@@ -202,15 +180,12 @@ fn allows_gradual_perspective_but_rejects_scale_jump() {
     for (i, w) in r.iter_mut().enumerate() {
         *w *= 2. + usize_f32(i) / usize_f32(len);
     }
-    assert_eq!(
-        decode(&r, 1, false, &mut false).unwrap().text,
-        "PERSPECTIVE"
-    );
+    assert_eq!(decode(&r, 1, false).unwrap().text, "PERSPECTIVE");
     let mut r = symbol(b"AB", 0);
     for w in &mut r[13..] {
         *w *= 2.;
     }
-    assert!(decode(&r, 1, false, &mut false).is_none());
+    assert!(decode(&r, 1, false).is_none());
 }
 
 #[test]
@@ -222,5 +197,5 @@ fn rounded_prefix_does_not_bias_the_payload_ink_estimate() {
     for (i, width) in r.iter_mut().enumerate().take(15).skip(13) {
         *width += if i % 2 == 1 { -0.45 } else { 0.45 };
     }
-    assert_eq!(decode(&r, 1, false, &mut false).unwrap().text, "A");
+    assert_eq!(decode(&r, 1, false).unwrap().text, "A");
 }

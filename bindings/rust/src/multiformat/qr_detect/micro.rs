@@ -6,7 +6,7 @@
 //! read from the gray levels: `micro_gray` undoes blur, `micro_grown` follows uneven labels.
 use super::gray_finders::GrayFinder;
 use super::{
-    Finder, View, claimed, distance, map, micro_gray, micro_grown, outer, outline, sample,
+    Finder, Spent, View, claimed, distance, map, micro_gray, micro_grown, outer, outline, sample,
 };
 use crate::Format;
 use crate::multiformat::numeric::usize_f32;
@@ -149,13 +149,15 @@ fn detection(read: qr::Payload, n: usize, t: &[f32; 8], support: usize) -> Detec
 
 /// The symbol with the `finder` on a flat grid of the threshold image, or its place in
 /// `regions` if it is well localized but does not decode.
+///
+/// # Errors
+/// If the budget ends before the finder is tried in full.
 fn decode_finder(
     view: &View<'_>,
     finder: &Finder,
     budget: &mut Budget,
-    limited: &mut bool,
     regions: &mut regions::Regions,
-) -> Option<Detection> {
+) -> Result<Option<Detection>, Spent> {
     let mut region: Option<(f32, [[f32; 2]; 4])> = None;
     // The outer ring gives a longer orientation and scale baseline.
     let [w, h] = view.size;
@@ -169,8 +171,7 @@ fn decode_finder(
             break;
         };
         if budget.scored >= SCORED_QUADS {
-            *limited = true;
-            break;
+            return Err(Spent);
         }
         budget.scored += 1;
         // Each orientation with its best similarity correction.
@@ -198,8 +199,7 @@ fn decode_finder(
             let mut refined = None;
             for offset in [None].into_iter().chain(OFFSETS.map(Some)) {
                 if budget.attempts >= ATTEMPTS {
-                    *limited = true;
-                    return None;
+                    return Err(Spent);
                 }
                 budget.attempts += 1;
                 let t = if offset.is_none() {
@@ -210,7 +210,7 @@ fn decode_finder(
                 let read = sample(view.image, w, h, n, t, offset.unwrap_or(0.))
                     .and_then(|grid| micro_qr::decode_matrix(&grid, n, c.symbol, c.mask));
                 if let Some(read) = read {
-                    return Some(detection(read, n, t, finder.support));
+                    return Ok(Some(detection(read, n, t, finder.support)));
                 }
             }
         }
@@ -218,7 +218,7 @@ fn decode_finder(
     if let Some((score, polygon)) = region {
         regions.add(Format::MicroQrCode, polygon, score, finder.support);
     }
-    None
+    Ok(None)
 }
 
 /// The Micro QR symbol with the `finder` that the gray levels of an `image` show.
@@ -241,39 +241,36 @@ fn decode_uneven(image: Gray<'_>, grid: &[f32; 8], support: usize) -> Option<Det
     ))
 }
 
-/// Micro QR symbols of the frame, and whether a work limit cut the search. Finders are tried by
-/// support, in the global and the local threshold and their inverses.
+/// Micro QR symbols of the frame. Finders are tried by support, in the global and the local
+/// threshold and their inverses.
 pub fn detect(
     images: &mut binarization::Images<'_>,
     regions: &mut regions::Regions,
-) -> (Vec<Detection>, bool) {
+) -> Vec<Detection> {
     let (gray, size) = (images.gray(), images.size());
     let (mut results, mut used) = (Vec::new(), Vec::new());
     let mut budget = Budget::default();
-    let mut limited = false;
     for mode in 0..4 {
         // Once a symbol is read, the inverses are skipped.
         if images.is_duplicate(mode) || (mode >= 2 && !results.is_empty()) {
             continue;
         }
-        let (finders, capped) = (*images.finders(mode)).clone();
-        regions.limited |= capped;
+        let finders = images.finders(mode);
         let image = images.get(mode);
         let view = View { image, gray, size };
-        limited |= recover(
+        recover(
             &view,
-            &finders,
+            &finders.0,
             &mut results,
             &mut used,
             &mut budget,
             regions,
         );
     }
-    (results, limited)
+    results
 }
 
-/// Tries every finder that no read claims; returns whether the decode or scoring budget cut
-/// the search.
+/// Tries every finder that no read claims, within the `budget`.
 fn recover(
     view: &View<'_>,
     finders: &[Finder],
@@ -281,8 +278,7 @@ fn recover(
     used: &mut Vec<Finder>,
     budget: &mut Budget,
     regions: &mut regions::Regions,
-) -> bool {
-    let mut limited = false;
+) {
     for finder in finders {
         let place = [finder.x, finder.y];
         if claimed(finder, used)
@@ -292,8 +288,10 @@ fn recover(
         {
             continue;
         }
-        let mut read = decode_finder(view, finder, budget, &mut limited, regions);
-        if let (None, false, Some(quad)) = (&read, limited, finder.quad)
+        let Ok(mut read) = decode_finder(view, finder, budget, regions) else {
+            break;
+        };
+        if let (None, Some(quad)) = (&read, finder.quad)
             && !budget
                 .followed
                 .iter()
@@ -309,11 +307,7 @@ fn recover(
             results.push(read);
             used.push(finder.clone());
         }
-        if budget.attempts >= ATTEMPTS {
-            break;
-        }
     }
-    limited
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -342,7 +336,7 @@ mod tests {
         (bits, width, height)
     }
 
-    fn run(count: usize, modes: usize) -> (bool, Budget, usize) {
+    fn run(count: usize, modes: usize) -> (Budget, usize) {
         let (bits, w, h) = finder_grid(count);
         let (finders, _) = super::super::finders(&bits, w, h);
         let with_quads = finders.iter().filter(|f| f.quad.is_some()).count();
@@ -352,14 +346,13 @@ mod tests {
             .iter()
             .map(|&dark| if dark { 0 } else { 255 })
             .collect();
-        let mut limited = false;
         for _ in 0..modes {
             let view = View {
                 image: &bits,
                 gray: &gray,
                 size: [w, h],
             };
-            limited |= recover(
+            recover(
                 &view,
                 &finders,
                 &mut results,
@@ -369,29 +362,27 @@ mod tests {
             );
         }
         assert!(results.is_empty());
-        (limited, budget, with_quads)
+        (budget, with_quads)
     }
 
     #[test]
-    fn finder_heavy_frames_report_the_scoring_cut() {
-        let (limited, budget, with_quads) = run(500, 1);
+    fn finder_heavy_frames_end_at_the_scoring_budget() {
+        let (budget, with_quads) = run(500, 1);
         assert!(with_quads > SCORED_QUADS);
-        assert!(limited);
         assert_eq!(budget.scored, SCORED_QUADS);
         assert_eq!(budget.attempts, 0);
     }
 
     #[test]
     fn few_finders_are_scored_without_a_cut() {
-        let (limited, budget, with_quads) = run(40, 1);
+        let (budget, with_quads) = run(40, 1);
         assert!(with_quads > 0);
-        assert!(!limited);
         assert!(budget.scored >= with_quads && budget.scored <= 2 * with_quads);
     }
 
     #[test]
     fn a_finder_is_followed_in_one_threshold_mode() {
-        let (_, budget, with_quads) = run(20, 3);
+        let (budget, with_quads) = run(20, 3);
         assert!(budget.scored > with_quads);
         assert_eq!(budget.followed.len(), with_quads);
     }

@@ -501,7 +501,7 @@ impl Symbols {
             } else {
                 self.expanded.observe(scan);
             }
-            for read in linear::decode_candidates(&runs, first_black, row.format, &mut false) {
+            for read in linear::decode_candidates(&runs, first_black, row.format) {
                 let place = Place::new(&scan, read.start, read.end);
                 let known = self.directs.iter_mut().any(|direct| {
                     let reach = usize_f32(AROUND) * scan.step;

@@ -195,7 +195,7 @@ pub(crate) fn scan(
         linear_duplicates::merge_output(reads, image),
         image,
     ));
-    formats::ranked_result(image, reads, unread, true, Some(&boxes), options, &start)
+    formats::ranked_result(image, reads, unread, Some(&boxes), options, &start)
 }
 
 /// Read the strongest boxes that `reads` leave open from their gray levels: a retail symbol

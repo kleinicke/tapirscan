@@ -737,7 +737,6 @@ pub(super) mod tests {
         let mut regions = Regions::default();
         let (policy, pass) = (Policy::for_mode(1), Pass::standard());
         detect(&mut images, &mut regions, policy, pass)
-            .0
             .into_iter()
             .map(|read| read.text)
             .collect()

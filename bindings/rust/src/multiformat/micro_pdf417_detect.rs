@@ -570,7 +570,6 @@ fn assemble(
             continue;
         }
         if attempts >= 256 {
-            regions.limited = true;
             break;
         }
         attempts += 1;
@@ -1007,7 +1006,6 @@ fn rescue(
     let mut ladders = ladders(&stacks, &by_address, frame.gap);
     // Those of a texture are short.
     ladders.sort_by_key(|ladder| std::cmp::Reverse(ladder.len()));
-    regions.limited |= ladders.len() > MAX_LADDERS;
     for ladder in ladders.iter().take(MAX_LADDERS) {
         let first = &stacks[ladder[0]];
         for candidate in tables().candidates(first.address, frame.composite) {
@@ -1031,7 +1029,6 @@ fn rescue(
                 continue;
             }
             if failures == 8 {
-                regions.limited = true;
                 return (result, true);
             }
             let rows = rows_between(&lines, candidate, first.module(), frame);
@@ -1298,7 +1295,6 @@ pub fn detect(
         let reversed = |x: f32, y: f32| forward(f(extent[0] - 1) - x, f(extent[1] - 1) - y);
         for (k, mut lines) in scanner.found.into_iter().enumerate() {
             let rows = &mut lines.rows;
-            regions.limited |= rows.len() >= MAX_OBSERVATIONS;
             rows.sort_by(|a, b| a.y.total_cmp(&b.y));
             let key = order + 128 * (k % 2) + 2 * (k / 2);
             let map: &dyn Fn(f32, f32) -> [f32; 2] = if k < 2 { forward } else { &reversed };
@@ -1505,9 +1501,7 @@ mod tests {
             map: &|x, y| [x, y],
         };
         let mut regions = regions::Regions::default();
-        let read = rescue(&mut found.hits.clone(), &frame, &[], &mut regions);
-        assert!(!regions.limited);
-        read
+        rescue(&mut found.hits.clone(), &frame, &[], &mut regions)
     }
     #[test]
     fn slanted_rows_are_read_along_their_row_addresses() {
@@ -1575,7 +1569,6 @@ mod tests {
         let mut regions = regions::Regions::default();
         let reads = assemble(&observations, |x, y| [x, y], &mut regions);
         assert_eq!(reads.len(), 1);
-        assert!(!regions.limited);
         assert_eq!(reads[0].text, "A");
         let [top, bottom] = [27., 93.].map(place);
         let expected = [(top, -19.), (top, 19.), (bottom, 19.), (bottom, -19.)];
@@ -1605,7 +1598,6 @@ mod tests {
         let mut regions = regions::Regions::default();
         let reads = assemble(&observations, |x, y| [x, y], &mut regions);
         assert_eq!(reads.len(), 2);
-        assert!(!regions.limited);
         for (read, top) in reads.iter().zip([20., 98.]) {
             assert_eq!(read.text, "A");
             assert!((read.polygon[0][1] - top).abs() < 1.);

@@ -238,7 +238,6 @@ impl Line {
         mask: u64,
         place: Place,
         stacked: &mut Stacked,
-        limited: &mut bool,
     ) -> Vec<(linear::Read, usize, usize)> {
         let length = self.row.len();
         self.split();
@@ -257,15 +256,9 @@ impl Line {
                 self.whole.reverse();
             }
             self.show(mask, place, reverse, stacked);
-            let mut reads =
-                linear::decode_candidates(&self.refined, first_black, selected, limited);
+            let mut reads = linear::decode_candidates(&self.refined, first_black, selected);
             if codabar != 0 {
-                reads.extend(linear::decode_candidates(
-                    &self.whole,
-                    first_black,
-                    codabar,
-                    limited,
-                ));
+                reads.extend(linear::decode_candidates(&self.whole, first_black, codabar));
             }
             found.extend(reads.into_iter().map(|read| {
                 let [start, end] = [self.offsets[read.start], self.offsets[read.end]];
@@ -315,7 +308,7 @@ pub(crate) fn read(
                     step,
                     start: 0.,
                 };
-                let reads = line.read(mask, place, &mut stacked, &mut regions.limited);
+                let reads = line.read(mask, place, &mut stacked);
                 // The low rows of stacked symbols often have no box that is read again.
                 let low = mask & (linear::DATA_BAR | linear::DATA_BAR_EXPANDED);
                 if low != 0 && lines % every == 0 {

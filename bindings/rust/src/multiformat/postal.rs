@@ -105,8 +105,8 @@ fn read(
     whole.then_some((format, text, row))
 }
 
-/// The postal formats of `mask` read in an image, and whether a limit cut the search. Rows
-/// that carry a selected format's frame but fail to decode become undecoded regions.
+/// The postal formats of `mask` read in an image. Rows that carry a selected format's frame but
+/// fail to decode become undecoded regions.
 pub fn detect(
     image: &[u8],
     size: [usize; 2],
@@ -114,8 +114,8 @@ pub fn detect(
     mask: u64,
     regions: &mut regions::Regions,
     binary_images: &mut binarization::Images<'_>,
-) -> (Vec<Detection>, bool) {
-    let (mut reads, limited, boxes) = read_dark(
+) -> Vec<Detection> {
+    let (mut reads, boxes) = read_dark(
         image,
         size,
         effort,
@@ -125,7 +125,7 @@ pub fn detect(
         postal_gray::BANDS[0],
     );
     if !reads.is_empty() {
-        return (reads, limited);
+        return reads;
     }
     // Bars lighter than their ground, from inverted copies of the boxes around them.
     for [left, top, right, bottom] in boxes {
@@ -156,14 +156,14 @@ pub fn detect(
             }
         }
     }
-    (reads, limited)
+    reads
 }
 
 /// Left, top, right and bottom.
 type Bounds = [usize; 4];
 
 /// Reads of dark bars in a threshold image, or from gray levels where blurred or narrow bars
-/// merge in it, whether a limit cut the search, and boxes that may hold light bars.
+/// merge in it, and boxes that may hold light bars.
 fn read_dark(
     image: &[u8],
     size: [usize; 2],
@@ -172,7 +172,7 @@ fn read_dark(
     regions: &mut regions::Regions,
     binary_images: &mut binarization::Images<'_>,
     bands: usize,
-) -> (Vec<Detection>, bool, Vec<Bounds>) {
+) -> (Vec<Detection>, Vec<Bounds>) {
     let mut boxes = Vec::new();
     let [width, height] = size;
     let selected: Vec<&Decoder> = DECODERS
@@ -180,7 +180,6 @@ fn read_dark(
         .filter(|f| mask & f.format as u64 != 0)
         .collect();
     let mut reads: Vec<Detection> = Vec::new();
-    let mut limited = false;
     let mut early_stop = false;
     // The local threshold separates thin bars, and the global one recovers large symbols
     // whose bars are wider than the local window.
@@ -190,7 +189,6 @@ fn read_dark(
         }
         let (bits, changes) = binary_images.get_with_runs(mode);
         let (rows, stopped) = four_state::rows(bits, size, Some(changes), mask & TWO_STATE != 0);
-        limited |= stopped.is_some();
         early_stop |= stopped.is_some_and(|y| 2 * y < height);
         consume(image, size, &rows, &selected, regions, &mut reads);
         // A row that goes on beyond an end may be a part of a symbol half in shadow.
@@ -228,7 +226,7 @@ fn read_dark(
     if effort > 0 && reads.is_empty() && early_stop {
         reads = read_reduced(image, size, effort, mask);
     }
-    (reads, limited, boxes)
+    (reads, boxes)
 }
 
 /// Most straight copies of a threshold image's rows that are searched for longer ones.
@@ -311,7 +309,7 @@ fn consume(
 pub fn scan(gray: &[u8], width: usize, height: usize, effort: usize, mask: u64) -> Vec<String> {
     let mut images = binarization::Images::new(gray, width, height);
     let mut regions = regions::Regions::default();
-    let (reads, _) = detect(
+    let reads = detect(
         gray,
         [width, height],
         effort,
@@ -392,7 +390,7 @@ mod tests {
                 let mut images = binarization::Images::new(&gray, width, height);
                 let mut regions = regions::Regions::default();
                 let size = [width, height];
-                let (reads, _) = detect(&gray, size, 1, bit, &mut regions, &mut images);
+                let reads = detect(&gray, size, 1, bit, &mut regions, &mut images);
                 let [read] = &reads[..] else {
                     panic!("{text} module {module}: {} reads", reads.len())
                 };

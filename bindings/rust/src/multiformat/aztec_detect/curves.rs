@@ -298,7 +298,6 @@ pub(super) fn recover(
     seeds: &[Seed],
     support: usize,
     budget: &mut usize,
-    limited: &mut bool,
     failed: &mut Vec<Grid>,
 ) -> Option<Detection> {
     let reserved = *budget / 2;
@@ -311,7 +310,6 @@ pub(super) fn recover(
         for way in usize::from(n < SMOOTH)..3 {
             let work = if way == 0 { SURFACE_WORK } else { n * n };
             if *budget < reserved + work {
-                *limited = true;
                 continue;
             }
             *budget -= work;
@@ -344,11 +342,9 @@ pub(super) fn sample_rune(
     input: Threshold<'_>,
     transform: &[f32; 8],
     budget: &mut usize,
-    limited: &mut bool,
 ) -> Option<Vec<bool>> {
     const N: usize = 11;
     if *budget < N * N {
-        *limited = true;
         return None;
     }
     *budget -= N * N;
@@ -389,11 +385,10 @@ mod tests {
         };
         let input = Threshold { view, mode: 0 };
         let upright = [1., 0., 0., 0., 1., 0., 0., 0.];
-        for (mut budget, left, is_limited) in [(120, 120, true), (121, 0, false)] {
-            let mut limited = false;
-            let modules = sample_rune(input, &upright, &mut budget, &mut limited);
-            assert_eq!(modules, (!is_limited).then(|| vec![false; 121]));
-            assert_eq!((budget, limited), (left, is_limited));
+        for (mut budget, left, is_sampled) in [(120, 120, false), (121, 0, true)] {
+            let modules = sample_rune(input, &upright, &mut budget);
+            assert_eq!(modules, is_sampled.then(|| vec![false; 121]));
+            assert_eq!(budget, left);
         }
     }
 
@@ -430,8 +425,8 @@ mod tests {
 
     /// Tries the grids of a symbol of which only the bullseye and the mode message are left,
     /// moved by some pixels and turned, one after the other within a budget. Returns what is
-    /// left of the budget after each, and whether that was too little for one.
-    fn tries<const N: usize>(mut budget: usize, places: [(f32, usize); N]) -> ([usize; N], bool) {
+    /// left of the budget after each.
+    fn tries<const N: usize>(mut budget: usize, places: [(f32, usize); N]) -> [usize; N] {
         use crate::multiformat::aztec_detect::{centered, upscale::tests::ROWS};
         let core = |x: usize, y: usize| {
             x.abs_diff(13).max(y.abs_diff(13)) <= CORE / 2 && ROWS[y].as_bytes()[x] == b'1'
@@ -450,17 +445,16 @@ mod tests {
         let [grid] = Grid::of(&t, &modules.expect("inside the picture"))[..] else {
             panic!("one mode message");
         };
-        let (mut limited, mut failed) = (false, Vec::new());
-        let left = places.map(|(moved, turned)| {
+        let mut failed = Vec::new();
+        places.map(|(moved, turned)| {
             let mut grid = grid;
             grid.t[2] += moved;
             grid.turn = (grid.turn + turned) % 4;
             let seeds = [Seed { score: 0., grid }];
-            let read = recover(&view, &seeds, 1, &mut budget, &mut limited, &mut failed);
+            let read = recover(&view, &seeds, 1, &mut budget, &mut failed);
             assert!(read.is_none());
             budget
-        });
-        (left, limited)
+        })
     }
     /// Work of following a symbol of 27 modules once with each trend.
     const FOLLOWED: usize = 2 * 27 * 27;
@@ -471,13 +465,13 @@ mod tests {
         // the one turned by half a turn.
         let places = [(0., 0), (0.4, 0), (2., 0), (0., 2)];
         let left = [9, 9, 8, 7].map(|times| times * FOLLOWED);
-        assert_eq!(tries(10 * FOLLOWED, places), (left, false));
+        assert_eq!(tries(10 * FOLLOWED, places), left);
     }
 
     #[test]
     fn a_symbol_that_cannot_be_read_leaves_half_of_the_budget() {
         let left = [FOLLOWED, FOLLOWED / 2];
-        assert_eq!(tries(2 * FOLLOWED, [(0., 0), (2., 0)]), (left, true));
+        assert_eq!(tries(2 * FOLLOWED, [(0., 0), (2., 0)]), left);
     }
 
     #[test]
@@ -547,13 +541,13 @@ mod tests {
         ] {
             let mut images = binarization::Images::new(&gray, width, width);
             let mut found = regions::Regions::default();
-            let (reads, limited) = detect(width, width, &mut found, &gray, &mut images, policy, 0);
+            let reads = detect(width, width, &mut found, &gray, &mut images, policy, 0);
             assert_eq!(
                 reads.iter().any(|read| read.text == text),
                 is_read,
                 "{width}"
             );
-            assert!(is_read || (reads.is_empty() && limited));
+            assert!(is_read || reads.is_empty());
         }
     }
 }

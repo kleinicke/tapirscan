@@ -249,12 +249,7 @@ const C93_EDGE_MARGIN: f32 = 0.02;
 /// Quiet zone required on both sides of a Code 93 symbol, in modules: less than the
 /// specified ten, which the two check characters make safe.
 const C93_QUIET_MODULES: f32 = 3.;
-fn code93(
-    runs: &[f32],
-    start_index: usize,
-    retain_failed: bool,
-    limited: &mut bool,
-) -> Option<Read> {
+fn code93(runs: &[f32], start_index: usize, retain_failed: bool) -> Option<Read> {
     let module = runs[start_index..start_index + 6].iter().sum::<f32>() / 9.;
     // The fifth element of the start pattern is four modules wide.
     if start_index == 0
@@ -321,7 +316,6 @@ fn code93(
         values.push(v);
         at += 6;
     }
-    *limited |= at + 7 <= runs.len() && values.len() >= 256;
     None
 }
 
@@ -973,7 +967,7 @@ fn c128_goes_on<'a>(runs: impl Iterator<Item = &'a f32>, module: f32) -> bool {
         })
         && elements >= 4
 }
-fn code128(r: &[f32], s: usize, retain_failed: bool, limited: &mut bool) -> Option<Read> {
+fn code128(r: &[f32], s: usize, retain_failed: bool) -> Option<Read> {
     let module = r[s..s + 6].iter().sum::<f32>() / 11.;
     // All start patterns begin with two modules, one and one.
     if s == 0
@@ -1076,7 +1070,6 @@ fn code128(r: &[f32], s: usize, retain_failed: bool, limited: &mut bool) -> Opti
         values.push(v);
         at += 6;
     }
-    *limited |= at + 7 <= r.len() && values.len() >= 256;
     None
 }
 /// A read of Code 128 values from the start character up to the check character,
@@ -1312,7 +1305,7 @@ const SHORT_QUIET_MODULES: f32 = 10.;
 /// own checks of the element widths besides: on synthetic frames fragments of other
 /// symbols read as such short symbols only with less than seven modules.
 const FEW_DIGITS_QUIET_MODULES: f32 = 7.;
-fn code39(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
+fn code39(r: &[f32], s: usize) -> Option<Read> {
     if r.len() < s + 9 {
         return None;
     }
@@ -1327,7 +1320,7 @@ fn code39(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
         return None;
     }
     if black_max.max(white_max) < black_min.min(white_min)
-        && let Some(read) = code39_with_gain(r, s, 0., limited)
+        && let Some(read) = code39_with_gain(r, s, 0.)
     {
         return Some(read);
     }
@@ -1338,18 +1331,13 @@ fn code39(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
     if gain.abs() < narrow * 0.1 || gain.abs() > narrow * 0.75 {
         return None;
     }
-    code39_with_gain(r, s, gain, limited)
+    code39_with_gain(r, s, gain)
 }
 /// Quiet zone required on both sides of a Code 39 symbol, in narrow modules (from the
 /// narrowest element of its start character). Labels often print less than the
 /// specified 10; wide elements inside a symbol are at most 3.
 const C39_QUIET_MODULES: f32 = 3.5;
-fn code39_with_gain(
-    runs: &[f32],
-    start_index: usize,
-    gain: f32,
-    limited: &mut bool,
-) -> Option<Read> {
+fn code39_with_gain(runs: &[f32], start_index: usize, gain: f32) -> Option<Read> {
     let adjusted = |at: usize| -> [f32; 9] {
         std::array::from_fn(|i| runs[at + i] - if i % 2 == 0 { gain } else { -gain })
     };
@@ -1410,13 +1398,12 @@ fn code39_with_gain(
         }
         at += 10;
     }
-    *limited |= at + 9 <= runs.len() && out.len() >= 128;
     None
 }
 /// Quiet zone required on both sides of an ITF symbol, in narrow modules. Labels
 /// often print less than the specified 10; wide elements inside a symbol are at most 3.
 const ITF_QUIET_MODULES: f32 = 4.;
-fn itf(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
+fn itf(r: &[f32], s: usize) -> Option<Read> {
     let module = r[s..s + 4].iter().sum::<f32>() / 4.;
     if s == 0 || (s != 1 && !side_quiet(before(r, s), module, 2.5)) {
         return None;
@@ -1489,7 +1476,6 @@ fn itf(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
         }
         at += 10;
     }
-    *limited |= at + 3 <= r.len() && out.len() >= 80;
     None
 }
 /// Largest ratio of the bars' to the spaces' wide-narrow difference, or the inverse, in
@@ -1692,7 +1678,7 @@ fn codabar_level(r: &[f32], s: usize, characters: &[usize]) -> Vec<f32> {
     });
     level(r, s, 8, &widths.collect::<Vec<f32>>())
 }
-fn codabar(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
+fn codabar(r: &[f32], s: usize) -> Option<Read> {
     let one = codabar_one;
     let module = r[s..s + 7].iter().copied().fold(f32::INFINITY, f32::min);
     // The start patterns have a narrow first and a wide fourth element.
@@ -1762,7 +1748,6 @@ fn codabar(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
         out.push(CODA_ALPHABET[c]);
         at += 8;
     }
-    *limited |= at + 7 <= r.len() && out.len() >= 128;
     None
 }
 
@@ -1825,7 +1810,7 @@ const MSI_SHORT_DIGITS: usize = 4;
 /// The symbology has no per-character redundancy, and many labels print no check
 /// digit, so the reader requires quiet zones on both sides and one narrow/wide model
 /// for all pairs instead; a check digit, if any, is returned with the data.
-fn msi(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
+fn msi(r: &[f32], s: usize) -> Option<Read> {
     let pair = |at: usize| -> Option<bool> {
         let (bar, space) = (*r.get(at)?, *r.get(at + 1)?);
         // Nominally 1/3 or 2/3; at three pixels per module one pixel of print
@@ -1898,7 +1883,6 @@ fn msi(r: &[f32], s: usize, limited: &mut bool) -> Option<Read> {
         digits.push(value);
         at += 8;
     }
-    *limited |= at + 3 <= r.len() && digits.len() >= 64;
     None
 }
 fn msi_finish(r: &[f32], s: usize, end: usize, digits: &[u8]) -> Option<Read> {
@@ -1930,8 +1914,8 @@ fn msi_finish(r: &[f32], s: usize, end: usize, digits: &[u8]) -> Option<Read> {
 }
 
 /// The first read at `s` of the selected opt-in bar codes with no check or only a weak one.
-fn unchecked_opt_in(r: &[f32], s: usize, mask: u64, limited: &mut bool) -> Option<Read> {
-    type Reader = fn(&[f32], usize, &mut bool) -> Option<Read>;
+fn unchecked_opt_in(r: &[f32], s: usize, mask: u64) -> Option<Read> {
+    type Reader = fn(&[f32], usize) -> Option<Read>;
     const READERS: [(u64, Reader); 8] = [
         (MSI_PLESSEY, msi),
         (INDUSTRIAL25, industrial25::decode),
@@ -1939,35 +1923,24 @@ fn unchecked_opt_in(r: &[f32], s: usize, mask: u64, limited: &mut bool) -> Optio
         (MATRIX25, two_of_five::matrix),
         (DATALOGIC25, two_of_five::datalogic),
         (CODE11, code11::decode),
-        (KOREA_POST, |r, s, _| korea_post::decode(r, s)),
-        (PHARMACODE, |r, s, _| pharmacode::decode(r, s)),
+        (KOREA_POST, korea_post::decode),
+        (PHARMACODE, pharmacode::decode),
     ];
     READERS
         .iter()
         .filter(|(bit, _)| mask & bit != 0)
-        .find_map(|(_, read)| read(r, s, limited))
+        .find_map(|(_, read)| read(r, s))
 }
 
 pub fn decode(r: &[f32], first_black: bool, mask: u64) -> Vec<Read> {
-    decode_impl(r, first_black, mask, false, &mut false)
+    decode_impl(r, first_black, mask, false)
 }
 /// `decoded: false` denotes a structurally parsed symbol with a failed checksum.
 /// The image scanner requires repeated spatial evidence before retaining it.
-pub(crate) fn decode_candidates(
-    r: &[f32],
-    first_black: bool,
-    mask: u64,
-    limited: &mut bool,
-) -> Vec<Read> {
-    decode_impl(r, first_black, mask, true, limited)
+pub(crate) fn decode_candidates(r: &[f32], first_black: bool, mask: u64) -> Vec<Read> {
+    decode_impl(r, first_black, mask, true)
 }
-fn decode_impl(
-    r: &[f32],
-    first_black: bool,
-    mask: u64,
-    retain_failed: bool,
-    limited: &mut bool,
-) -> Vec<Read> {
+fn decode_impl(r: &[f32], first_black: bool, mask: u64, retain_failed: bool) -> Vec<Read> {
     let mask = mask & BUILT;
     let mut out = Vec::new();
     let mut s = usize::from(!first_black);
@@ -2010,13 +1983,13 @@ fn decode_impl(
             found = accepted(ean(r, s, mask, retain_failed));
         }
         if found.is_none() && mask & CODE128 != 0 {
-            found = accepted(code128(r, s, retain_failed, limited));
+            found = accepted(code128(r, s, retain_failed));
         }
         if (quiet || s == 0) && found.is_none() && mask & CODE39 != 0 {
-            found = code39(r, s, limited);
+            found = code39(r, s);
         }
         if quiet && found.is_none() && mask & CODE93 != 0 {
-            found = accepted(code93(r, s, retain_failed, limited));
+            found = accepted(code93(r, s, retain_failed));
         }
         if found.is_none() && mask & DATA_BAR_EXPANDED != 0 {
             found = expanded::decode(r, s);
@@ -2028,19 +2001,19 @@ fn decode_impl(
             found = databar_limited::decode(r, s);
         }
         if quiet && found.is_none() && mask & ITF != 0 {
-            found = itf(r, s, limited);
+            found = itf(r, s);
         }
         if quiet && found.is_none() && mask & CODABAR != 0 {
-            found = codabar(r, s, limited);
+            found = codabar(r, s);
         }
         if quiet && found.is_none() && mask & (TELEPEN | TELEPEN_NUMERIC) != 0 {
-            found = telepen::decode(r, s, mask & TELEPEN_NUMERIC != 0, limited);
+            found = telepen::decode(r, s, mask & TELEPEN_NUMERIC != 0);
         }
         if s > 0 && found.is_none() {
             // These start with a wide bar and check their own quiet zone.
             let wide_start = MSI_PLESSEY | INDUSTRIAL25 | MATRIX25;
             let mask = if quiet { mask } else { mask & wide_start };
-            found = unchecked_opt_in(r, s, mask, limited);
+            found = unchecked_opt_in(r, s, mask);
         }
         if let Some(read) = found {
             s = read.end;
@@ -2089,7 +2062,7 @@ mod tests {
         assert!(decode(&runs, true, CODE39).is_empty());
     }
     #[test]
-    fn long_code128_reports_cap_without_losing_short_reads() {
+    fn code128_reads_up_to_the_cap() {
         for count in [20, 252, 256] {
             let mut values = vec![104];
             values.extend(std::iter::repeat_n(33, count));
@@ -2102,7 +2075,6 @@ mod tests {
             runs.extend([2, 3, 3, 1, 1, 1, 2, 10]);
             let (image, w, h) = checksum_scene(&runs);
             let result = scan(&image, w, h, CODE128, 0);
-            assert_eq!(result.unfinished, count == 256);
             if count < 256 {
                 assert_eq!(result.barcodes.len(), 2);
                 assert!(result.barcodes.iter().all(|b| b.text == "A".repeat(count)));
@@ -2170,7 +2142,6 @@ mod tests {
                     false,
                     mask,
                     false,
-                    &mut false
                 )
                 .is_empty()
             );

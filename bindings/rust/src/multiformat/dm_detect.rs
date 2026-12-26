@@ -63,7 +63,7 @@ pub(crate) fn quad(mut poly: Vec<Point>) -> Option<[Point; 4]> {
 const EDGES: usize = 12;
 // Intersect supporting hull edges to retain a missing white corner. Simply
 // deleting hull vertices gives an inscribed quadrilateral and clips that corner.
-pub(crate) fn enclosing_quad(poly: &[Point], limited: &mut bool) -> Option<[Point; 4]> {
+pub(crate) fn enclosing_quad(poly: &[Point]) -> Option<[Point; 4]> {
     if poly.len() < 4 {
         return None;
     }
@@ -76,7 +76,6 @@ pub(crate) fn enclosing_quad(poly: &[Point], limited: &mut bool) -> Option<[Poin
         .collect();
     let mut edges: Vec<_> = (0..poly.len()).collect();
     edges.sort_by(|&a, &b| lengths[b].total_cmp(&lengths[a]));
-    *limited |= edges.len() > EDGES;
     edges.truncate(EDGES);
     edges.sort_unstable();
     let lines: Vec<_> = edges
@@ -429,19 +428,17 @@ fn outlines(components: &Components) -> impl Iterator<Item = (&Component, Vec<Po
     })
 }
 
-/// The outlines that `component` with the hull `polygon` may have as a symbol, and whether
-/// the search for them was cut short.
+/// The outlines that `component` with the hull `polygon` may have as a symbol.
 fn proposals(
     image: &[bool],
     (w, h): (usize, usize),
     (component, polygon): (&Component, Vec<Point>),
-) -> (Vec<Proposal>, bool) {
+) -> Vec<Proposal> {
     let mut proposals = Vec::new();
-    let mut limited = false;
     if let Some(q) = rotated_rectangle(&polygon) {
         proposals.push((q, None));
     }
-    if let Some(q) = enclosing_quad(&polygon, &mut limited) {
+    if let Some(q) = enclosing_quad(&polygon) {
         proposals.push((q, None));
     }
     let bounds = [component.x0, component.x1, component.y0, component.y1];
@@ -450,10 +447,10 @@ fn proposals(
     // The corner between the timing sides is light in most sizes, or lost. The sides of the
     // hull that lead to it place it, or the other three corners under an affine view.
     let Some(q) = quad(polygon.clone()) else {
-        return (proposals, limited);
+        return proposals;
     };
     let Some(solid) = l_border_admitted(image, w, h, q) else {
-        return (proposals, limited);
+        return proposals;
     };
     for i in 0..4 {
         let sides = [(i + 1) % 4, (i + 2) % 4];
@@ -474,7 +471,7 @@ fn proposals(
             }
         }
     }
-    (proposals, limited)
+    proposals
 }
 
 #[cfg(test)]
@@ -581,7 +578,7 @@ mod component_fastpath_tests {
         }
         let components = components(&image, w, Component::is_eligible);
         let found: Vec<_> = outlines(&components)
-            .map(|outline| proposals(&image, (w, h), outline).0)
+            .map(|outline| proposals(&image, (w, h), outline))
             .collect();
         assert_eq!(found.len(), count);
         assert!(found.iter().map(Vec::len).sum::<usize>() > 4 * (count - 1));
@@ -1220,7 +1217,7 @@ pub fn detect(
     binary_images: &mut binarization::Images<'_>,
     refine: bool,
     mode: DetectorMode,
-) -> (Vec<Detection>, bool) {
+) -> Vec<Detection> {
     detect_with_retries(w, h, regions, binary_images, refine, mode_retries(mode))
 }
 /// Limits of the retries of one frame.
@@ -1397,7 +1394,7 @@ fn detect_with_retries(
     binary_images: &mut binarization::Images<'_>,
     refine: bool,
     retries: Retries,
-) -> (Vec<Detection>, bool) {
+) -> Vec<Detection> {
     let mut results: Vec<Detection> = Vec::new();
     let mut matrix = Vec::new();
     let mut attempts = 0;
@@ -1432,13 +1429,10 @@ fn detect_with_retries(
         let mut idle = 0;
         for outline in outlines(&candidates) {
             if idle == COMPONENTS {
-                regions.limited = true;
                 break;
             }
             idle += 1;
-            let (proposals, limited) = proposals(image, (w, h), outline);
-            regions.limited |= limited;
-            for (original, completed) in proposals {
+            for (original, completed) in proposals(image, (w, h), outline) {
                 let Some(solid) = completed.or_else(|| l_border_admitted(image, w, h, original))
                 else {
                     continue;
@@ -1455,12 +1449,11 @@ fn detect_with_retries(
                 if refine {
                     refine_hypotheses(image, w, h, &mut hypotheses, &mut refinements);
                 }
-                regions.limited |= hypotheses.len() > DECODE_LIMIT;
                 let before = results.len();
                 for &(score, size, t, polygon) in hypotheses.iter().take(DECODE_LIMIT) {
                     attempts += 1;
                     if attempts > ATTEMPTS {
-                        return (results, true);
+                        return results;
                     }
                     if sample_grid(image, [w, h], &t, [size.w, size.h], &mut matrix) {
                         if score <= region_limit {
@@ -1498,7 +1491,7 @@ fn detect_with_retries(
         let quads: Vec<_> = best.map(|candidate| candidate.2).collect();
         results.extend(crop_retries_for(gray, (w, h), &quads, &results));
     }
-    (results, false)
+    results
 }
 
 /// Refines the best grids of `unread` on the gray levels, skipping symbols already read, and
@@ -1552,7 +1545,7 @@ fn copy_reads(
 ) -> Vec<Detection> {
     let mut images = binarization::Images::new(copy, w, h);
     let regions = &mut regions::Regions::default();
-    let (mut reads, _) = detect_with_retries(w, h, regions, &mut images, true, CROP_PASS);
+    let mut reads = detect_with_retries(w, h, regions, &mut images, true, CROP_PASS);
     for read in &mut reads {
         read.polygon = read.polygon.map(to_frame);
     }
@@ -1699,20 +1692,6 @@ mod geometry_tests {
         ));
     }
     #[test]
-    fn enclosing_edge_budget_reports_only_truncation() {
-        for count in [12_u16, 13] {
-            let points: Vec<_> = (0..count)
-                .map(|i| {
-                    let angle = f32::from(i) * std::f32::consts::TAU / f32::from(count);
-                    [20. * angle.cos(), 20. * angle.sin()]
-                })
-                .collect();
-            let mut limited = false;
-            let _ = enclosing_quad(&points, &mut limited);
-            assert_eq!(limited, count > 12);
-        }
-    }
-    #[test]
     fn the_sides_of_a_hull_place_its_lost_corner() {
         // A trapezoid whose corner at (90, 10) is cut off.
         let hull = [[10., 0.], [70., 7.5], [89., 30.], [80., 100.], [0., 100.]];
@@ -1742,7 +1721,7 @@ mod geometry_tests {
         for hull in [cut, rounded] {
             // Sides of two lengths, so that their order by length isn't the one along the hull.
             let hull: Vec<Point> = hull.into_iter().map(|[x, y]| [x, 2. * y]).collect();
-            let q = enclosing_quad(&hull, &mut false).unwrap();
+            let q = enclosing_quad(&hull).unwrap();
             for expected in [[0., 0.], [10., 0.], [10., 20.], [0., 20.]] {
                 let near = |p: &Point| (p[0] - expected[0]).hypot(p[1] - expected[1]) < 1e-4;
                 assert!(q.iter().any(near), "{expected:?} in {q:?}");
@@ -1781,7 +1760,7 @@ mod region_error_tests {
         let (gray, w, h) = drawn(&rows, [8, 8], inverted);
         let mut regions = regions::Regions::default();
         let mut images = binarization::Images::new(&gray, w, h);
-        let (reads, _) = detect_with_retries(w, h, &mut regions, &mut images, true, retries);
+        let reads = detect_with_retries(w, h, &mut regions, &mut images, true, retries);
         assert!(reads.is_empty());
         let found: Vec<_> = regions
             .candidates
@@ -1840,7 +1819,7 @@ mod region_error_tests {
     fn reads((gray, w, h): &(Vec<u8>, usize, usize), retries: Retries) -> Vec<Detection> {
         let mut regions = regions::Regions::default();
         let mut images = binarization::Images::new(gray, *w, *h);
-        detect_with_retries(*w, *h, &mut regions, &mut images, false, retries).0
+        detect_with_retries(*w, *h, &mut regions, &mut images, false, retries)
     }
 
     /// Texts read from [`symbol`], light on dark when `inverted`, with the retry limits
@@ -1990,7 +1969,7 @@ mod region_error_tests {
                 .collect();
             let components = components(&image, 48, Component::is_eligible);
             let completed: Vec<_> = outlines(&components)
-                .flat_map(|outline| proposals(&image, (48, 48), outline).0)
+                .flat_map(|outline| proposals(&image, (48, 48), outline))
                 .filter_map(|(quad, l)| Some((quad, l?)))
                 .collect();
             assert_ne!(completed, []);

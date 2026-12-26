@@ -208,10 +208,7 @@ impl Scanner {
         let readers = WholeImage::new(image, options, mask);
         let linear = mask & LINEAR_MASK;
         let retail = linear & RETAIL_MASK != 0;
-        let mut found = Found {
-            unfinished: linear != 0,
-            ..Found::default()
-        };
+        let mut found = Found::default();
         let sweep = || {
             let swept = readers.first_scans(&readers.groups(LINEAR_MASK));
             let reads = swept.iter().flat_map(|scan| scan.barcodes.clone());
@@ -306,7 +303,6 @@ impl Scanner {
         found.add(scans, options);
         if mask & LINEAR_MASK != 0 {
             self.recover_linear_regions(image, options, mask, retail.as_ref(), voted, &mut found);
-            found.unfinished = true;
         }
         if !options.partly_read && found.reads.is_empty() {
             let mut scans = Vec::new();
@@ -326,7 +322,6 @@ impl Scanner {
 struct Found {
     reads: Vec<Read>,
     unread: Vec<Region>,
-    unfinished: bool,
     /// The boxes that the retail scan looked for symbols in, for the diagnostics.
     boxes: Option<Vec<Proposal>>,
     /// Those whose gray levels it read.
@@ -345,7 +340,6 @@ impl Found {
             if options.include_regions {
                 self.unread.extend(reported_regions(scan.regions));
             }
-            self.unfinished |= scan.unfinished;
         }
     }
 
@@ -359,7 +353,6 @@ impl Found {
             image,
             linear_duplicates::merge_output(self.reads, image),
             self.unread,
-            self.unfinished,
             self.boxes.as_deref(),
             options,
             start,
@@ -408,7 +401,6 @@ pub(crate) fn ranked_result(
     image: Gray<'_>,
     mut reads: Vec<Read>,
     unread: Vec<Region>,
-    unfinished: bool,
     boxes: Option<&[Proposal]>,
     options: ScanOptions,
     start: &crate::timer::Timer,
@@ -420,8 +412,7 @@ pub(crate) fn ranked_result(
     let mut diagnostics = options.retain_diagnostics.then(|| {
         json!({
             "schemaVersion": 2, "mode": options.effort.name(), "elapsedMs": elapsed_ms,
-            "localizationLimited": false,
-            "scan": {"barcodes": reads, "unfinished": unfinished},
+            "scan": {"barcodes": reads},
         })
     });
     if let Some(raw) = diagnostics.as_mut().filter(|_| options.include_regions) {
@@ -429,7 +420,7 @@ pub(crate) fn ranked_result(
         if let Some(boxes) = boxes {
             let boxes = boxes.iter();
             let boxes = boxes.map(|b| json!({"polygon": b.polygon, "score": b.score, "text": ""}));
-            raw["localization"] = json!({"proposals": boxes.collect::<Vec<_>>(), "omitted": null, "workLimited": false});
+            raw["localization"] = json!({"proposals": boxes.collect::<Vec<_>>()});
         }
     }
     let barcodes = reads.into_iter().map(Read::into_public);
@@ -694,7 +685,6 @@ fn upscaled_qr_retry(
             point[1] /= f;
         }
     }
-    scan.unfinished = true;
     scan
 }
 
@@ -789,7 +779,6 @@ fn scale_polygons(
 fn scaled_scan(smaller: &[u8], out_size: [usize; 2], size: [usize; 2], request: Request) -> Scan {
     let mut scan = scan_reader(smaller, out_size, request);
     scale_polygons(&mut scan, out_size, size);
-    scan.unfinished = true;
     scan
 }
 
@@ -1043,7 +1032,7 @@ impl<'a> WholeImage<'a> {
                 scan
             }));
         }
-        for (&(selected, level), mut scan) in groups.iter().zip(first_scans) {
+        for (&(selected, level), scan) in groups.iter().zip(first_scans) {
             let request = effort.request(selected, level);
             let mut retries = reduced_copies(pixels, size, effort, matrix, request, &scan);
             // Tiny frames (thumbnails, cropped symbols) whose modules span about two
@@ -1053,7 +1042,7 @@ impl<'a> WholeImage<'a> {
                 retries.push(upscaled_qr_retry(pixels, size, 3, request));
             }
             if effort.is_medium() && selected & LINEAR_MASK == 0 {
-                let crops = matrix_retries(pixels, size, selected, &mut scan, &retries);
+                let crops = matrix_retries(pixels, size, selected, &scan, &retries);
                 retries.extend(crops);
             }
             scans.push(scan);
@@ -1416,7 +1405,7 @@ fn matrix_retries(
     pixels: &[u8],
     [width, height]: [usize; 2],
     mask: u64,
-    scan: &mut Scan,
+    scan: &Scan,
     earlier: &[Scan],
 ) -> Vec<Scan> {
     let retry_crop = |region: &_, reader: &_, window| {
@@ -1431,7 +1420,7 @@ fn matrix_crops(
     pixels: &[u8],
     [width, height]: [usize; 2],
     mask: u64,
-    scan: &mut Scan,
+    scan: &Scan,
     earlier: &[Scan],
     mut retry_crop: impl FnMut(&regions::Region, &signal_recovery::CropReader, [usize; 4]) -> Vec<Scan>,
 ) -> Vec<Scan> {
@@ -1441,16 +1430,6 @@ fn matrix_crops(
     // Texture with a fair border fails every copy, each a whole scan.
     let mut fair_crops = 1;
     let mut retries: Vec<Scan> = Vec::new();
-    // Pending recovery remains unfinished even when its shared allowance or
-    // crop size cap prevents a retry, including candidates beyond those retried.
-    scan.unfinished |= scan.regions.iter().any(|region| {
-        mask & RETRIED & region.format as u64 != 0
-            && !fair_data_matrix(region)
-            && !scan.barcodes.iter().any(|read| {
-                read.format == region.format
-                    && signal_recovery::covered(region.polygon, read.polygon)
-            })
-    });
     // Fair Data Matrix borders, often texture, queue after the other regions, best first.
     let regions = &scan.regions;
     let mut fair: Vec<_> = regions.iter().filter(|r| fair_data_matrix(r)).collect();
@@ -1541,11 +1520,8 @@ mod matrix_budget_tests {
     use crate::scanner::signal_recovery;
     #[test]
     fn no_pending_candidates_do_not_invent_work() {
-        let mut scan = Scan::default();
-        assert!(
-            matrix_retries(&[255; 64], [8, 8], QR_CODE | DATA_MATRIX, &mut scan, &[]).is_empty()
-        );
-        assert!(!scan.unfinished);
+        let scan = Scan::default();
+        assert!(matrix_retries(&[255; 64], [8, 8], QR_CODE | DATA_MATRIX, &scan, &[]).is_empty());
     }
 
     #[test]
@@ -1567,10 +1543,9 @@ mod matrix_budget_tests {
             Format::RmQrCode,
             Format::MaxiCode,
         ] {
-            let mut scan = pending(format);
-            let crops = matrix_retries(&pixels, [200, 200], format as u64, &mut scan, &[]);
+            let scan = pending(format);
+            let crops = matrix_retries(&pixels, [200, 200], format as u64, &scan, &[]);
             assert_eq!(crops.len(), 3);
-            assert!(scan.unfinished);
         }
     }
 
@@ -1607,14 +1582,14 @@ mod matrix_budget_tests {
         ];
         let end = usize_f32(100 + 4 * rows.len());
         let symbol = [[100., 100.], [end, 100.], [end, end], [100., end]];
-        let mut scan = Scan {
+        let scan = Scan {
             regions: vec![
                 region(Format::DataMatrix, fair, 0.9),
                 region(format, symbol, score),
             ],
             ..Scan::default()
         };
-        matrix_retries(&pixels, [width, height], mask, &mut scan, &[])
+        matrix_retries(&pixels, [width, height], mask, &scan, &[])
             .into_iter()
             .flat_map(|retry| retry.barcodes)
             .map(|read| read.text)
@@ -1685,7 +1660,7 @@ mod matrix_budget_tests {
         covering: Option<[[f32; 2]; 4]>,
         width: usize,
     ) -> Vec<([f32; 2], &'static [CropCopy], DetectorMode)> {
-        let mut scan = Scan {
+        let scan = Scan {
             barcodes: covering
                 .map(|polygon| {
                     Detection::new(Format::DataMatrix, "covering".into(), polygon, 1, 0.)
@@ -1693,7 +1668,6 @@ mod matrix_budget_tests {
                 .into_iter()
                 .collect(),
             regions,
-            ..Scan::default()
         };
         let mut crops = Vec::new();
         let pixels = vec![255; width * 300];
@@ -1701,7 +1675,7 @@ mod matrix_budget_tests {
             crops.push((region.polygon[0], reader.copies, reader.mode));
             Vec::new()
         };
-        super::matrix_crops(&pixels, [width, 300], DATA_MATRIX, &mut scan, &[], record);
+        super::matrix_crops(&pixels, [width, 300], DATA_MATRIX, &scan, &[], record);
         crops
     }
 
@@ -1759,21 +1733,6 @@ mod matrix_budget_tests {
                 (Some(Format::QrCode), 110.)
             ]
         );
-        // A fair candidate alone leaves no listed recovery pending.
-        let mut scan = Scan {
-            regions: vec![square(10., 20., 0.9)],
-            ..Scan::default()
-        };
-        let pixels = vec![255; 160 * 300];
-        super::matrix_crops(
-            &pixels,
-            [160, 300],
-            DATA_MATRIX,
-            &mut scan,
-            &[],
-            |_, _, _| Vec::new(),
-        );
-        assert!(!scan.unfinished);
     }
 
     #[test]
@@ -1814,8 +1773,7 @@ mod matrix_budget_tests {
             ..Scan::default()
         };
         let pixels = vec![200; 1000 * 1000];
-        let retries =
-            |score| matrix_retries(&pixels, [1000, 1000], QR_CODE, &mut pending(score), &[]);
+        let retries = |score| matrix_retries(&pixels, [1000, 1000], QR_CODE, &pending(score), &[]);
         // Three crop methods, none of which reads the flat crop.
         assert_eq!(retries(1.).len(), 3);
         assert!(retries(0.95).is_empty());
@@ -1829,7 +1787,7 @@ mod matrix_budget_tests {
             localization_score: 1.,
             support: 4,
         };
-        let mut scan = Scan {
+        let scan = Scan {
             regions: vec![
                 region([100., 100.], 240.),
                 region([500., 500.], 240.),
@@ -1838,7 +1796,7 @@ mod matrix_budget_tests {
             ..Scan::default()
         };
         let pixels = vec![200; 1000 * 1000];
-        let retries = matrix_retries(&pixels, [1000, 1000], QR_CODE, &mut scan, &[]);
+        let retries = matrix_retries(&pixels, [1000, 1000], QR_CODE, &scan, &[]);
         // The first large region takes the larger crop; the second fits neither that
         // (spent) nor the shared allowance, which the small region still gets whole.
         // Three crop methods each.
@@ -1899,7 +1857,7 @@ mod matrix_budget_tests {
                 .to_vec(),
             ..Scan::default()
         };
-        let retries = matrix_retries(&pixels, [width, height], QR_CODE, &mut pending(1.), &[]);
+        let retries = matrix_retries(&pixels, [width, height], QR_CODE, &pending(1.), &[]);
         // One reduced retry per frame: the flat region beside the code gets none.
         assert_eq!(retries.len(), 1);
         let read = &retries[0].barcodes[0];
@@ -1911,18 +1869,10 @@ mod matrix_budget_tests {
             );
         }
         // Read by an earlier retry, the code is not retried again; the flat region now is.
-        let again = matrix_retries(
-            &pixels,
-            [width, height],
-            QR_CODE,
-            &mut pending(1.),
-            &retries,
-        );
+        let again = matrix_retries(&pixels, [width, height], QR_CODE, &pending(1.), &retries);
         assert_eq!(again.len(), 1);
         assert!(again[0].barcodes.is_empty());
-        assert!(
-            matrix_retries(&pixels, [width, height], QR_CODE, &mut pending(0.95), &[]).is_empty()
-        );
+        assert!(matrix_retries(&pixels, [width, height], QR_CODE, &pending(0.95), &[]).is_empty());
     }
 }
 
@@ -1932,7 +1882,7 @@ mod pending_recovery_tests {
     use crate::Format;
     use crate::multiformat::{Scan, regions};
     #[test]
-    fn oversized_pending_qr_remains_unfinished_without_a_retry() {
+    fn an_oversized_pending_qr_gets_a_retry_only_if_located() {
         let pending = |score: f32| Scan {
             regions: vec![regions::Region {
                 format: Format::QrCode,
@@ -1943,16 +1893,14 @@ mod pending_recovery_tests {
             ..Scan::default()
         };
         let pixels = vec![255; 1_000_000];
-        let mut scan = pending(0.95);
-        assert!(super::matrix_retries(&pixels, [1000, 1000], QR_CODE, &mut scan, &[]).is_empty());
-        assert!(scan.unfinished);
+        let scan = pending(0.95);
+        assert!(super::matrix_retries(&pixels, [1000, 1000], QR_CODE, &scan, &[]).is_empty());
         assert_eq!(scan.regions.len(), 1);
         // A located one gets only its reduced retry, which reads nothing here.
-        let mut scan = pending(1.);
-        let retries = super::matrix_retries(&pixels, [1000, 1000], QR_CODE, &mut scan, &[]);
+        let scan = pending(1.);
+        let retries = super::matrix_retries(&pixels, [1000, 1000], QR_CODE, &scan, &[]);
         assert_eq!(retries.len(), 1);
         assert!(retries.iter().all(|retry| retry.barcodes.is_empty()));
-        assert!(scan.unfinished);
     }
 }
 

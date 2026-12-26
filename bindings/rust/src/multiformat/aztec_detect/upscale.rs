@@ -110,7 +110,6 @@ impl Search {
         for factor in factors {
             let cost = window_width * window_height * factor * factor;
             if cost > *pixels {
-                self.limited = true;
                 continue;
             }
             *pixels -= cost;
@@ -123,7 +122,7 @@ impl Search {
             );
             let mut images = binarization::Images::new(&larger, out_width, out_height);
             let mut ignored = regions::Regions::default();
-            let (reads, limited) = detect(
+            let reads = detect(
                 out_width,
                 out_height,
                 &mut ignored,
@@ -132,7 +131,6 @@ impl Search {
                 self.policy,
                 0,
             );
-            self.limited |= limited;
             let scale = numeric::usize_f32(factor);
             let mapped = reads.into_iter().filter_map(|mut read: Detection| {
                 for point in &mut read.polygon {
@@ -241,7 +239,6 @@ pub(crate) mod tests {
             policy,
             effort,
         )
-        .0
     }
 
     #[test]
@@ -302,7 +299,7 @@ pub(crate) mod tests {
         for policy in POLICIES {
             let mut images = binarization::Images::new(&gray, width, height);
             let mut found = regions::Regions::default();
-            let (reads, _) = detect(width, height, &mut found, &gray, &mut images, policy, 0);
+            let reads = detect(width, height, &mut found, &gray, &mut images, policy, 0);
             assert_eq!(reads.len(), 80);
             assert!(reads.iter().all(|read| read.text == TEXT));
         }
@@ -343,7 +340,7 @@ pub(crate) mod tests {
         for policy in POLICIES {
             let mut search = Search::new(policy);
             search.upscaled(&gray, side, side);
-            assert!(search.reads.is_empty() && !search.limited);
+            assert!(search.reads.is_empty());
             assert!(read(&gray, side, policy, 2).is_empty());
         }
     }

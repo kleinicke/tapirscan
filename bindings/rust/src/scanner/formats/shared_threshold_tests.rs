@@ -14,7 +14,6 @@ fn reader_groups_read_alike_with_a_shared_threshold_cache() {
                     .iter()
                     .map(|region| (&region.format, region.polygon, region.support))
                     .collect::<Vec<_>>(),
-                scan.unfinished,
             )
         )
     };

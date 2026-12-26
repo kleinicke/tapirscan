@@ -227,8 +227,9 @@ typedef struct tapirscan_content_lengths {
 
 /* Static NUL-terminated name such as "WiFi", or NULL for an unknown kind. */
 const char *tapirscan_content_kind_name(uint32_t kind);
-/* gs1 is the barcode's flag: 1 parses the text as a GS1 element string. Text without recognized structure succeeds with *out == 0, which
-   needs no destroy. Invalid UTF-8 returns INVALID_ARGUMENT. */
+/* gs1 is the barcode's flag: 1 parses the text as a GS1 element string. Text without
+   recognized structure succeeds with *out == 0, which needs no destroy. Invalid UTF-8
+   returns INVALID_ARGUMENT. */
 int32_t tapirscan_parse_content(const uint8_t *text, uint64_t length, int32_t gs1,
     tapirscan_content *out, tapirscan_error *error);
 /* Same for a read of one format bit, which settles text that is ambiguous

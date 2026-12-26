@@ -60,17 +60,15 @@ fn parallel_readers(
         matrix_readers::read_all(&[reader], request, false, binary_images)
     });
     let stop_on_read = STOP_ON_READ.with(std::cell::Cell::get);
-    let (mut reads, mut limited, mut merged) = Run::default();
-    for (mut found, stopped, regions) in runs {
+    let (mut reads, mut merged) = Run::default();
+    for (mut found, regions) in runs {
         if stop_on_read && !reads.is_empty() {
             break;
         }
         reads.append(&mut found);
-        limited |= stopped;
-        merged.limited |= regions.limited;
         merged.candidates.extend(regions.candidates);
     }
-    (merged.candidates.len() <= regions::MAX_CANDIDATES).then_some((reads, limited, merged))
+    (merged.candidates.len() <= regions::MAX_CANDIDATES).then_some((reads, merged))
 }
 
 thread_local! {
@@ -172,11 +170,11 @@ fn scan_with(
     } else {
         None
     };
-    let (reads, limited, regions) = parallel.unwrap_or_else(|| {
+    let (reads, regions) = parallel.unwrap_or_else(|| {
         let stop_on_read = STOP_ON_READ.with(std::cell::Cell::get);
         matrix_readers::read_all(&readers, request, stop_on_read, binary_images)
     });
-    Scan::of(reads, regions, limited)
+    Scan::of(reads, regions)
 }
 
 #[cfg(test)]
@@ -199,7 +197,6 @@ mod tests {
                     .iter()
                     .map(|region| (&region.format, region.polygon, region.support))
                     .collect::<Vec<_>>(),
-                scan.unfinished,
             )
         )
     }

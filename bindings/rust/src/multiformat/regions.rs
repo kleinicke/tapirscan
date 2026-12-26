@@ -75,7 +75,6 @@ pub const MAX_QR_FINDERS: usize = 256;
 #[derive(Default)]
 pub struct Regions {
     pub candidates: Vec<Region>,
-    pub limited: bool,
     /// Verified QR finder patterns of the standard threshold modes as
     /// `[x, y, module, support]`, strongest first per mode, when the detection policy
     /// records them. Not part of the output: the QR frontend pairs the unread ones
@@ -103,17 +102,16 @@ impl Regions {
             }
         } else if self.candidates.len() < MAX_CANDIDATES {
             self.candidates.push(region);
-        } else {
-            self.limited = true;
         }
     }
-    pub fn finish(mut self, decoded: &[Detection]) -> (Vec<Region>, bool) {
+    /// The regions that none of the `decoded` symbols covers.
+    pub fn finish(mut self, decoded: &[Detection]) -> Vec<Region> {
         self.candidates.retain(|r| {
             !decoded
                 .iter()
                 .any(|d| d.format == r.format && region_coverage(&r.polygon, &d.polygon) >= 0.7)
         });
-        (self.candidates, self.limited)
+        self.candidates
     }
 }
 
@@ -143,9 +141,8 @@ mod tests {
         let small = [[0., 0.], [20., 0.], [20., 20.], [0., 20.]];
         let mut regions = Regions::default();
         regions.add(Format::QrCode, REGION, 1., 1);
-        let (remaining, limited) = regions.finish(&[detection(Format::QrCode, small)]);
+        let remaining = regions.finish(&[detection(Format::QrCode, small)]);
         assert_eq!(remaining.len(), 1);
-        assert!(!limited);
         assert!(region_coverage(&REGION, &small) < 0.7);
     }
 
@@ -153,7 +150,7 @@ mod tests {
     fn fully_covered_region_is_removed() {
         let mut regions = Regions::default();
         regions.add(Format::QrCode, REGION, 1., 1);
-        let (remaining, _) = regions.finish(&[detection(Format::QrCode, REGION)]);
+        let remaining = regions.finish(&[detection(Format::QrCode, REGION)]);
         assert!(remaining.is_empty());
     }
 
@@ -161,7 +158,7 @@ mod tests {
     fn different_format_does_not_suppress_region() {
         let mut regions = Regions::default();
         regions.add(Format::QrCode, REGION, 1., 1);
-        let (remaining, _) = regions.finish(&[detection(Format::DataMatrix, REGION)]);
+        let remaining = regions.finish(&[detection(Format::DataMatrix, REGION)]);
         assert_eq!(remaining.len(), 1);
     }
 
@@ -171,7 +168,7 @@ mod tests {
         assert!(region_coverage(&REGION, &reversed) >= 0.99);
         let mut regions = Regions::default();
         regions.add(Format::QrCode, REGION, 1., 1);
-        let (remaining, _) = regions.finish(&[detection(Format::QrCode, reversed)]);
+        let remaining = regions.finish(&[detection(Format::QrCode, reversed)]);
         assert!(remaining.is_empty());
     }
 }

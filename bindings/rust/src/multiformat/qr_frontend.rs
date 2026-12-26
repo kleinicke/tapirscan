@@ -21,12 +21,12 @@ pub fn scan_with_images(effort: usize, binary: &mut binarization::Images<'_>) ->
     }
     let mut regions = regions::Regions::default();
     let (policy, pass) = (Policy::for_mode(effort), Pass::standard());
-    let (mut reads, limited) = qr_detect::detect(binary, &mut regions, policy, pass);
+    let mut reads = qr_detect::detect(binary, &mut regions, policy, pass);
     if effort >= 1 && !reads.is_empty() {
         let further = further_symbols(image, width, height, &regions.qr_finders, &reads);
         reads.extend(further);
     }
-    Scan::of(reads, regions, limited)
+    Scan::of(reads, regions)
 }
 
 /// Scan the foreground split of an unresolved source image.
@@ -38,8 +38,8 @@ pub fn scan_foreground(image: &[u8], width: usize, height: usize) -> Scan {
         budget: FULL_BUDGET,
     };
     let policy = Policy::for_mode(1);
-    let (reads, limited) = qr_detect::detect(&mut binary, &mut regions, policy, pass);
-    Scan::of(reads, regions, limited)
+    let reads = qr_detect::detect(&mut binary, &mut regions, policy, pass);
+    Scan::of(reads, regions)
 }
 
 /// Windows around unread finder pairs searched again per frame. Low takes none: it
@@ -292,7 +292,7 @@ fn scan_window(image: &[u8], width: usize, window: [usize; 4]) -> Vec<Detection>
         budget: WINDOW_BUDGET,
     };
     let policy = Policy::for_mode(1);
-    let mut reads = qr_detect::detect(&mut binary, &mut regions, policy, pass).0;
+    let mut reads = qr_detect::detect(&mut binary, &mut regions, policy, pass);
     map_back(&mut reads, factor, [x0, y0]);
     reads
 }

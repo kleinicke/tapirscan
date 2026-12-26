@@ -133,8 +133,8 @@ const OPPOSITE: [[Corner; 4]; 2] = [
     [TOP_RIGHT, BOTTOM_LEFT, TOP_LEFT, BOTTOM_RIGHT],
 ];
 
-/// The finders of a binary image, best first; `true` when there are too many.
-fn finders(patches: Vec<Patch>, size: [usize; 2]) -> (Vec<Finder>, bool) {
+/// The finders of a binary image, best first.
+fn finders(patches: Vec<Patch>, size: [usize; 2]) -> Vec<Finder> {
     // The share that a patch fills of a parallelogram with its moments.
     let filled = |patch: &Patch| {
         let [xx, yy, xy] = patch.spread();
@@ -167,9 +167,8 @@ fn finders(patches: Vec<Patch>, size: [usize; 2]) -> (Vec<Finder>, bool) {
         })
         .collect();
     found.sort_by(|a, b| a.error.total_cmp(&b.error));
-    let limited = found.len() > MAX_FINDERS;
     found.truncate(MAX_FINDERS);
-    (found, limited)
+    found
 }
 
 fn between(from: Point, to: Point) -> Point {
@@ -338,10 +337,9 @@ fn read(
 
 /// Reads Han Xin symbols from the binary images, or from the gray levels where a symbol
 /// between finders does not read.
-pub fn detect(images: &mut Images<'_>) -> (Vec<Detection>, bool) {
+pub fn detect(images: &mut Images<'_>) -> Vec<Detection> {
     let (gray, size) = (images.gray(), images.size());
     let mut results: Vec<Detection> = Vec::new();
-    let mut limited = false;
     let mut inverted = Vec::new();
     let mut reader = Reader::default();
     let mut gray_pairs = GRAY_PAIRS;
@@ -349,9 +347,8 @@ pub fn detect(images: &mut Images<'_>) -> (Vec<Detection>, bool) {
         if images.is_duplicate(mode) {
             continue;
         }
-        let (finders, cut) = finders(images.patches(mode), size);
+        let finders = finders(images.patches(mode), size);
         let bits = images.get(mode);
-        limited |= cut;
         let mut tried: Vec<Vec<(usize, Corner)>> = Vec::new();
         let pairs = (0..finders.len()).flat_map(|a| (0..finders.len()).map(move |b| [a, b]));
         'pairs: for pair in pairs.filter(|[a, b]| a != b) {
@@ -371,7 +368,6 @@ pub fn detect(images: &mut Images<'_>) -> (Vec<Detection>, bool) {
                     continue;
                 }
                 if tried.len() == MAX_PAIRS {
-                    limited = true;
                     break 'pairs;
                 }
                 let grids = symbol.grids(&finders);
@@ -389,7 +385,7 @@ pub fn detect(images: &mut Images<'_>) -> (Vec<Detection>, bool) {
             }
         }
     }
-    (results, limited)
+    results
 }
 
 #[cfg(test)]
@@ -441,7 +437,7 @@ mod tests {
 
     fn scan(gray: &[u8], width: usize, height: usize) -> Vec<String> {
         let mut images = Images::new(gray, width, height);
-        detect(&mut images).0.into_iter().map(|d| d.text).collect()
+        detect(&mut images).into_iter().map(|d| d.text).collect()
     }
 
     /// zint --dump --barcode=HANXIN --vers=4 -d "汉信码 Han Xin 2026"
@@ -499,7 +495,7 @@ mod tests {
                 "{degrees}"
             );
             let mut images = Images::new(&gray, width, height);
-            let (finders, _) = finders(images.patches(0), [width, height]);
+            let finders = finders(images.patches(0), [width, height]);
             assert_eq!(finders.len(), 4);
             for (at, level) in gray.iter_mut().enumerate() {
                 let [x, y] = [at % width, at / width].map(usize_f32);

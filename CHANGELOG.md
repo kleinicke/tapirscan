@@ -178,7 +178,8 @@ Processor instructions for a picture, compared with 1.8.1 on 74 photos:
   have the same id: both 27 and 28 gave `A`, and now give `027` and `028`.
 - `inspect` no longer lists a code that was read under `undecoded` as well, nor the search windows
   and candidates of the EAN and UPC scanner that is gone. Its raw diagnostics no longer hold a
-  `recovery`, and results always have a `mode`.
+  `recovery` nor the flags `unfinished`, `localizationLimited` and `workLimited`, which had the
+  same value for nearly every picture, and results always have a `mode`.
 
 ### Fixed
 

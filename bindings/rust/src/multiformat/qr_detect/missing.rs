@@ -38,9 +38,9 @@ const WORDS: [u32; 34] = {
 const PAIRED: usize = 12;
 
 /// The symbols of `view` that show one or two of the finders `found`, each with the support
-/// of its finders, and whether the work limit ended the search. The finders `used` belong to
-/// symbols that are read, and those `unread` to symbols whose surface did not decode, which
-/// get no second one. Adds to `unread` and to `work`.
+/// of its finders. The finders `used` belong to symbols that are read, and those `unread` to
+/// symbols whose surface did not decode, which get no second one. Adds to `unread` and to
+/// `work`.
 pub(super) fn recover(
     view: &View<'_>,
     found: &Framed,
@@ -48,7 +48,7 @@ pub(super) fn recover(
     used: &[Finder],
     unread: &mut Vec<Finder>,
     work: &mut usize,
-) -> (Vec<(Read, usize)>, bool) {
+) -> Vec<(Read, usize)> {
     let mut reads: Vec<(Read, usize)> = Vec::new();
     let mut whole: Vec<(&Finder, Frame)> = (0..found.finders.len())
         .map(|i| (i, &found.finders[i]))
@@ -77,7 +77,7 @@ pub(super) fn recover(
         for (at, (finder, frame)) in whole.iter().enumerate() {
             for (other, second) in &whole[at + 1..] {
                 if *work >= WORK {
-                    return (reads, true);
+                    return reads;
                 }
                 let done = |finder: &Finder| {
                     read_already(&reads, finder) || bent && claimed(finder, unread)
@@ -101,7 +101,7 @@ pub(super) fn recover(
             }
         }
     }
-    (reads, false)
+    reads
 }
 
 /// The symbol of a finder beside intact version information.
@@ -369,9 +369,9 @@ mod tests {
         };
         let regions = &mut Regions::default();
         for (mut work, ends) in [(0, false), (WORK - 1, true)] {
-            let (reads, limited) = recover(&view, &found, regions, &[], &mut Vec::new(), &mut work);
+            let reads = recover(&view, &found, regions, &[], &mut Vec::new(), &mut work);
             assert!(reads.is_empty());
-            assert_eq!(limited, ends, "{work}");
+            assert_eq!(work >= WORK, ends, "{work}");
         }
     }
 
@@ -397,7 +397,7 @@ mod tests {
         let (regions, mut unread) = (&mut Regions::default(), Vec::new());
         for again in [false, true] {
             let mut work = 0;
-            let (reads, _) = recover(&view, &found, regions, &[], &mut unread, &mut work);
+            let reads = recover(&view, &found, regions, &[], &mut unread, &mut work);
             assert!(reads.is_empty());
             assert_eq!(work == 0, again, "{work}");
         }

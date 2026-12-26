@@ -75,7 +75,6 @@ pub(crate) fn region_retries(
             .barcodes
             .iter()
             .any(|r| covered(region.polygon, r.polygon));
-        retry.unfinished = true;
         output.push(retry);
         if done {
             break;
@@ -117,7 +116,6 @@ pub(crate) fn reduced_retry(pixels: &[u8], width: usize, window: [usize; 4], mas
     let request = Effort::Medium.request(mask, 1);
     let mut retry = formats::scan_reader(&small, [w, h], request);
     map_back(&mut retry, usize_f32(factor), x0, y0);
-    retry.unfinished = true;
     retry
 }
 
