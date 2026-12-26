@@ -745,7 +745,8 @@ test("physical size, padding and RGBA colors match the Python binding", async ()
   const image = (options) => writer.image("QRCode", "PARITY", options);
   const px = image({ moduleSize: 5 });
   const mm = image({ moduleMm: 0.5, dpi: 254 });
-  assert.deepEqual([mm.width, mm.height, mm.data], [px.width, px.height, px.data]);
+  assert.deepEqual(mm, { ...px, dpi: 254 });
+  assert.equal(writer.png(mm).length, writer.png(px).length + 21, "with the size of a pixel");
   const padded = image({ moduleSize: 5, padding: [3, 5, 7, 11] });
   assert.deepEqual([padded.width, padded.height], [px.width + 8, px.height + 18]);
   assert.equal(image({ moduleSize: 5, padding: 4 }).width, px.width + 8);

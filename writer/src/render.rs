@@ -33,10 +33,11 @@ pub struct Image {
 }
 
 impl Image {
-    /// The image as a PNG file (gray or RGBA, 8 bits per channel).
+    /// The image as a PNG file (gray or RGBA, 8 bits per channel). `dpi`, such
+    /// as [`RenderOptions::dpi`], is noted in the file for printing.
     #[must_use]
-    pub fn to_png(&self) -> Vec<u8> {
-        crate::png::png(self)
+    pub fn to_png(&self, dpi: Option<f32>) -> Vec<u8> {
+        crate::png::png(self, dpi)
     }
 
     /// The image composited over an opaque `background`, with alpha 255.

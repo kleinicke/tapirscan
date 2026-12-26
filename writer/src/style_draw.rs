@@ -282,7 +282,7 @@ pub(crate) fn svg_layers(plan: &Plan, out: &mut String) {
         channels: 4,
         data: logo.rgba.clone(),
     };
-    let uri = base64(&png::png(&image));
+    let uri = base64(&png::png(&image, None));
     let (w, h) = (n(x1 - x0), n(y1 - y0));
     let (x, y) = (n(x0), n(y0));
     // The clip's id comes from everything the logo layer is made of, so two

@@ -99,7 +99,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         render_options.style = style;
         std::fs::write(
             dir.join(format!("{name}.png")),
-            render::rgba(&symbol, &render_options)?.to_png(),
+            render::rgba(&symbol, &render_options)?.to_png(None),
         )?;
         std::fs::write(
             dir.join(format!("{name}.svg")),

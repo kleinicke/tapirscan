@@ -332,7 +332,8 @@ const RENDER_KEYS: &[&str] = &[
 ///   widen. `encode` returns the module grid, one byte per module: bars at
 ///   their nominal height, without text.
 /// - `png`: `width`, `height` and `channels` (1 or 4) describe the pixel
-///   bytes passed alongside the request; returns them as a PNG file.
+///   bytes passed alongside the request; returns them as a PNG file, which
+///   notes `dpi` if given.
 /// - `payload`: build the text of a QR payload (Wi-Fi, contact, email, EPC,
 ///   Swiss QR bill and so on). `kind` names it (see
 ///   `tapirscan_write::payload::KINDS`); each `field.<name>` key is one
@@ -393,7 +394,7 @@ pub fn run(request: &[u8], pixels: &[u8]) -> Res<Out> {
         "scene" => scene(&head, &sections, pixels),
         "random_scene" => random_scene(&head, &sections, pixels),
         "png" => {
-            head.check(&[&["op", "width", "height", "channels"]])?;
+            head.check(&[&["op", "width", "height", "channels", "dpi"]])?;
             let need = |key: &str| -> Res<usize> {
                 head.num(key)?
                     .ok_or_else(|| format!("png needs {key}").into())
@@ -419,7 +420,7 @@ pub fn run(request: &[u8], pixels: &[u8]) -> Res<Out> {
             };
             Ok((
                 format!("{{\"width\":{width},\"height\":{height},\"channels\":{channels}}}"),
-                image.to_png(),
+                image.to_png(head.num("dpi")?),
             ))
         }
         "payload" => payload(&head),
@@ -1464,6 +1465,9 @@ mod tests {
         assert_eq!(meta, "{\"width\":4,\"height\":3,\"channels\":1}");
         assert!(png.starts_with(b"\x89PNG") && data.len() > 12);
         assert!(run(b"op=png\nwidth=4\nheight=3\nchannels=1", &[7; 11]).is_err());
+        let sized = b"op=png\nwidth=4\nheight=3\nchannels=1\ndpi=300";
+        let (_, sized) = run(sized, &[7; 12]).unwrap();
+        assert_eq!(sized.len(), png.len() + 21, "a pHYs chunk");
         assert!(run(b"format=QRCode\ndata=41\nrotate=inf", &[]).is_err());
     }
 

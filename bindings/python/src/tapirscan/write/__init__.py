@@ -18,7 +18,7 @@ import os  # noqa: TC003 - typing.get_type_hints() resolves these annotations.
 import re
 import sys
 from collections.abc import Mapping, Sequence
-from dataclasses import KW_ONLY, dataclass, field, fields
+from dataclasses import KW_ONLY, dataclass, field, fields, replace
 from numbers import Integral, Real
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypedDict, cast
@@ -312,6 +312,8 @@ class WrittenImage:
     """1 (gray) or 4 (RGBA)."""
     data: bytes = field(repr=False)
     """Pixel bytes, row by row."""
+    dpi: float | None = None
+    """The option `dpi`: pixels per inch, which the PNG file states for printing."""
 
     @property
     def __array_interface__(self) -> dict[str, Any]:
@@ -332,6 +334,8 @@ class WrittenImage:
             f"height={self.height}",
             f"channels={self.channels}",
         ]
+        if self.dpi is not None:
+            lines.append(f"dpi={_num(self.dpi)}")
         return run(lines, self.data)[1]
 
     def save(self, path: str | os.PathLike[str]) -> None:
@@ -383,7 +387,7 @@ class WrittenImage:
                 for k in range(3):
                     out[i + k] = (out[i + k] * a + rgba[k] * (255 - a) + 127) // 255
                 out[i + 3] = 255
-        return WrittenImage(self.width, self.height, self.channels, bytes(out))
+        return replace(self, data=bytes(out))
 
     def pixel_image(self) -> PixelImage:
         """Return the pixels as `tapirscan.scan` reads them, on white.
@@ -878,7 +882,7 @@ def image(
     meta, out = run(
         [op, *_symbol(format, data, options), *_render(options), *style], pixels
     )
-    return _image(meta, out)
+    return replace(_image(meta, out), dpi=options.get("dpi"))
 
 
 def svg(

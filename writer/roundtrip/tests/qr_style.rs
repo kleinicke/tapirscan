@@ -344,8 +344,8 @@ fn styled_output_is_deterministic() {
     let sym = symbol(LONG, &options(None, Some(20), true));
     let o = render_options(st, 3.5, 12.0);
     assert_eq!(
-        render::rgba(&sym, &o).unwrap().to_png(),
-        render::rgba(&sym, &o).unwrap().to_png()
+        render::rgba(&sym, &o).unwrap().to_png(None),
+        render::rgba(&sym, &o).unwrap().to_png(None)
     );
     assert_eq!(
         svg::to_svg(&sym, &o).unwrap(),

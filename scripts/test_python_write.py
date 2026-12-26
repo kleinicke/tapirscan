@@ -5,6 +5,7 @@ Build the writer first: ``python3 scripts/build_writer.py --native``.
 """
 
 import hashlib
+import io
 import os
 import subprocess
 import sys
@@ -662,8 +663,11 @@ class WriteTest(unittest.TestCase):
     def test_physical_size_padding_and_rgba(self) -> None:
         """moduleMm/dpi, padding and RGBA colors; the JS tests pin the same digests."""
         px = image("QRCode", "PARITY", module_size=5)
-        mm = image("QRCode", "PARITY", module_mm=0.5, dpi=254)
-        self.assertEqual(mm, px)
+        mm = image("QRCode", "PARITY", module_mm=0.5, dpi=cast("Any", Fraction(254)))
+        self.assertEqual((mm.data, mm.dpi, px.dpi), (px.data, 254, None))
+        with Image.open(io.BytesIO(mm.png())) as opened:
+            self.assertAlmostEqual(opened.info["dpi"][0], 254, delta=0.01)
+        self.assertNotIn(b"pHYs", px.png())
         padded = image("QRCode", "PARITY", module_size=5, padding=(3, 5, 7, 11))
         self.assertEqual((padded.width, padded.height), (px.width + 8, px.height + 18))
         self.assertEqual(

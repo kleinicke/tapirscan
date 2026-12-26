@@ -89,8 +89,9 @@ pixels, from 1, when `width` or `height` is given; it needs one of them.
 module size in millimetres at a print resolution: a module is
 `moduleMm / 25.4 * dpi` pixels (0.5 mm at 254 dpi is 5 px). Give both or
 neither. They replace `moduleSize`, `width` and `height` and are an error
-together with them; `barHeight` still works. For `image` they only set the
-module size, with the usual rounding of the image to whole pixels. An `svg`
+together with them; `barHeight` still works. For `image` they set the module size,
+with the usual rounding of the image to whole pixels, and the PNG file states the
+`dpi`, so that programs print it in its real size. An `svg`
 with `dpi` gets a physical `width` and `height` in `mm` (its `viewBox` stays in
 pixels); without `dpi` the SVG size is in pixels.
 
@@ -156,7 +157,7 @@ arr = img.to_numpy()  # (h, w) or (h, w, 4) uint8, for OpenCV/matplotlib
 ```
 
 ```rust
-let file = img.to_png(); // Vec<u8>
+let file = img.to_png(None); // Vec<u8>, or with Some(dpi)
 std::fs::write("code.png", file)?;
 ```
 

@@ -29,7 +29,7 @@ drawing.module_size = Some(2.5);
 let rgba = render::rgba(&symbol, &drawing)?;
 let document = svg::to_svg(&symbol, &RenderOptions::default())?;
 drawing.rotate = 30.0;
-let png: Vec<u8> = render::gray(&symbol, &drawing)?.to_png();
+let png: Vec<u8> = render::gray(&symbol, &drawing)?.to_png(drawing.dpi);
 # Ok::<(), tapirscan_write::Error>(())
 ```
 

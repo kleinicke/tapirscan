@@ -10,13 +10,13 @@
 
 use crate::Image;
 
-/// Encode `image` (1 or 4 channels) as a PNG file.
+/// Encode `image` (1 or 4 channels) as a PNG file with `dpi` pixels per inch.
 ///
 /// # Panics
 ///
 /// If `channels` is neither 1 nor 4, or `data` is shorter than the image.
 #[must_use]
-pub fn png(image: &Image) -> Vec<u8> {
+pub fn png(image: &Image, dpi: Option<f32>) -> Vec<u8> {
     let (w, h, c) = (image.width, image.height, image.channels);
     assert!(c == 1 || c == 4, "PNG needs 1 or 4 channels");
     assert!(image.data.len() >= w * h * c, "image data too short");
@@ -27,6 +27,13 @@ pub fn png(image: &Image) -> Vec<u8> {
     ihdr.extend_from_slice(&dim(h).to_be_bytes());
     ihdr.extend_from_slice(&[8, color_type, 0, 0, 0]);
     chunk(&mut out, *b"IHDR", &ihdr);
+    if let Some(dpi) = dpi {
+        #[allow(clippy::cast_sign_loss)] // `as` makes a negative number 0.
+        let per_metre = (f64::from(dpi) / 0.0254).round() as u32;
+        let mut phys = per_metre.to_be_bytes().repeat(2);
+        phys.push(1); // The unit is the metre.
+        chunk(&mut out, *b"pHYs", &phys);
+    }
     chunk(&mut out, *b"IDAT", &zlib(&filter(&image.data, w, h, c)));
     chunk(&mut out, *b"IEND", &[]);
     out
@@ -295,9 +302,10 @@ mod tests {
                 .map(|i| if (i % 300) / 7 % 2 == 0 { 0 } else { 255 })
                 .collect(),
         };
-        let file = png(&image);
+        let file = png(&image, Some(300.0));
         assert_eq!(&file[..8], b"\x89PNG\r\n\x1a\n");
         assert_eq!(&file[12..16], b"IHDR");
+        assert_eq!(&file[37..50], b"pHYs\0\0\x2e\x23\0\0\x2e\x23\x01");
         assert!(file.ends_with(&[0xAE, 0x42, 0x60, 0x82]));
         assert!(file.len() < 1200, "{} bytes", file.len());
     }

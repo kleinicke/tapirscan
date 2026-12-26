@@ -277,6 +277,8 @@ export interface WriterImage {
   height: number;
   channels: 1 | 4;
   data: Uint8Array;
+  /** The option `dpi`: pixels per inch, which the PNG file states for printing. */
+  dpi?: number;
 }
 
 /**
@@ -868,7 +870,8 @@ class WasmWriter implements Writer {
       ...style.lines,
     ];
     const { meta, bytes } = this.run(lines, style.pixels);
-    return image(meta, bytes);
+    const { dpi } = options;
+    return { ...image(meta, bytes), ...(dpi === undefined ? {} : { dpi }) };
   }
 
   svg(format: WriteFormat, data: Payload, options: SymbolOptions & RenderOptions = {}): string {
@@ -1070,6 +1073,7 @@ class WasmWriter implements Writer {
       `height=${num(img.height)}`,
       `channels=${num(img.channels)}`,
     ];
+    if (img.dpi !== undefined) lines.push(`dpi=${num(img.dpi)}`);
     return this.run(lines, img.data).bytes;
   }
 
@@ -1139,7 +1143,7 @@ export function flatten(img: WriterImage, background = "ffffff"): WriterImage {
       data[i + k] = Math.floor((data[i + k] * a + rgb[k] * (255 - a) + 127) / 255);
     data[i + 3] = 255;
   }
-  return { width: img.width, height: img.height, channels: 4, data };
+  return { ...img, data };
 }
 
 function image(meta: Record<string, unknown>, data: Uint8Array): WriterImage {
