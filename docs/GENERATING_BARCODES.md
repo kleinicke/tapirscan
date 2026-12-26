@@ -423,10 +423,11 @@ not RGBA of the stated size and unknown keys are `invalid_option`.
   separator, timing, format or version module or the alignment pattern next to
   the bottom-right corner (scanners use it to correct perspective), must not cover more
   than the allowed share of the error correction, and must not damage more than
-  half of the error capacity of any Reed-Solomon block. Small versions have no
-  room: a short URL at version 3 is rejected with "logo needs a larger symbol".
-  Force a larger symbol with `version` (the example above uses 10) or encode more
-  data. Rust has the exact check; see the table below for the numbers.
+  half of the error capacity of any Reed-Solomon block. See the table below for
+  the numbers.
+- Small versions have no room: without a `version`, the code gets the smallest one
+  in which the logo fits, 6 instead of 3 for a short URL. A `version` that is too
+  small for the logo is an error. In Rust, `Logo::version` finds the smallest one.
 - The guard rails exist because a logo that fits in the picture can still push a
   scanner past what the error correction recovers, and a scanner gives no hint
   why it fails. The checks are conservative on purpose.

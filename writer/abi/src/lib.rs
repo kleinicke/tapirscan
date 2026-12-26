@@ -425,8 +425,18 @@ pub fn run(request: &[u8], pixels: &[u8]) -> Res<Out> {
         "payload" => payload(&head),
         op @ ("encode" | "image" | "gray" | "rgba" | "svg") => {
             head.check(&[SYMBOL_KEYS, RENDER_KEYS])?;
-            let symbol = symbol(&head)?;
+            let mut symbol = symbol(&head, None)?;
             let options = render_options(&head, pixels)?;
+            // Without a `version`, a logo gets the smallest one it fits in. If none
+            // is large enough, the error is about the largest.
+            if let (Some(logo), Some(qr), None) =
+                (&options.style.logo, symbol.qr_info(), head.get("version"))
+                && let version = logo.version(qr.version, qr.ecc).unwrap_or(40)
+                && version > qr.version
+                && let Ok(larger) = self::symbol(&head, Some(version))
+            {
+                symbol = larger;
+            }
             output(op, &symbol, &options)
         }
         other => Err(format!("unknown op: {other}").into()),
@@ -457,7 +467,8 @@ fn payload(k: &Keys) -> Res<Out> {
     Ok((format!("{{\"kind\":{}}}", json(kind)), text.into_bytes()))
 }
 
-fn symbol(k: &Keys) -> Res<Symbol> {
+/// The symbol of a request; `version` overrides the one it asks for.
+fn symbol(k: &Keys, version: Option<u8>) -> Res<Symbol> {
     let name = k.get("format").ok_or("missing format")?;
     let format = Format::from_name(name).ok_or_else(|| format!("unknown format: {name}"))?;
     let data = hex(k.get("data").unwrap_or(""))?;
@@ -478,7 +489,7 @@ fn symbol(k: &Keys) -> Res<Symbol> {
     };
     let mut options = Options::default();
     options.ecc = k.num("ecc")?;
-    options.version = k.num("version")?;
+    options.version = version.or(k.num("version")?);
     options.layers = k.num("layers")?;
     options.rows = k.num("rows")?;
     options.columns = k.num("columns")?;
@@ -1143,7 +1154,7 @@ fn bottle(k: &Keys, random: bool) -> Res<(Option<Bottle>, Option<[u8; 3]>)> {
 /// What the two kinds of code share: everything that is not drawn.
 #[cfg(feature = "augment")]
 fn base_code(k: &Keys) -> Res<Code> {
-    let mut c = Code::new(symbol(k)?, 0.0, 0.0);
+    let mut c = Code::new(symbol(k, None)?, 0.0, 0.0);
     c.seed = k.num("seed")?;
     macro_rules! field {
         ($($f:ident),*) => {$(
@@ -1902,6 +1913,30 @@ mod tests {
         let req = "op=svg\nformat=QRCode\ndata=68656c6c6f\nlogo_width=5000\nlogo_height=5000";
         let error = run(req.as_bytes(), &[]).unwrap_err();
         assert_eq!(error.code, "invalid_option", "{}", error.message);
+    }
+
+    #[test]
+    fn logo_picks_a_version_that_carries_it() {
+        let link = hexed("https://example.com");
+        let logo = "logo_width=2\nlogo_height=2";
+        let side = |more: &str| {
+            let req = format!(
+                "op=image\nformat=QRCode\nmodule_size=1\nquiet_zone=0\ndata={link}\n{logo}{more}"
+            );
+            let (meta, _) = run(req.as_bytes(), &[255; 16])?;
+            let width = meta.split("\"width\":").nth(1).unwrap();
+            Ok::<usize, crate::Failure>(width.split(',').next().unwrap().parse().unwrap())
+        };
+        assert_eq!(side("").unwrap(), 17 + 4 * 6);
+        assert_eq!(side("\nversion=8").unwrap(), 17 + 4 * 8);
+        // A chosen version stays, and no version carries a logo this large.
+        let message = side("\nversion=3").unwrap_err().message;
+        assert!(message.contains("a higher `version`"), "{message}");
+        let message = side("\nlogo_size=0.4").unwrap_err().message;
+        assert!(
+            message.ends_with("use a smaller logo `size` or `margin`"),
+            "{message}"
+        );
     }
 
     #[test]

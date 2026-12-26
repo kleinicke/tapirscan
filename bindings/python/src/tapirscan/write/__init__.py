@@ -230,7 +230,8 @@ class RenderOptions(SymbolOptions, total=False):
     at least 3:1 against `background`."""
     logo: Logo | ImageInput
     """QR Code only: a picture in the middle, such as `"logo.png"`, or a `Logo` with
-    its size. Makes the error correction level H unless `ecc` is given."""
+    its size. The code then has error correction level H unless `ecc` is given, and
+    the smallest version that the logo fits in unless `version` is given."""
 
 
 @dataclass(frozen=True)
@@ -251,7 +252,8 @@ class Logo:
     transparent parts show the code."""
     _: KW_ONLY
     size: float = 0.2
-    """Its longer side as a share of the symbol's side, up to 1."""
+    """Its longer side as a share of the symbol's side. A square logo fits up to about
+    0.3, or 0.2 with `ecc="M"` and 0.15 with `ecc="L"`."""
     margin: float = 1
     """Clear space around the logo in modules."""
     round: bool = False

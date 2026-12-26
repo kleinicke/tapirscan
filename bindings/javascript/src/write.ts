@@ -143,15 +143,18 @@ export interface LogoPixels {
 }
 
 /**
- * A logo in the middle of a QR Code. It makes the encoder default to error
- * correction level H (an explicit `ecc` wins); the renderer rejects a logo
- * that would touch a function pattern or use too much of the error
- * correction as `invalid_option`.
+ * A logo in the middle of a QR Code. The code then has error correction level H
+ * unless `ecc` is given, and the smallest version that the logo fits in unless
+ * `version` is given. A logo that would touch a function pattern or use too much
+ * of the error correction is `invalid_option`.
  */
 export interface QrLogo {
   /** RGBA pixels; transparent parts show the code. */
   image: LogoPixels;
-  /** Longer side as a share of the symbol's side, above 0 up to 1. Default 0.2. */
+  /**
+   * Longer side as a share of the symbol's side. A square logo fits up to about 0.3,
+   * or 0.2 with `ecc: "M"` and 0.15 with `ecc: "L"`. Default 0.2.
+   */
   size?: number;
   /** Modules left empty around the logo, 0-16. Default 1. */
   margin?: number;

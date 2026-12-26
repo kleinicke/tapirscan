@@ -883,6 +883,9 @@ test("styled QR Codes: shapes, eye color and logo in SVG and pixels", async () =
     logo: { ...logo, round: true, margin: 2 },
   });
   assert.match(round, /<image /);
+  // Without a version, the code is as large as the logo needs: 6 instead of 3.
+  const link = writer.image("QRCode", "https://example.com", { logo: { image: logoImage() } });
+  assert.equal(link.width, 4 * (4 + 41 + 4));
   // A logo changes pixels in the middle only: the corner finder patterns are untouched.
   const plainPixels = writer.image("QRCode", LONG_URL, { version: 20, ecc: 3, channels: 4 });
   assert.deepEqual([gray.width, gray.height], [plainPixels.width, plainPixels.height]);
@@ -932,9 +935,10 @@ test("style options are validated like the other options", async () => {
     bad,
   );
   assert.throws(() => writer.svg("QRCode", "x", { logo: { image: logoImage(), size: 2 } }), bad);
-  assert.throws(() => writer.svg("QRCode", "x", { logo: { image: logoImage() } }), {
+  const small = { version: 1, logo: { image: logoImage() } };
+  assert.throws(() => writer.svg("QRCode", "x", small), {
     code: "invalid_option",
-    message: /larger symbol/,
+    message: /logo is too large/,
   });
   for (const style of [{ moduleShape: "dots" }, { eyeShape: "circle" }, { eyeColor: "#cc0000" }]) {
     for (const format of ["EAN13", "DataMatrix", "MicroQRCode", "RMQRCode"]) {

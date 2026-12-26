@@ -99,6 +99,18 @@ impl Logo {
             round: false,
         }
     }
+
+    /// The smallest QR Code version from `from` up whose symbols at level
+    /// `ecc` (0-3) can carry the logo; `None` if none can. A logo often needs a
+    /// larger symbol than the data: pass the result as
+    /// [`Options::version`](crate::Options::version).
+    #[must_use]
+    pub fn version(&self, from: u8, ecc: u8) -> Option<u8> {
+        (from..=40).find(|&version| {
+            let qr = qr::geometry(version.into(), ecc.into());
+            place_logo(self, qr.function.width, &qr).is_ok()
+        })
+    }
 }
 
 /// Default [`Logo::size`].
@@ -156,7 +168,7 @@ pub struct Style {
     pub eye_color: Option<[u8; 4]>,
     /// A logo in the middle. The modules it hides must stay clear of the
     /// finder, separator, timing, format and version modules and of the
-    /// bottom-right alignment pattern ("logo needs a larger symbol"
+    /// bottom-right alignment pattern ("logo is too large"
     /// otherwise; the other alignment patterns may be hidden), cover at
     /// most half of the share the error-correction level can recover (3.5 %
     /// of the data and check modules at L, 7.5 % at M, 12.5 % at Q, 15 % at
@@ -500,7 +512,7 @@ pub(crate) fn plan<'a>(symbol: &'a Symbol, options: &'a RenderOptions) -> Result
     let mut cross = None;
     let (knock, logo) = match (&style.logo, style.swiss_cross) {
         (Some(_), true) => return invalid("`swiss_cross` and a logo cannot be combined"),
-        (Some(logo), false) => place_logo(logo, matrix, &qr)?,
+        (Some(logo), false) => place_logo(logo, matrix.width, &qr)?,
         (None, true) => {
             if symbol.variant != Some(Variant::SwissQr) {
                 return invalid("`swiss_cross` is for codes made with variant SwissQR");
@@ -525,11 +537,7 @@ pub(crate) fn plan<'a>(symbol: &'a Symbol, options: &'a RenderOptions) -> Result
 
 /// The modules a logo hides and where it is drawn; errors for a logo the
 /// code cannot carry.
-fn place_logo(
-    logo: &Logo,
-    matrix: &BitMatrix,
-    qr: &QrInfo,
-) -> Result<(Vec<bool>, Option<LogoBox>)> {
+fn place_logo(logo: &Logo, side: usize, qr: &QrInfo) -> Result<(Vec<bool>, Option<LogoBox>)> {
     let pixels = (logo.width as usize)
         .checked_mul(logo.height as usize)
         .and_then(|p| p.checked_mul(4));
@@ -557,7 +565,6 @@ fn place_logo(
     if !(logo.margin.is_finite() && (0.0..=16.0).contains(&logo.margin)) {
         return invalid("the logo margin must be 0-16 modules");
     }
-    let side = matrix.width;
     let (w, h) = (logo.width as f32, logo.height as f32);
     let long = logo.size * side as f32;
     let (lw, lh) = if w >= h {
@@ -582,19 +589,20 @@ fn place_logo(
                 && fy < c + ay - EPS
         }
     });
+    let hint = match (qr.version, qr.ecc) {
+        (40, 3) => "use a smaller logo `size` or `margin`",
+        (40, _) => "use a smaller logo `size` or `margin` or a higher `ecc`",
+        (_, 3) => "use a smaller logo `size` or `margin` or a higher `version`",
+        _ => "use a smaller logo `size` or `margin` or a higher `version` or `ecc`",
+    };
     check_function_modules(qr, &knock, || {
         format!(
-            "logo needs a larger symbol: at size {} and margin {} it hides function patterns \
-             of a version {} code",
+            "logo is too large: at size {} and margin {} it hides function patterns of a \
+             version {} code; {hint}",
             logo.size, logo.margin, qr.version
         )
     })?;
-    check_budget(
-        qr,
-        &knock,
-        "logo",
-        "use a smaller logo `size` or `margin`, a larger symbol or a higher `ecc`",
-    )?;
+    check_budget(qr, &knock, "logo", hint)?;
     Ok((
         knock,
         Some(LogoBox {
@@ -1027,7 +1035,7 @@ mod tests {
         };
         let v1 = with_logo(None, None);
         let m = message(plan(&v1, &options(style.clone())).map(|_| ()));
-        assert!(m.starts_with("logo needs a larger symbol"), "{m}");
+        assert!(m.starts_with("logo is too large"), "{m}");
 
         let v20 = with_logo(Some(20), None);
         assert_eq!(v20.qr_info().unwrap().ecc, 3);

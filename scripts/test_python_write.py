@@ -760,6 +760,8 @@ class StyledQrTest(unittest.TestCase):
         self.assertEqual(a, image("QRCode", LONG_URL, version=20, logo=logo, ecc=3))
         with self.assertRaisesRegex(WriteError, "logo"):
             image("QRCode", LONG_URL, version=20, logo=logo, ecc=0)
+        link = image("QRCode", "https://example.com", logo=Logo(logo.image))
+        self.assertEqual(link.width, 4 * (4 + 41 + 4))  # Version 6 instead of 3.
         ellipse = Logo(image("QRCode", "x"), size=0.15, round=True, margin=2)
         self.assertIn("<image ", svg("QRCode", LONG_URL, version=20, logo=ellipse))
 

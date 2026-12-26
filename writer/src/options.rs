@@ -158,7 +158,8 @@ pub struct Options {
     /// QR Code: the symbol will carry a logo ([`crate::style::Logo`]), so
     /// `ecc` defaults to level H (3) instead of M. The renderer checks that
     /// the logo leaves the code readable; this flag only picks the default
-    /// level, so an explicit `ecc` wins.
+    /// level, so an explicit `ecc` wins. [`crate::Logo::version`] finds a
+    /// `version` that is large enough.
     pub logo: bool,
     /// QR Code with [`Variant::SwissQr`]: the symbol will carry the Swiss
     /// cross ([`crate::Style::swiss_cross`]). The cross has a fixed size (7 of

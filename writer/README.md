@@ -108,9 +108,10 @@ QR, rMQR and every other format reject them); a styled code needs a contrast of
 at least 3:1 for the foreground and the eye color against the background (the
 background is composited over white, an ink with alpha over the background) and an
 eye color on the foreground's side of it; and a logo must not touch a function
-pattern ("logo needs a larger symbol"), have more than 4096 * 4096 pixels, cover more than half of the share the
+pattern ("logo is too large"), have more than 4096 * 4096 pixels, cover more than half of the share the
 error-correction level recovers (3.5 % of the modules at L, 7.5 % M, 12.5 % Q,
 15 % H) or damage more than half the error capacity of any Reed-Solomon block.
+`Logo::version` finds the smallest version that carries a logo.
 `EyeShape::Square` is the only shape every reader handles: `Rounded` and
 `Circle` are read by Tapirscan, zxing-cpp and zbar but not by OpenCV's
 detectors, so use them only when you know the readers (measured by hand with

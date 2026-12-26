@@ -179,10 +179,10 @@ fn guard_rails_reject_what_would_not_scan() {
     let mut st = Style::default();
     st.logo = Some(noise_logo(0.2, 1.0, false));
     let o = render_options(st.clone(), 4.0, 0.0);
-    assert!(err(render::rgba(&small, &o)).starts_with("logo needs a larger symbol"));
-    assert!(err(svg::to_svg(&small, &o)).starts_with("logo needs a larger symbol"));
-    assert!(err(render::gray(&small, &o)).contains("larger symbol"));
-    assert!(err(render::margins(&small, &o)).contains("larger symbol"));
+    assert!(err(render::rgba(&small, &o)).starts_with("logo is too large"));
+    assert!(err(svg::to_svg(&small, &o)).starts_with("logo is too large"));
+    assert!(err(render::gray(&small, &o)).contains("too large"));
+    assert!(err(render::margins(&small, &o)).contains("too large"));
 
     // Too large for the error correction at level L, fine at H.
     let big_l = symbol("x", &options(Some(0), Some(20), false));
@@ -191,10 +191,7 @@ fn guard_rails_reject_what_would_not_scan() {
     assert!(render::rgba(&big_h, &o).is_ok());
     st.logo = Some(noise_logo(0.6, 1.0, false));
     let m = err(render::rgba(&big_h, &render_options(st, 4.0, 0.0)));
-    assert!(
-        m.contains("too large") || m.contains("larger symbol"),
-        "{m}"
-    );
+    assert!(m.contains("too large"), "{m}");
 
     // Low contrast and mixed polarity.
     let sym = symbol(SHORT, &Options::default());
@@ -447,10 +444,7 @@ fn a_logo_may_cover_an_inner_alignment_pattern_but_not_the_corner_one() {
     let mut st = Style::default();
     st.logo = Some(noise_logo(0.9, 0.0, false));
     let m = err(render::rgba(&sym, &render_options(st, 4.0, 0.0)));
-    assert!(
-        m.contains("larger symbol") || m.contains("too large"),
-        "{m}"
-    );
+    assert!(m.contains("too large"), "{m}");
 }
 
 const MINIMAL_BILL: &str = "SPC\n0200\n1\nCH4431999123000889012\nS\nMax Muster\nMusterstrasse\n1\n8000\nZuerich\nCH\n\n\n\n\n\n\n\n100.00\nCHF\n\n\n\n\n\n\n\nNON\n\n\nEPD";
