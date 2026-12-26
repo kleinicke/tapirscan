@@ -13,6 +13,7 @@ mod whole;
 
 use crate::Format;
 use crate::multiformat::blur::{bell, dot, interpolate, phi, sample};
+use crate::multiformat::ground::on_paper;
 use crate::multiformat::linear::{Read, c93_pattern};
 use crate::multiformat::linear_tables::{C39, C93, C128, CODA};
 use crate::multiformat::numeric::{f32_usize, usize_f32};
@@ -579,6 +580,8 @@ impl Row {
 /// A row in one direction, with its box ends.
 struct Side {
     row: Row,
+    /// The row with the dark ground around a label.
+    ground: Row,
     inner: [f32; 2],
     /// Module widths tried.
     widths: [f32; 2],
@@ -605,8 +608,12 @@ pub fn read(
     if contrast < MIN_CONTRAST {
         return None;
     }
-    let forward: Vec<f32> = profile.iter().map(|v| 255. - v).collect();
-    let backward = forward.iter().rev().copied().collect();
+    let mut forward: Vec<f32> = profile.iter().map(|v| 255. - v).collect();
+    let reversed = |row: &[f32]| Row::new(row.iter().rev().copied().collect());
+    let grounds = [Row::new(forward.clone()), reversed(&forward)];
+    on_paper(&mut forward, inner);
+    let backward = reversed(&forward);
+    let [ground, ground_backward] = grounds;
     let widths = [
         widths[0].max(PITCH[0] / px_per_sample),
         widths[1].min(PITCH[1] / px_per_sample),
@@ -614,13 +621,15 @@ pub fn read(
     let sides = [
         Side {
             row: Row::new(forward),
+            ground,
             inner,
             widths,
             reversed: false,
             narrow: OnceCell::new(),
         },
         Side {
-            row: Row::new(backward),
+            row: backward,
+            ground: ground_backward,
             inner: [last - inner[1], last - inner[0]],
             widths,
             reversed: true,
@@ -670,7 +679,7 @@ fn read_one(symbology: Symbology, sides: &[Side; 2], faint: f32) -> Option<Found
         {
             continue;
         }
-        let whole = Whole::new(code, &side.row, path);
+        let whole = Whole::new(code, &side.row, &side.ground, path);
         let Some(new) = whole.and_then(|w| w.read(symbology, &mut failed)) else {
             continue;
         };

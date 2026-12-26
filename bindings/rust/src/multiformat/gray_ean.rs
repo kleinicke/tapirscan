@@ -10,6 +10,7 @@
 //! A symbol that hardly misfits is read again in a light that changes along it, as on
 //! creased or shaded packages.
 use crate::multiformat::blur::{System, bell, dot, interpolate, phi, sample};
+use crate::multiformat::ground::on_paper;
 use crate::multiformat::light::{COARSE, FINE, Light};
 use crate::multiformat::linear::{PARITY, UPC_PARITY, is_shortest_upce};
 use crate::multiformat::numeric::{f32_usize, usize_f32};
@@ -303,13 +304,15 @@ pub fn read(symbol: Symbol, profile: &[f32], inner: [f32; 2]) -> Option<Found> {
                 .find_map(|part| clear(search(symbol, profile, part, PART)))
         })
         .or_else(|| {
-            let row = on_wide_margins(symbol, profile, inner)?;
+            let (row, ends) = on_wide_margins(symbol, profile, inner)?;
             let edges = usize_f32(2 * symbol.bars());
             let whole = WHOLE.contains(&(usize_f32(changes(&row, inner).len()) / edges));
-            let part = *parts(symbol, &row, inner).first()?;
-            // The ground painted light no longer tells the left half of an EAN-13.
-            let found = whole.then(|| search(symbol, &row, part, PART)).flatten()?;
-            clear((symbol != Symbol::Upce || found.text.starts_with('0')).then_some(found))
+            let margins: &[_] = if whole { &[BOX, PART] } else { &[] };
+            margins.iter().find_map(|&margins| {
+                let found = search(symbol, &row, ends, margins)?;
+                // The ground painted light no longer tells the left half of an EAN-13.
+                clear((symbol != Symbol::Upce || found.text.starts_with('0')).then_some(found))
+            })
         })
         .or(doubtful)
 }
@@ -323,50 +326,26 @@ pub fn read_between(symbol: Symbol, profile: &[f32], inner: [f32; 2]) -> Option<
 }
 
 /// `profile` with the dark ground beside a label as light as the label, whose margin may end
-/// a module beyond the bars. `None` if both margins are wide.
-fn on_wide_margins(symbol: Symbol, profile: &[f32], inner: [f32; 2]) -> Option<Vec<f32>> {
-    /// Least width of the ground and most changes of level in it, in shares of the box and of
-    /// its contrast: no bar is as wide, and bars blurred together are not as even.
-    const GROUND: f32 = 0.12;
-    const EVEN: f32 = 0.3;
-    /// Share of the box beside the ground whose lightest level the margin has.
-    const BESIDE: f32 = 0.15;
-    let last = profile.len() - 1;
-    let width = inner[1] - inner[0];
-    let [low, high] =
-        extremes(&profile[f32_usize(inner[0]).min(last)..=f32_usize(inner[1]).min(last)]);
-    let light = |v: &f32| *v >= low + LIGHT * (high - low);
-    let [shortest, beside, enough] =
-        [GROUND, BESIDE, GAP / usize_f32(symbol.modules())].map(|share| f32_usize(share * width));
-    let middle = f32_usize(f32::midpoint(inner[0], inner[1])).min(last);
-    let mut row = profile.to_vec();
-    let mut narrow = false;
-    // One side, then the other in the reversed row.
-    for middle in [middle, last - middle] {
-        let mut to = 0;
-        let mut ground = None;
-        for run in row[..middle].chunk_by(|a, b| light(a) == light(b)) {
-            to += run.len();
-            // Without its blurred edges.
-            let edge = shortest / 8;
-            if !light(&run[0]) && run.len() >= shortest.max(1) {
-                let [low_run, high_run] = extremes(&run[edge..run.len() - edge]);
-                if high_run - low_run <= EVEN * (high - low) {
-                    ground = Some(to);
-                }
-            }
-        }
-        if let Some(from) = ground {
-            let margin = row[from..].iter().take_while(|v| light(v)).count();
-            narrow |= margin < enough;
-            let level = extremes(&row[from - 1..(from + beside).min(row.len())])[1];
-            // Up to the lightest place of the margin.
-            let place = (from..from + margin).max_by(|a, b| row[*a].total_cmp(&row[*b]));
-            row[..=place.unwrap_or(from)].fill(level);
-        }
-        row.reverse();
-    }
-    narrow.then_some(row)
+/// a module beyond the bars, and the ends of the bars. `None` if both margins are wide.
+fn on_wide_margins(
+    symbol: Symbol,
+    profile: &[f32],
+    inner: [f32; 2],
+) -> Option<(Vec<f32>, [f32; 2])> {
+    let mut dark: Vec<f32> = profile.iter().map(|v| 255. - v).collect();
+    let [left, right] = on_paper(&mut dark, inner);
+    let ends = [
+        left.as_ref().map_or(inner[0], |paper| usize_f32(paper.end)),
+        right
+            .as_ref()
+            .map_or(inner[1], |paper| usize_f32(paper.start)),
+    ];
+    let enough = GAP * (ends[1] - ends[0]) / usize_f32(symbol.modules());
+    let narrow = [left, right]
+        .iter()
+        .flatten()
+        .any(|paper| usize_f32(paper.len()) < enough);
+    narrow.then(|| (dark.iter().map(|v| 255. - v).collect(), ends))
 }
 
 /// The least and the largest of `values`.

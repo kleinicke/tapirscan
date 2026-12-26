@@ -39,6 +39,8 @@ const FEW_BARS: usize = 8;
 pub(super) struct Whole<'a> {
     code: &'static Code,
     row: &'a Row,
+    /// The row with the dark ground around a label.
+    ground: &'a Row,
     level: usize,
     values: Vec<usize>,
     stop: usize,
@@ -141,12 +143,18 @@ fn is_gtin14(text: &str) -> bool {
 }
 
 impl<'a> Whole<'a> {
-    pub(super) fn new(code: &'static Code, row: &'a Row, path: &super::Path) -> Option<Self> {
+    pub(super) fn new(
+        code: &'static Code,
+        row: &'a Row,
+        ground: &'a Row,
+        path: &super::Path,
+    ) -> Option<Self> {
         /// Bends drawn towards zero, as few characters say little about them.
         const DAMPING: [f32; TERMS] = [0., 0., 0.05, 0.05];
         let mut whole = Self {
             code,
             row,
+            ground,
             level: 0,
             values: path.values.clone(),
             stop: path.stop,
@@ -665,7 +673,7 @@ impl<'a> Whole<'a> {
                 return None;
             }
             let (gain, base) = self.light.at(share(module + part, self.seen.len()));
-            sum += (self.row.at(self.level, place) - base) / gain;
+            sum += (self.ground.at(self.level, place) - base) / gain;
         }
         Some(sum / 4.)
     }

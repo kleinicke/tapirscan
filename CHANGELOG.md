@@ -39,8 +39,8 @@ which were kept apart while the scanner was developed:
   A light QR Code is also read beside a dark one.
 - **Curved and tilted labels**: bar codes on bottles and jars or photographed at a steep angle,
   QR Codes and Data Matrix symbols on bent surfaces, and Aztec Codes on bottles are read more often.
-- **Trimmed labels**: Code 39, Code 93, Code 128, Codabar, ITF, MSI Plessey and 2 of 5 codes need
-  a margin of only one to four modules where dark ground follows on both sides.
+- **Trimmed labels**: Code 39, Code 93, Code 128, Codabar, ITF, MSI Plessey, Telepen and 2 of 5
+  codes need a margin of only one to four modules where dark ground follows on both sides.
 - **Sheets**: equal labels close above each other are counted one by one, dense sheets take about
   half the time, small labels in large photos are found, and PDF417 sheets no longer lose
   most codes when the picture shifts by a few pixels. In return, a label that a stripe of

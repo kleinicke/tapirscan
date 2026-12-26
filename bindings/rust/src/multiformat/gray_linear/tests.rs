@@ -300,7 +300,8 @@ fn bars_that_only_resemble_characters_are_not_followed() {
         let (gray, ends) = row(&widths, 3., 0.6);
         let dark: Vec<f32> = gray.iter().map(|v| 255. - v).collect();
         let side = Side {
-            row: Row::new(dark),
+            row: Row::new(dark.clone()),
+            ground: Row::new(dark),
             inner: ends,
             widths: [2., 6.],
             reversed: false,
@@ -680,7 +681,7 @@ fn the_outer_bars_show_on_print_alone() {
             sigma: blur,
             gap: 0.,
         };
-        let contrast = Whole::new(code, &row, &path).unwrap().ends().contrast;
+        let contrast = Whole::new(code, &row, &row, &path).unwrap().ends().contrast;
         assert!(if shows {
             contrast > 0.8
         } else {
@@ -756,6 +757,59 @@ fn symbols_that_fade_or_are_covered_are_not_read_short() {
         let found = read([symbology], &gray, ends, 1.);
         let found = found.map(|found| found.read.text);
         assert_eq!(found, None, "{symbology:?} {text}");
+    }
+}
+
+#[test]
+fn labels_cut_close_on_dark_ground_read() {
+    /// Modules of paper beside the bars.
+    const MARGIN: f32 = 2.5;
+    /// Samples per module.
+    const PITCH: f32 = 2.6;
+    for (symbology, text) in [
+        (Symbology::Code128, "TAPIR 128"),
+        (Symbology::Code93, "TAPIR 93"),
+        (Symbology::Code39, "TAPIR 39"),
+        (Symbology::Matrix25, "47110822"),
+        (Symbology::Telepen, "Tapir"),
+    ] {
+        let (mut gray, ends) = row(&printed(symbology, text, 2.5, 0), PITCH, 0.6);
+        // The box ends lie three samples outside the bars.
+        let paper = MARGIN * PITCH - 3.;
+        gray[..f32_usize(ends[0] - paper)].fill(35.);
+        gray[f32_usize(ends[1] + paper)..].fill(35.);
+        let found = read([symbology], &gray, ends, 1.).map(|found| found.read.text);
+        assert_eq!(found.as_deref(), Some(text), "{symbology:?}");
+    }
+}
+
+#[test]
+fn parts_of_symbols_beside_something_black_do_not_read() {
+    for (symbology, text) in [
+        (Symbology::Msi, "58757200017"),
+        (Symbology::Codabar, "457030"),
+        (Symbology::Industrial25, "4711082"),
+        (Symbology::Pharmacode, "76767"),
+        (Symbology::Pharmacode, "5039"),
+    ] {
+        // Seen from the front, and at an angle, where the modules get wider.
+        for slope in [0., 0.4] {
+            let mut widths = printed(symbology, text, 2.5, 0);
+            let modules: f32 = widths.iter().sum();
+            let mut place = 0.;
+            for width in &mut widths {
+                place += *width;
+                *width *= 1. + slope * (place / modules - 0.5);
+            }
+            let (gray, ends) = row(&widths, 3., 0.5);
+            assert!(read([symbology], &gray, ends, 1.).is_some());
+            for cover in f32_usize(ends[0]) + 9..f32_usize(ends[1]) - 9 {
+                let mut gray = gray.clone();
+                gray[cover..].fill(35.);
+                let found = read([symbology], &gray, ends, 1.).map(|found| found.read.text);
+                assert_eq!(found, None, "{symbology:?} {text} {slope} {cover}");
+            }
+        }
     }
 }
 
