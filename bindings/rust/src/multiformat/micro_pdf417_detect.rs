@@ -31,7 +31,7 @@ struct Hit {
     module: f32,
 }
 
-/// A row whose addresses and codewords one scan line reads.
+/// A row whose addresses and codewords one scan line reads, all or some of the latter.
 #[derive(Clone)]
 struct Row {
     variant: usize,
@@ -39,8 +39,9 @@ struct Row {
     x: f32,
     y: f32,
     module: f32,
-    words: [usize; 4],
+    words: Words,
 }
+type Words = [Option<usize>; 4];
 /// One symbol size and row that a left row address can belong to.
 #[derive(Clone, Copy)]
 struct Candidate {
@@ -421,35 +422,22 @@ impl Found {
         self.seen = [seen, 2 * seen - before];
     }
 }
-/// The codewords of a line from the run `from` on, each decoded once. Runs that are none have
-/// the cluster [`NO_CLUSTER`].
-struct Codewords<'a> {
-    runs: &'a [usize],
-    from: usize,
-    decoded: [Option<(usize, usize)>; 40],
-}
-const NO_CLUSTER: usize = usize::MAX;
-impl<'a> Codewords<'a> {
-    fn new(runs: &'a [usize], from: usize) -> Self {
-        Self {
-            runs,
-            from,
-            decoded: [None; 40],
-        }
-    }
-    /// The codewords that start at the runs `places`, if all are of `cluster`.
-    fn read(&mut self, places: impl Iterator<Item = usize>, cluster: usize) -> Option<[usize; 4]> {
-        let mut words = [0; 4];
-        for (word, at) in words.iter_mut().zip(places) {
-            let decode = || codeword(&self.runs[at..at + 8]).unwrap_or((0, NO_CLUSTER));
-            let (value, of) = *self.decoded[at - self.from].get_or_insert_with(decode);
-            if of != cluster {
-                return None;
+/// The codewords that start at the runs `places`, if all that read are of `cluster` and these are
+/// at least half.
+fn codewords(runs: &[usize], places: impl Iterator<Item = usize>, cluster: usize) -> Option<Words> {
+    let mut words = [None; 4];
+    let [mut read, mut unread] = [0, 0];
+    for (word, at) in words.iter_mut().zip(places) {
+        match codeword(&runs[at..at + 8]) {
+            Some((value, of)) if of == cluster => {
+                *word = Some(value);
+                read += 1;
             }
-            *word = value;
+            Some(_) => return None,
+            None => unread += 1,
         }
-        Some(words)
     }
+    (read >= unread).then_some(words)
 }
 /// Rows of three-column CC-A sizes that end in the right row `address` at the run `at`:
 /// first codeword, centre row address, two codewords.
@@ -473,11 +461,10 @@ fn right_rows(
     if !fits(centre, 6, 10.) || !places.iter().all(|&place| fits(place, 8, 17.)) {
         return;
     }
-    let mut words = Codewords::new(&line.runs, from);
     for candidate in candidates {
         let widths = tables.centre_widths[candidate.centre];
         if address_matches(&line.runs[centre..centre + 6], widths)
-            && let Some(words) = words.read(places.into_iter(), candidate.cluster)
+            && let Some(words) = codewords(&line.runs, places.into_iter(), candidate.cluster)
         {
             rows.push(Row {
                 variant: candidate.variant,
@@ -555,7 +542,6 @@ fn read_line(line: &Line, inverse: bool, y: f32, composite: bool, found: &mut Fo
         // pitch tests of a count run once, and they run before any codeword
         // is decoded.
         let mut shapes = [None; 5];
-        let mut words = Codewords::new(runs, at);
         let matches = |at: usize, widths: [u8; 6]| address_matches(&runs[at..at + 6], widths);
         for candidate in tables.candidates(address, composite) {
             let cols = candidate.cols;
@@ -572,7 +558,7 @@ fn read_line(line: &Line, inverse: bool, y: f32, composite: bool, found: &mut Fo
                 continue;
             }
             let places = (0..cols).map(|col| column_run(at, cols, col));
-            if let Some(words) = words.read(places, candidate.cluster) {
+            if let Some(words) = codewords(runs, places, candidate.cluster) {
                 found.rows.push(Row {
                     variant: candidate.variant,
                     index: candidate.row,
@@ -758,8 +744,10 @@ fn decode(rows: &[&Row], size: &Size) -> Option<(Format, qr::Payload)> {
     let (cols, ecc) = (size.cols, size.ecc);
     let mut votes = vec![BTreeMap::<usize, usize>::new(); cols * size.rows];
     for row in rows {
-        for (cell, &word) in votes[row.index * cols..].iter_mut().zip(&row.words[..cols]) {
-            *cell.entry(word).or_default() += 1;
+        for (cell, word) in votes[row.index * cols..].iter_mut().zip(row.words) {
+            if let Some(word) = word {
+                *cell.entry(word).or_default() += 1;
+            }
         }
     }
     let most = |votes: &BTreeMap<usize, usize>| Some(*votes.iter().max_by_key(|vote| vote.1)?.0);
@@ -1619,7 +1607,7 @@ mod tests {
                     x: 100. - module * 19.,
                     y,
                     module,
-                    words: [word, 0, 0, 0],
+                    words: [Some(word), None, None, None],
                 });
             }
         }
@@ -1648,7 +1636,7 @@ mod tests {
                         x: 18.,
                         y: top + f(index) * 6. + f(offset),
                         module: 3.,
-                        words: [word, 0, 0, 0],
+                        words: [Some(word), None, None, None],
                     });
                 }
             }
