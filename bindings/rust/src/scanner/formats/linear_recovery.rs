@@ -145,8 +145,7 @@ pub(crate) fn read_small_symbols(
         return;
     }
     let open = proposals.iter().filter(|p| apart(reads, &p.polygon));
-    let values = values(reads.iter().filter(|read| is_linear_read(read)));
-    let boxes = segment_voting::small_symbol_boxes(image, values, open, whole);
+    let boxes = segment_voting::small_symbol_boxes(image, values(reads), open, whole);
     let missed = &mut Vec::new();
     read_open(boxes, MISSES, first_only, reads, |proposal| {
         read_box(image, proposal, false, mask, missed, sampler)
@@ -247,8 +246,8 @@ fn reduction(best: &Proposal) -> usize {
 }
 
 /// The number of different values among `reads`.
-fn values<'a>(reads: impl Iterator<Item = &'a Read>) -> usize {
-    let mut values: Vec<_> = reads.map(|r| (r.format as u64, &r.text)).collect();
+fn values(reads: &[Read]) -> usize {
+    let mut values: Vec<_> = reads.iter().map(|r| (r.format as u64, &r.text)).collect();
     values.sort_unstable();
     values.dedup();
     values.len()
@@ -283,7 +282,7 @@ impl Scanner {
         }
         let mut known: Vec<_> = reads.iter().filter(|r| !is_weak(r)).cloned().collect();
         let outlines: Vec<_> = known.iter().map(|read| read.polygon).collect();
-        let boxes = segment_voting::sheet_boxes(image, values(reads.iter()), &outlines);
+        let boxes = segment_voting::sheet_boxes(image, values(reads), &outlines);
         if boxes.is_empty() {
             return;
         }
