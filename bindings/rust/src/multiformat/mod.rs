@@ -73,7 +73,7 @@ mod qr_tables;
 pub mod reed_prime;
 pub mod reed_solomon;
 pub mod regions;
-mod resample;
+pub(crate) mod resample;
 pub mod rm4scc;
 pub mod rmqr;
 mod rmqr_tables;

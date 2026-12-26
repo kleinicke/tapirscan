@@ -1,6 +1,7 @@
 //! Bounded source contrast recovery for selected matrix readers.
 
 use crate::multiformat::numeric::{f32_usize, usize_f32};
+use crate::multiformat::resample::enlarge;
 use crate::multiformat::{DetectorMode, Request, Scan, qr_enhance, qr_frontend, regions};
 use crate::scanner::{Effort, formats};
 
@@ -57,7 +58,7 @@ pub(crate) fn region_retries(
         let (image, scale) = match copy {
             CropCopy::Plain => (crop.clone(), 1),
             CropCopy::Sharpened => (qr_enhance::sharpen(&crop, w, h), 1),
-            CropCopy::Doubled => (double(&crop, w, h), 2),
+            CropCopy::Doubled => (enlarge(&crop, w, h, [0, 0, w, h], 2).0, 2),
         };
         let request = Request {
             mask: reader.mask,
@@ -135,32 +136,6 @@ fn map_back(scan: &mut Scan, scale: f32, x0: usize, y0: usize) {
         }
     }
 }
-pub(crate) fn double(pixels: &[u8], width: usize, height: usize) -> Vec<u8> {
-    let mut output = vec![0; width * height * 4];
-    for y in 0..height * 2 {
-        let sy = y / 2;
-        let ny = if y % 2 == 0 {
-            sy.saturating_sub(1)
-        } else {
-            (sy + 1).min(height - 1)
-        };
-        for x in 0..width * 2 {
-            let sx = x / 2;
-            let nx = if x % 2 == 0 {
-                sx.saturating_sub(1)
-            } else {
-                (sx + 1).min(width - 1)
-            };
-            let value = u16::from(pixels[sy * width + sx]) * 9
-                + u16::from(pixels[sy * width + nx]) * 3
-                + u16::from(pixels[ny * width + sx]) * 3
-                + u16::from(pixels[ny * width + nx]);
-            output[y * width * 2 + x] = u8::try_from((value + 8) / 16).expect("pixel fits");
-        }
-    }
-    output
-}
-
 /// A small decoded polygon cannot hide a larger pending matrix candidate.
 pub(crate) fn covered(region: [[f32; 2]; 4], decoded: [[f32; 2]; 4]) -> bool {
     let quad = decoded.map(|p| p.map(f64::from));
@@ -171,22 +146,13 @@ pub(crate) fn covered(region: [[f32; 2]; 4], decoded: [[f32; 2]; 4]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::double;
     use crate::multiformat::qr_enhance::sharpen;
     #[test]
     fn constant_sources_stay_constant_at_edges() {
         for value in [0, 127, 255] {
             let pixels = vec![value; 35];
             assert_eq!(sharpen(&pixels, 7, 5), pixels);
-            assert_eq!(double(&pixels, 7, 5), vec![value; 140]);
         }
-    }
-    #[test]
-    fn doubled_source_keeps_pixel_center_alignment() {
-        assert_eq!(
-            double(&[0, 160], 2, 1),
-            vec![0, 40, 120, 160, 0, 40, 120, 160]
-        );
     }
 }
 
