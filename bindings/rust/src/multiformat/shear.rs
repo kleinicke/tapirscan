@@ -4,6 +4,10 @@
 use crate::multiformat::numeric::{f64_isize, f64_usize, usize_f64};
 use crate::multiformat::outline::{Proposal, Quad, is_convex, middle};
 use crate::multiformat::sampling::Gray;
+/// A box whose bars and ends slant less against its edges, as a sine and as tangents, is read as
+/// well as it is.
+const LEAST_SLANT: f64 = 0.04;
+
 fn gradient(im: Gray<'_>, x: f64, y: f64) -> Option<[f64; 2]> {
     let (x, y) = (f64_isize(x.round()), f64_isize(y.round()));
     if x < 1 || y < 1 || x >= (im.width - 1).cast_signed() || y >= (im.height - 1).cast_signed() {
@@ -181,6 +185,10 @@ pub fn refine(im: Gray<'_>, quad: Quad) -> Option<Proposal> {
     }
     let lo = line(&x, &low, &weights)?;
     let hi = line(&x, &high, &weights)?;
+    let turn = (1. - dot * dot).max(0.).sqrt();
+    if turn.max(lo[0].abs()).max(hi[0].abs()) < LEAST_SLANT {
+        return None;
+    }
     // Sparse evidence is accepted only for a strongly slanted envelope.
     // Near-orthogonal tall codes already have independent row search; a loose
     // full-frame fit there can split its established observation geometry.

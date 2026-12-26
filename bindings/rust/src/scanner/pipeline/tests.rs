@@ -49,16 +49,16 @@ fn a_box_is_open_beside_the_symbol_read_in_it() {
 }
 
 #[test]
-fn only_an_unread_first_box_comes_again_sheared() {
+fn only_an_unread_slanted_first_box_comes_again_sheared() {
     let [width, height] = [400, 160];
-    let boxes = |check: u8| {
+    let boxes = |check: u8, slant: usize| {
         let digits = [5, 9, 0, 1, 2, 3, 4, 1, 2, 3, 4, 5, check];
         let bits = crate::multiformat::gray_ean::encode(&digits);
         let mut pixels = vec![255; width * height];
         for y in 30..130 {
             for (module, bit) in bits.iter().enumerate() {
                 if *bit > 0.5 {
-                    pixels[y * width + 50 + module * 3..][..3].fill(0);
+                    pixels[y * width + 50 + module * 3 + y * slant / 100..][..3].fill(0);
                 }
             }
         }
@@ -67,9 +67,10 @@ fn only_an_unread_first_box_comes_again_sheared() {
         let retail = scan(image, formats, None, &[], &mut Sampler::default());
         (retail.reads.long.len(), retail.boxes.proposals.len())
     };
-    assert_eq!(boxes(7), (1, 1));
-    // The same bars with a wrong check digit.
-    assert_eq!(boxes(8), (0, 2));
+    assert_eq!(boxes(7, 12), (1, 1));
+    // The same bars with a wrong check digit, and upright.
+    assert_eq!(boxes(8, 12), (0, 2));
+    assert_eq!(boxes(8, 0), (0, 1));
 }
 
 /// Even stripes hold no retail symbol, but a symbol of repeated characters looks like them.
