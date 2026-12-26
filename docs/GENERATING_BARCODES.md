@@ -216,7 +216,7 @@ being ignored, and so do out-of-range values.
 
 | Option                                   | Formats and values                                                                                                                                        |
 | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ecc`                                    | QR 0-3 (L-H), Micro QR 0-2, rMQR 1 (M) or 3 (H), PDF417 0-8, Aztec check-word %, Han Xin 1-4                                                              |
+| `ecc`                                    | QR `"L"`, `"M"`, `"Q"` or `"H"` (Rust 0-3), Micro QR L to Q, rMQR M or H, PDF417 0-8, Aztec check-word %, Han Xin 1-4                                     |
 | `version`                                | QR 1-40, Micro QR 1-4, Han Xin 1-84                                                                                                                       |
 | `layers`, `compact`                      | Aztec: 1-4 layers compact, 1-32 full range                                                                                                                |
 | `rows`, `columns`                        | PDF417 (3-90 × 1-30) and MicroPDF417 (4-44 × 1-4) codewords; Data Matrix and rMQR size in modules                                                         |

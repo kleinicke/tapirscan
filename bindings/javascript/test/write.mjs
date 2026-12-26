@@ -19,7 +19,7 @@ test("encodes, draws and reads back", async () => {
   assert.equal(ean.text, "4006381333931");
   assert.equal(ean.kind, "linear");
   assert.equal(ean.modules.length, ean.gridWidth * ean.gridHeight);
-  const qr = writer.encode("QRCode", "hello", { version: 2, ecc: 3 });
+  const qr = writer.encode("QRCode", "hello", { version: 2, ecc: "H" });
   assert.equal(qr.kind, "matrix");
   assert.equal(qr.gridWidth, 25);
   const kanji = new Uint8Array(80).map((_, i) => (i % 2 ? 0xfa : 0x93)); // "日" x 40 in Shift JIS
@@ -129,6 +129,8 @@ test("rejects bad input with the encoder's message", async () => {
   assert.throws(() => writer.encode("QRCode", bad, { gs1: true, gs1Strict: true }), /check digit/);
   assert.throws(() => writer.encode("QRCode", "x", { gs1Strict: true }), /`gs1Strict`/);
   // Misspelt options and values are errors rather than silently ignored.
+  assert.throws(() => writer.encode("QRCode", "x", { ecc: "3" }), /must be L, M, Q or H/);
+  assert.throws(() => writer.encode("PDF417", "x", { ecc: "H" }), /for QR Code/);
   assert.throws(() => writer.encode("QRCode", "x", { verison: 3 }), /unknown option: verison/);
   assert.throws(() => writer.encode("QRCode", "x", { moduleSize: 3 }), /unknown option/);
   assert.throws(() => writer.image("QRCode", "x", { channels: 3 }), /channels must be 1 or 4/);
@@ -869,7 +871,7 @@ test("styled QR Codes: shapes, eye color and logo in SVG and pixels", async () =
   const gray = writer.image("QRCode", LONG_URL, { version: 20, logo, channels: 4 });
   assert.deepEqual(
     gray,
-    writer.image("QRCode", LONG_URL, { version: 20, logo, ecc: 3, channels: 4 }),
+    writer.image("QRCode", LONG_URL, { version: 20, logo, ecc: "H", channels: 4 }),
   );
   assert.throws(
     () => writer.image("QRCode", LONG_URL, { version: 20, logo, ecc: 0 }),

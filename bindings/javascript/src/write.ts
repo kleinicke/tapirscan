@@ -69,10 +69,10 @@ export type Payload = string | Uint8Array;
  */
 export interface SymbolOptions {
   /**
-   * Error correction: QR 0-3 (L, M, Q, H), Micro QR 0-2, rMQR 1 (M) or 3 (H),
-   * PDF417 0-8, Aztec minimum check-word percentage, Han Xin 1-4.
+   * Error correction: QR `"L"`, `"M"`, `"Q"` or `"H"` (also 0-3), Micro QR L to Q,
+   * rMQR M or H, PDF417 0-8, Aztec minimum check-word percentage, Han Xin 1-4.
    */
-  ecc?: number;
+  ecc?: number | "L" | "M" | "Q" | "H";
   /** Symbol version: QR 1-40, Micro QR 1-4, Han Xin 1-84. */
   version?: number;
   /** Aztec data layers: 1-4 compact, 1-32 full range. */
@@ -778,7 +778,7 @@ let defaultWriter: Promise<Writer> | undefined;
  *
  * @example
  * const writer = await createWriter();
- * const svg = writer.svg("QRCode", "https://example.com", { ecc: 1 });
+ * const svg = writer.svg("QRCode", "https://example.com", { ecc: "Q" });
  */
 export function createWriter(options: WriterOptions = {}): Promise<Writer> {
   if (options.wasmBaseUrl === undefined && options.wasmBinary === undefined) {
@@ -1422,8 +1422,12 @@ function symbolLines(format: WriteFormat, data: Payload, o: SymbolOptions): stri
   const lines = [`format=${text(format)}`, `data=${hex(data)}`];
   // Text, not bytes: the writer adds ECI 26 (or Latin-1 for Code 128) as needed.
   if (typeof data === "string") lines.push("text=1");
+  const { ecc } = o;
+  if (typeof ecc === "string") {
+    if (!/^[LMQH]$/.test(ecc)) throw invalid(`\`ecc\` must be L, M, Q or H: ${ecc}`);
+    lines.push(`ecc=${ecc}`);
+  } else if (ecc !== undefined) lines.push(`ecc=${num(ecc)}`);
   for (const key of [
-    "ecc",
     "version",
     "layers",
     "rows",

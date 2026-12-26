@@ -489,7 +489,7 @@ fn symbol(k: &Keys, version: Option<u8>) -> Res<Symbol> {
         Some(_) => return Err("structured_append is index,count,id".into()),
     };
     let mut options = Options::default();
-    options.ecc = k.num("ecc")?;
+    options.ecc = ecc(k, format)?;
     options.version = version.or(k.num("version")?);
     options.layers = k.num("layers")?;
     options.rows = k.num("rows")?;
@@ -522,6 +522,21 @@ fn symbol(k: &Keys, version: Option<u8>) -> Res<Symbol> {
         return Ok(encode_str(format, text, &options)?);
     }
     Ok(encode(format, &data, &options)?)
+}
+
+/// `ecc`: a number, or a level of the QR Code family by its letter.
+fn ecc(k: &Keys, format: Format) -> Res<Option<u8>> {
+    let letter = |v| ["L", "M", "Q", "H"].iter().position(|l| *l == v);
+    let Some(level) = k.get("ecc").and_then(letter) else {
+        return k.num("ecc");
+    };
+    if !matches!(
+        format,
+        Format::QrCode | Format::MicroQrCode | Format::RmQrCode
+    ) {
+        return Err("the letters of `ecc` are for QR Code, Micro QR and rMQR".into());
+    }
+    Ok(u8::try_from(level).ok())
 }
 
 fn hex(s: &str) -> Res<Vec<u8>> {
@@ -1525,6 +1540,31 @@ mod tests {
             meta[at..at + end].parse().unwrap()
         };
         Ok((field("width"), field("height")))
+    }
+
+    #[test]
+    fn letters_name_the_levels_of_qr_codes() {
+        let symbol = |format: &str, ecc: &str| {
+            run(
+                format!("op=encode\nformat={format}\ndata=3132\necc={ecc}").as_bytes(),
+                &[],
+            )
+        };
+        for (format, letter, number) in [
+            ("QRCode", "L", "0"),
+            ("QRCode", "H", "3"),
+            ("MicroQRCode", "Q", "2"),
+            ("RMQRCode", "M", "1"),
+        ] {
+            assert_eq!(
+                symbol(format, letter).unwrap(),
+                symbol(format, number).unwrap()
+            );
+        }
+        for (format, letter) in [("PDF417", "H"), ("MicroQRCode", "H"), ("QRCode", "X")] {
+            let error = symbol(format, letter).unwrap_err();
+            assert_eq!(error.code, "invalid_option", "{format} {letter}");
+        }
     }
 
     #[test]

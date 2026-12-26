@@ -468,7 +468,9 @@ fn qr(data: &[u8], o: &Options, byte_only: bool) -> Result<BitMatrix> {
     // A logo needs the most error correction, unless the caller chose a level.
     let ecc = usize::from(o.ecc.unwrap_or(if o.logo { 3 } else { 1 }));
     if ecc > 3 {
-        return Err(Error::InvalidOption("QR ecc must be 0-3".into()));
+        return Err(Error::InvalidOption(
+            "QR `ecc` must be L, M, Q or H (0-3)".into(),
+        ));
     }
     if o.mask.is_some_and(|m| m > 7) {
         return Err(Error::InvalidOption("QR mask must be 0-7".into()));

@@ -40,7 +40,9 @@ pub(super) fn micro(data: &[u8], o: &Options) -> Result<BitMatrix> {
         return Err(Error::InvalidOption("Micro QR mask must be 0-3".into()));
     }
     if o.ecc.is_some_and(|e| e > 2) {
-        return Err(Error::InvalidOption("Micro QR ecc must be 0-2".into()));
+        return Err(Error::InvalidOption(
+            "Micro QR `ecc` must be L, M or Q (0-2)".into(),
+        ));
     }
     if o.version.is_some_and(|v| !(1..=4).contains(&v)) {
         return Err(Error::InvalidOption("Micro QR version must be 1-4".into()));
@@ -138,7 +140,11 @@ pub(super) fn rmqr(data: &[u8], o: &Options) -> Result<BitMatrix> {
     let high = match o.ecc {
         None | Some(1) => false,
         Some(3) => true,
-        Some(_) => return Err(Error::InvalidOption("rMQR ecc is 1 (M) or 3 (H)".into())),
+        Some(_) => {
+            return Err(Error::InvalidOption(
+                "rMQR `ecc` must be M (1) or H (3)".into(),
+            ));
+        }
     };
     let mut sizes: Vec<usize> = (0..32)
         .filter(|&s| {

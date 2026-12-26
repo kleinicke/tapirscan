@@ -107,9 +107,9 @@ class SymbolOptions(TypedDict, total=False):
     raises `WriteError` instead of being ignored.
     """
 
-    ecc: int
-    """Error correction: QR 0-3 (L-H), Micro QR 0-2, rMQR 1 (M) or 3 (H), PDF417 0-8,
-    Aztec minimum check-word percentage, Han Xin 1-4."""
+    ecc: int | Literal["L", "M", "Q", "H"]
+    """Error correction: QR `"L"`, `"M"`, `"Q"` or `"H"` (also 0-3), Micro QR L to Q,
+    rMQR M or H, PDF417 0-8, Aztec minimum check-word percentage, Han Xin 1-4."""
     version: int
     """QR 1-40, Micro QR 1-4, Han Xin 1-84."""
     layers: int
@@ -824,14 +824,14 @@ def encode(
     Args:
         format: A name in `WRITE_FORMATS`, such as `"QRCode"`.
         data: What to encode; `payload` builds the texts of logins and contacts.
-        options: The `SymbolOptions`, such as `ecc=2` for more error correction.
+        options: The `SymbolOptions`, such as `ecc="Q"` for more error correction.
 
     Raises:
         WriteError: The format can't encode the data, or an option is unknown, out of
             range or not one of the format. It is a `ValueError`.
 
     Example:
-        >>> symbol = encode("QRCode", "https://example.com", ecc=2)
+        >>> symbol = encode("QRCode", "https://example.com", ecc="Q")
         >>> symbol.grid_width, symbol.quiet_zone
         (25, (4, 4, 4, 4))
 
@@ -1444,8 +1444,8 @@ def _picture(image: object, option: str, *, alpha: bool = False) -> PixelImage:
         raise _invalid(msg) from error
 
 
+_LEVELS = ("L", "M", "Q", "H")
 _SYMBOL_NUMBERS = (
-    "ecc",
     "version",
     "layers",
     "rows",
@@ -1475,6 +1475,11 @@ def _symbol(format: str, data: Payload, o: SymbolOptions) -> list[str]:  # noqa:
     lines = [f"format={format}", f"data={raw.hex()}"]
     if isinstance(data, str):  # text, not bytes: ECI 26 (Code 128: Latin-1) as needed
         lines.append("text=1")
+    if (ecc := o.get("ecc")) is not None:
+        level = isinstance(ecc, str)
+        lines.append(
+            f"ecc={_choice(ecc, 'ecc', _LEVELS) if level else _num(ecc, 'ecc')}"
+        )
     lines += _numbers(o, *_SYMBOL_NUMBERS)
     lines += [f"{k}=1" for k in _SYMBOL_FLAGS if _flag(o.get(k), k)]
     if (compact := o.get("compact")) is not None:

@@ -198,7 +198,7 @@ def build_server(  # noqa: C901, PLR0915
         `format` is a name from list_barcode_formats (QRCode, EAN13, Code128,
         DataMatrix, PDF417, Aztec...). `data` is the text to encode (EAN/UPC need
         digits). `options` takes encoder and drawing options such as
-        {"ecc": 2, "module_size": 6, "foreground": "112233", "background":
+        {"ecc": "Q", "module_size": 6, "foreground": "112233", "background":
         "ffffff", "human_readable": true, "padding": 8}, or "width": 400 instead of
         "module_size". `save_to` writes the file inside the allowed folder. With
         check_readable the code is also scanned back at small sizes, slight rotation
