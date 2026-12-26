@@ -41,8 +41,9 @@ reference for naming differences.
 Dart's `scan` is asynchronous and `scanSync` blocks; see
 [blocking and async](API_DESIGN.md#blocking-and-async).
 
-The groups `1D` and `2D` of Python and JavaScript are `LINEAR` and `MATRIX` in the other
-languages. Python's enum of formats is `BarcodeFormat`; there, `Format` is the type of their names.
+The groups `1D` and `2D` of Python and JavaScript are `ONE_D` and `TWO_D` in Rust, Java and
+Kotlin, `one_d()` and `two_d()` in C++, `oneD` and `twoD` in Swift and Dart, and
+`TAPIRSCAN_FORMATS_1D` and `TAPIRSCAN_FORMATS_2D` in C. Python's enum of formats is `BarcodeFormat`; there, `Format` is the type of their names.
 
 `Rect` (`PixelRect` in Dart, apart from Flutter's `Rect`) has integer `left`,
 `top`, `width` and `height` in every language that provides it.
