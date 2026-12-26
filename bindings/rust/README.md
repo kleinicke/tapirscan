@@ -138,7 +138,7 @@ Per-call options never change the scanner's configuration.
 `reader_initialization`, and optional metadata (original payload bytes, supplement
 text, structured append, `codabar_start_stop`: Codabar start and stop
 characters such as `"AB"`, which `text` omits, and `symbology_identifier`: the
-[ISO/IEC 15424 identifier](../../docs/FORMATS.md#symbology-identifiers) such as
+[ISO/IEC 15424 identifier](https://github.com/kleinicke/tapirscan/blob/main/docs/FORMATS.md#symbology-identifiers) such as
 `"]C1"`). `rect()` returns a
 `Rect { left, top, width, height }` of `i32` pixel bounds.
 Structured append indices are one-based; the caller assembles messages. Main
