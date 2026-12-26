@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Mapping, Sequence
-from dataclasses import KW_ONLY, dataclass, field, fields
+from dataclasses import dataclass, field, fields
 from numbers import Integral
 from typing import TYPE_CHECKING, Any, Literal, TypedDict, cast
 
@@ -124,7 +124,7 @@ class Bottle(TypedDict):
     """0.05-2: length of the cap (default 0.35)."""
 
 
-@dataclass
+@dataclass(kw_only=True)
 class Code:
     """One code placed exactly in a scene; unset distortions stay off.
 
@@ -133,11 +133,10 @@ class Code:
     whose open options are drawn from a seed, see `RandomCode` and `random_scene`.
     """
 
-    format: WriteFormat | BarcodeFormat
+    format: WriteFormat | BarcodeFormat = field(kw_only=False)
     """Format to write."""
-    data: Payload
+    data: Payload = field(kw_only=False)
     """Text (encoded as UTF-8) or bytes to encode."""
-    _: KW_ONLY
     at: tuple[float, float] | None = None
     """Centre of the label in pixels; `scene` needs it, `random_scene` places a
     code without."""
@@ -235,7 +234,7 @@ class RandomSpecular(TypedDict, total=False):
     """Width of the stripe; see `Specular.width`."""
 
 
-@dataclass
+@dataclass(kw_only=True)
 class RandomCode(Code):
     """A code whose open options `random_scene` draws from the seed.
 

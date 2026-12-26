@@ -61,6 +61,15 @@ jobs:
           python3 -m pip wheel --no-deps --wheel-dir build/wheels bindings/python
           python3 -m pip install --target build/python-installed build/wheels/*.whl
           for wheel in build/wheels/*.whl; do python3 scripts/test_installed_wheel.py "$wheel"; done
+      - uses: actions/setup-python@v5
+        id: oldest-python
+        if: runner.os == 'Linux'
+        with:
+          python-version: "3.10"
+          update-environment: false
+      - name: Test the wheel with the oldest supported Python
+        if: runner.os == 'Linux'
+        run: ${{ steps.oldest-python.outputs.python-path }} scripts/test_installed_wheel.py build/wheels/*.whl
       - name: Compare all language bindings using the installed wheel and JAR
         env:
           BARCODE_PYTHON_PACKAGE: ${{ github.workspace }}/build/python-installed

@@ -17,7 +17,7 @@ import math
 import os  # noqa: TC003 - typing.get_type_hints() resolves these annotations.
 import re
 import sys
-from dataclasses import KW_ONLY, dataclass, field, replace
+from dataclasses import dataclass, field, replace
 from numbers import Integral, Real
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypedDict, cast
@@ -231,7 +231,7 @@ class RenderOptions(SymbolOptions, total=False):
     the smallest version that the logo fits in unless `version` is given."""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class Logo:
     """A picture for the middle of a QR Code, and its size.
 
@@ -244,10 +244,9 @@ class Logo:
 
     """
 
-    image: ImageInput
+    image: ImageInput = field(kw_only=False)
     """A path, a file, a Pillow image or an array, as for `tapirscan.scan`; its
     transparent parts show the code."""
-    _: KW_ONLY
     size: float = 0.2
     """Its longer side as a share of the symbol's side. A square logo fits up to about
     0.3, or 0.2 with `ecc="M"` and 0.15 with `ecc="L"`."""
