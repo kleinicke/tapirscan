@@ -160,11 +160,13 @@ fn gray(image: Gray<'_>, work: f64) -> Raster {
     }
     // Each cell averages 2 x 2 source pixels in its quarters.
     let at = |o: usize, f: f64, n: usize| (((o as f64 + f) / s) as usize).min(n - 1);
-    let xs: Vec<[usize; 2]> = (0..w)
-        .map(|ox| [0.25, 0.75].map(|part| at(ox, part, image.width)))
+    let xs: Vec<[u16; 2]> = (0..w)
+        .map(|ox| [0.25, 0.75].map(|part| at(ox, part, image.width) as u16))
         .collect();
     let mut g = vec![0; w * h];
-    let mut sums = vec![0; image.width];
+    // One for each possible column (see `MAX_IMAGE_SIDE`), which spares the bounds checks.
+    let mut sums = vec![0; 1 << 16];
+    let sums: &mut [u16; 1 << 16] = sums.as_mut_slice().try_into().expect("as long");
     for (oy, cells) in g.chunks_exact_mut(w).enumerate() {
         let [upper, lower] = [0.25, 0.75]
             .map(|part| &image.data[at(oy, part, image.height) * image.width..][..image.width]);
@@ -172,7 +174,7 @@ fn gray(image: Gray<'_>, work: f64) -> Raster {
             *sum = u16::from(*a) + u16::from(*b);
         }
         for (value, &[x0, x1]) in cells.iter_mut().zip(&xs) {
-            *value = sums[x0] + sums[x1];
+            *value = sums[usize::from(x0)] + sums[usize::from(x1)];
         }
     }
     Raster { g, w, h, s }
@@ -269,38 +271,47 @@ fn grow(bins: &mut [u16], w: usize, seed: usize, places: &mut Vec<[usize; 3]>) -
 }
 
 fn segments(g: &[u16], w: usize, h: usize, edge: u32) -> Vec<Segment> {
+    /// Pixels passed over together where none has a direction, as in most places.
+    const BLOCK: usize = 32;
     let mut bins = directions(g, w, h, edge);
     let mut places = Vec::new();
     let mut out = Vec::new();
-    for seed in 0..bins.len() {
-        if bins[seed] == 0 {
+    for start in (0..bins.len()).step_by(BLOCK) {
+        let block = bins[start..].first_chunk::<BLOCK>();
+        if block.is_some_and(|block| block.iter().fold(0, |any, bin| any | bin) == 0) {
             continue;
         }
-        let [c, sx, sy, sxx, syy, sxy] = grow(&mut bins, w, seed, &mut places);
-        if c < LOW_MIN_LENGTH {
-            continue;
+        for seed in start..bins.len().min(start + BLOCK) {
+            if bins[seed] != 0 {
+                out.extend(segment(grow(&mut bins, w, seed, &mut places)));
+            }
         }
-        let (mx, my) = (sx / c, sy / c);
-        let (vxx, vyy, vxy) = (sxx / c - mx * mx, syy / c - my * my, sxy / c - mx * my);
-        let tr = vxx + vyy;
-        let det = vxx * vyy - vxy * vxy;
-        let disc = (tr * tr / 4. - det).max(0.).sqrt();
-        let (l1, l2) = (tr / 2. + disc, (tr / 2. - disc).max(1e-6));
-        let length = 4. * l1.sqrt();
-        let width = 4. * l2.sqrt();
-        if length < LOW_MIN_LENGTH || length < LOW_ELONGATION * width {
-            continue;
-        }
-        let angle = (0.5 * (2. * vxy).atan2(vxx - vyy)).rem_euclid(std::f64::consts::PI);
-        out.push(Segment {
-            x: mx,
-            y: my,
-            angle,
-            length,
-            width,
-        });
     }
     out
+}
+
+/// The segment with the pixel count and the sums of [`grow`], unless it is short or as wide as
+/// long.
+fn segment([c, sx, sy, sxx, syy, sxy]: [f64; 6]) -> Option<Segment> {
+    if c < LOW_MIN_LENGTH {
+        return None;
+    }
+    let (x, y) = (sx / c, sy / c);
+    let (vxx, vyy, vxy) = (sxx / c - x * x, syy / c - y * y, sxy / c - x * y);
+    let tr = vxx + vyy;
+    let det = vxx * vyy - vxy * vxy;
+    let disc = (tr * tr / 4. - det).max(0.).sqrt();
+    let (l1, l2) = (tr / 2. + disc, (tr / 2. - disc).max(1e-6));
+    let length = 4. * l1.sqrt();
+    let width = 4. * l2.sqrt();
+    let angle = || (0.5 * (2. * vxy).atan2(vxx - vyy)).rem_euclid(std::f64::consts::PI);
+    (length >= LOW_MIN_LENGTH && length >= LOW_ELONGATION * width).then(|| Segment {
+        x,
+        y,
+        angle: angle(),
+        length,
+        width,
+    })
 }
 
 /// Parallelogram of a cluster: scan axis from the principal axis of the member centres (unless
