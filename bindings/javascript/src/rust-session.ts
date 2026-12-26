@@ -95,7 +95,7 @@ class ReaderFailure extends Error {
 /** The options are checked before, so what WASM still refuses is a format it has no reader for. */
 function missingReader(): TypeError {
   return new TypeError(
-    "tapirscan/browser/retail and retail.wasm read only EAN13, EAN8, UPCA and UPCE; use tapirscan/browser or medium.wasm for other formats",
+    "tapirscan/browser/retail and retail.wasm read only EAN13, EAN8, UPCA and UPCE; use tapirscan/browser or scan.wasm for other formats",
   );
 }
 

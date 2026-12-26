@@ -8,19 +8,19 @@ For the API, see the [JavaScript README](../bindings/javascript/README.md#browse
 ## What a build contains
 
 `tapirscan/browser` adds its JavaScript, one worker and one WASM file with every
-mode: `medium.wasm`, 3.2 MB or 1.3 MB with gzip. The entries `tapirscan/browser/low`,
+mode: `scan.wasm`, 3.2 MB or 1.2 MB with gzip. The entries `tapirscan/browser/low`,
 `/medium` and `/high` load the same file and only change the default `mode`.
 
 `tapirscan/browser/retail` is for apps that scan only products. Its file, `retail.wasm`,
 has every mode but only the readers of EAN-13, EAN-8, UPC-A and UPC-E, add-ons included:
-0.9 MB or 0.35 MB with gzip. On a 5 Mbit/s connection it arrives over a second earlier. Results
+0.9 MB or 0.33 MB with gzip. On a 5 Mbit/s connection it arrives over a second earlier. Results
 are the same as with `formats: "retail"` in `tapirscan/browser`; other formats are refused
 with a `TypeError`. An app that uses both entries loads both files.
 
 | Entry                      | WASM file     | Formats     | Size   | gzip    | brotli |
 | -------------------------- | ------------- | ----------- | ------ | ------- | ------ |
-| `tapirscan/browser`        | `medium.wasm` | all         | 3.2 MB | 1.3 MB  | 1.0 MB |
-| `tapirscan/browser/retail` | `retail.wasm` | EAN and UPC | 0.9 MB | 0.35 MB | 0.3 MB |
+| `tapirscan/browser`        | `scan.wasm`   | all         | 3.2 MB | 1.2 MB  | 1.0 MB |
+| `tapirscan/browser/retail` | `retail.wasm` | EAN and UPC | 0.9 MB | 0.33 MB | 0.3 MB |
 
 Vite bundles the worker and WASM itself; its development server needs
 `optimizeDeps: { exclude: ["tapirscan"] }`
@@ -51,7 +51,7 @@ WASM file may live elsewhere: point `wasmBaseUrl` at its directory and allow the
 origin with CORS. The bundler still emits its own copy.
 
 Without a bundler, for example as static files of a server-rendered app,
-copy the package's `dist/` directory and `medium.wasm` into a `wasm/`
+copy the package's `dist/` directory and `scan.wasm` into a `wasm/`
 directory beside it, keeping that layout, and import the entry module (in
 Django, an app's `static/tapirscan/` directory, served from the site's own
 origin). The retail entry is `browser-retail.js` with `retail.wasm`.
@@ -110,7 +110,7 @@ Create it once, in a root service that every scanning dialog shares, as in
 dialog component.
 
 ```json
-{ "glob": "medium.wasm", "input": "node_modules/tapirscan/wasm", "output": "tapirscan" }
+{ "glob": "scan.wasm", "input": "node_modules/tapirscan/wasm", "output": "tapirscan" }
 ```
 
 For `tapirscan/browser/retail`, use `tapirscan/browser/retail/worker` and `retail.wasm`.

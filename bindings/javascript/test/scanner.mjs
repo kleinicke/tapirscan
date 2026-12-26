@@ -260,7 +260,7 @@ test("WASM base directory composes with the advanced loader", async () => {
     },
   });
   scanner.dispose();
-  assert.deepEqual(loaded, ["medium.wasm"]);
+  assert.deepEqual(loaded, ["scan.wasm"]);
 });
 
 test("UPC-A selection owns only one primary engine", async () => {
@@ -311,7 +311,7 @@ test("QR-only creation loads one complete engine", async () => {
     },
   });
   try {
-    assert.deepEqual(loaded, ["medium.wasm"]);
+    assert.deepEqual(loaded, ["scan.wasm"]);
     assert.deepEqual(scanner.inspect(fixture().image).values, []);
     assert.deepEqual(scanner.inspect(fixture().image, { formats: "EAN13" }).values, [
       fixture().text,
@@ -425,7 +425,7 @@ test("supplement policy is opt-in, validated at creation and fixed for scans", a
     });
     try {
       assert.equal(scanner.eanAddOnPolicy, policy);
-      assert.deepEqual(loaded, ["medium.wasm"]);
+      assert.deepEqual(loaded, ["scan.wasm"]);
       assert.deepEqual(scanner.inspect(image).values, policy === "require" ? [] : [text]);
       assert.deepEqual(
         scanner.scan(image, { stopAfterFirst: true }).values,

@@ -284,7 +284,7 @@ scan the canvas, and add the offset in the same way.
 
 ## Bundle size and CSP
 
-The scanner adds one 3.2 MB WASM file, 1.3 MB compressed, or 0.9 and 0.35 MB for EAN and UPC alone
+The scanner adds one 3.2 MB WASM file, 1.2 MB compressed, or 0.9 and 0.33 MB for EAN and UPC alone
 ([what a build contains](BROWSER_DEPLOYMENT.md#what-a-build-contains)). Sites with a Content
 Security Policy need `'wasm-unsafe-eval'`; see
 [browser deployment](BROWSER_DEPLOYMENT.md).

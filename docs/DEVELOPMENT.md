@@ -31,7 +31,7 @@ node tools/quality/all.mjs            # all static checks
 
 `build_native.py` and `build_wasm.py` build adapters over the Rust crate in `bindings/rust`. The
 native library and the WASM files in `bindings/javascript/wasm` contain every mode; the mode
-is chosen per scanner. `medium.wasm` reads every format and `retail.wasm`, built with
+is chosen per scanner. `scan.wasm` reads every format and `retail.wasm`, built with
 `--cfg tapirscan_retail`, only EAN and UPC. The `wasm/build.json` manifest records a digest of
 the WASM source inputs and the files' hashes. A rebuild from unchanged source
 reproduces the same hashes, and `npm pack` refuses WASM files whose digest differs from

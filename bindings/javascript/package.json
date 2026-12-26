@@ -64,9 +64,10 @@
       "types": "./dist/session.d.ts",
       "import": "./dist/session.js"
     },
-    "./wasm/low.wasm": "./wasm/medium.wasm",
-    "./wasm/medium.wasm": "./wasm/medium.wasm",
-    "./wasm/high.wasm": "./wasm/medium.wasm",
+    "./wasm/scan.wasm": "./wasm/scan.wasm",
+    "./wasm/low.wasm": "./wasm/scan.wasm",
+    "./wasm/medium.wasm": "./wasm/scan.wasm",
+    "./wasm/high.wasm": "./wasm/scan.wasm",
     "./wasm/retail.wasm": "./wasm/retail.wasm",
     "./wasm/write.wasm": "./wasm/write.wasm"
   },
@@ -74,7 +75,7 @@
     "dist",
     "examples",
     "THIRD_PARTY_NOTICES.md",
-    "wasm/medium.wasm",
+    "wasm/scan.wasm",
     "wasm/retail.wasm",
     "wasm/write.wasm",
     "wasm/build.json"

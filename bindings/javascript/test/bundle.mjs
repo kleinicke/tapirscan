@@ -20,7 +20,7 @@ try {
 
   const page = await readFile(join(app, "main.js"), "utf8");
   for (const [entry, file] of [
-    ["tapirscan/browser", "medium"],
+    ["tapirscan/browser", "scan"],
     ["tapirscan/browser/retail", "retail"],
   ]) {
     await writeFile(join(app, "main.js"), page.replace('"tapirscan/browser"', `"${entry}"`));

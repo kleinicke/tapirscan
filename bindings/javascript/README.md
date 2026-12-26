@@ -261,7 +261,7 @@ production builds, including apps deployed under a base path:
 
 ```js
 import { Scanner } from "tapirscan";
-import wasmUrl from "tapirscan/wasm/medium.wasm?url";
+import wasmUrl from "tapirscan/wasm/scan.wasm?url";
 
 // Load once; reuse these bytes if you create more than one scanner.
 const response = await fetch(wasmUrl);

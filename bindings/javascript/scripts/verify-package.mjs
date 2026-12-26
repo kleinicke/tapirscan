@@ -34,9 +34,9 @@ export async function sourceDigest() {
   return sha256(JSON.stringify(entries));
 }
 
-// The scanner's WASM files and the workers that load them. The mode names are exported for
-// medium.wasm, too, which has every format.
-const wasmFiles = { "medium.wasm": "browser-worker.js", "retail.wasm": "browser-worker-retail.js" };
+// The scanner's WASM files and the workers that load them. scan.wasm, which has every format, is
+// also exported by the names of the modes.
+const wasmFiles = { "retail.wasm": "browser-worker-retail.js", "scan.wasm": "browser-worker.js" };
 export async function verifyPackage() {
   const manifest = JSON.parse(await readFile(new URL("wasm/build.json", pkg), "utf8"));
   if (manifest.schema !== 2) throw Error("Unsupported WASM build manifest");
@@ -57,6 +57,7 @@ export async function verifyPackage() {
     for (const name of [`browser/${mode}`, `browser/${mode}/worker`, `wasm/${mode}.wasm`])
       if (!(`./${name}` in exports)) throw Error(`Missing package export: ${name}`);
   for (const [name, worker] of Object.entries(wasmFiles)) {
+    if (exports[`./wasm/${name}`] !== `./wasm/${name}`) throw Error(`Missing export: ${name}`);
     // Workers need a literal URL so bundlers emit the file.
     const source = await readFile(new URL(`dist/${worker}`, pkg), "utf8");
     if (!source.includes(`"${name}", () => new URL("../wasm/${name}", import.meta.url)`))
@@ -66,10 +67,10 @@ export async function verifyPackage() {
     if (binary.byteLength !== record.bytes || sha256(binary) !== record.sha256)
       throw Error(`WASM does not match build.json: ${name}`);
   }
-  const { "medium.wasm": all, "retail.wasm": retail } = manifest.files;
+  const { "scan.wasm": all, "retail.wasm": retail } = manifest.files;
   if (retail.bytes > 0.35 * all.bytes) throw Error("retail.wasm holds more than its readers");
   const core = await readFile(new URL("dist/index.js", pkg), "utf8");
-  if (!core.includes('"medium.wasm"')) throw Error("The core must load medium.wasm");
+  if (!core.includes('"scan.wasm"')) throw Error("The core must load scan.wasm");
   await verifyWriter(packageMetadata);
   const targets = Object.values(exports).flatMap((target) =>
     typeof target === "string" ? target : Object.values(target),

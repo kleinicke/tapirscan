@@ -161,7 +161,7 @@ interface WireResult {
 
 const modes: Record<Mode, number> = { low: 0, medium: 1, high: 2 };
 /** The scanner's WASM file, which has every mode. */
-const wasmFile = "medium.wasm";
+const wasmFile = "scan.wasm";
 const addOnPolicies: Record<EanAddOnPolicy, number> = { ignore: 0, read: 1, require: 2 };
 
 function pixels(image: PixelImage): PreparedImage {

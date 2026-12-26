@@ -8,7 +8,7 @@ npm run dev
 ```
 
 Choose a barcode photo. `tapirscan/browser` decodes the file and scans it in a
-worker; Vite bundles the worker and `medium.wasm` without plugins or copy steps.
+worker; Vite bundles the worker and `scan.wasm` without plugins or copy steps.
 The only configuration is `optimizeDeps.exclude` in `vite.config.js`, which the
 development server needs to serve those files from the package. Retail formats
 are enabled by default.

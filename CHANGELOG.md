@@ -163,8 +163,8 @@ writer, `tapirscan/write` and `tapirscan.write`.
   [format guide](docs/FORMATS.md#format-matrix) shows how to read only GS1 data.
 - `tapirscan/browser/retail` is `tapirscan/browser` for pages that scan only products. It reads
   EAN-13, EAN-8, UPC-A and UPC-E with the same results in every mode, and
-  [loads 0.9 MB](docs/BROWSER_DEPLOYMENT.md#what-a-build-contains) of WASM (0.35 MB with gzip)
-  instead of 3.2 MB (1.3 MB). Its file is `tapirscan/wasm/retail.wasm`.
+  [loads 0.9 MB](docs/BROWSER_DEPLOYMENT.md#what-a-build-contains) of WASM (0.33 MB with gzip)
+  instead of 3.2 MB (1.2 MB). Its file is `tapirscan/wasm/retail.wasm`.
 - JavaScript: a list of formats can hold groups, as in `formats: ["retail", "DataBar"]`, and
   `formatGroups` has the formats of each group. It replaces `retailFormats`, `commonLinearFormats`,
   `commonFormats`, `linearFormats` and `matrixFormats`.
@@ -187,12 +187,12 @@ writer, `tapirscan/write` and `tapirscan.write`.
 - **High and Very High are one mode, High.** The name `very-high` is gone in every language. High
   reads everything that Medium reads, then scans a sharpened copy of the image and, if nothing is
   read by then, one with lifted shadows and a turned one.
-- **JavaScript: one WASM file, `medium.wasm`, has every mode.** Use `tapirscan/browser` with its
+- **JavaScript: one WASM file, `scan.wasm`, has every mode.** Use `tapirscan/browser` with its
   `mode` option: a build then contains 3.2 MB of WASM instead of 24 MB. The entries for single modes
   still work, but only change the default mode, and load 3.2 MB, which is more than before for Low
-  (2.7 MB) and less for Medium and High (3.3 and 3.4 MB). `low.wasm` and
-  `high.wasm` under `tapirscan/wasm/` lead to the same file. If you serve the
-  files yourself, copy `medium.wasm` of this version: older files are refused with `abi_version`. The
+  (2.7 MB) and less for Medium and High (3.3 and 3.4 MB). Imports of `low.wasm`, `medium.wasm` and
+  `high.wasm` from `tapirscan/wasm/` lead to the same file. If you serve the files yourself, copy
+  `scan.wasm` instead of the file of your mode; files of older versions are refused. The
   error code `abi_mode` and the WASM export `tapirscan_mode` are gone.
 - **Removed: the experimental Turbo presets** (`experimentalTurbo: 2 | 4 | 8 | 16` in JavaScript,
   `wasm/experimental-turbo*.wasm`, the `abi_turbo` error code and the WASM export

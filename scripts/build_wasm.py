@@ -14,7 +14,7 @@ from build import ROOT, rust_toolchain, wasm_flags
 
 MANIFEST = ROOT / "bindings/javascript/wasm/build.json"
 # The compiler flags of each file: retail.wasm reads EAN and UPC alone.
-ASSETS = {"medium.wasm": [], "retail.wasm": ["--cfg", "tapirscan_retail"]}
+ASSETS = {"scan.wasm": [], "retail.wasm": ["--cfg", "tapirscan_retail"]}
 
 
 def source_paths(folder: Path) -> list[Path]:

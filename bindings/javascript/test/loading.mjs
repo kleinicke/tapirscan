@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { Scanner } from "../dist/index.js";
 import { ean8, fixture } from "./fixtures.mjs";
 
-const bytes = await readFile(new URL(import.meta.resolve("tapirscan/wasm/medium.wasm")));
+const bytes = await readFile(new URL(import.meta.resolve("tapirscan/wasm/scan.wasm")));
 const image = { data: new Uint8Array(100).fill(255), width: 10, height: 10, channels: 1 };
 
 async function createAndDispose(wasmBaseUrl) {
@@ -35,7 +35,7 @@ test("stable exports resolve to a working scanner for each mode", async () => {
   }
 });
 
-test("retail.wasm reads EAN and UPC as medium.wasm does and refuses other formats", async () => {
+test("retail.wasm reads EAN and UPC as scan.wasm does and refuses other formats", async () => {
   const file = await readFile(new URL(import.meta.resolve("tapirscan/wasm/retail.wasm")));
   const loadWasm = async () => file.buffer.slice(file.byteOffset, file.byteOffset + file.length);
   const refusal = { name: "TypeError", message: /read only EAN13, EAN8, UPCA and UPCE/ };

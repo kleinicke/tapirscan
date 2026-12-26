@@ -14,14 +14,14 @@ The scanner's native ABI is unchanged.
   switch `parallel` off when they create a scanner.
 - The sequence id of a Macro PDF417 code, `id` of the structured append, has new values:
   `027` where it was `A`. If you store ids, don't compare old with new ones.
-- JavaScript: one scanner WASM file, `medium.wasm`, has every mode and format.
+- JavaScript: one scanner WASM file, `scan.wasm`, has every mode and format.
   The import names of single modes, such as `tapirscan/browser/low` and
-  `tapirscan/wasm/low.wasm`, still work and load that file: 3.2 MB (1.3 MB with
+  `tapirscan/wasm/low.wasm`, still work and load that file: 3.2 MB (1.2 MB with
   gzip), where Low had 2.7 MB, Medium 3.3 MB and High 3.4 MB. If you copy files to
-  your own server, copy `medium.wasm`; in `dist/`, `browser.js` and
+  your own server, copy `scan.wasm` in place of the old files; in `dist/`, `browser.js` and
   `browser-worker.js` replace `browser-very-high.js` and the workers of single
   modes. Apps that read only EAN and UPC codes load less than before with the new
-  `tapirscan/browser/retail`: 0.9 MB (0.35 MB with gzip).
+  `tapirscan/browser/retail`: 0.9 MB (0.33 MB with gzip).
 - JavaScript: the experimental Turbo presets are gone. Use `mode: "low"`.
 - The preview `ScanSession` is only in JavaScript, where nothing changes. In the other
   languages, keep the format and text of each accepted barcode in a set, or in a map
@@ -105,7 +105,7 @@ TypeScript reports every use of an old name. Plain JavaScript doesn't, so search
 | `retailFormats`, `commonFormats`, `linearFormats`, `matrixFormats`        | `formatGroups.retail`, `.common`, `["1D"]`, `["2D"]`; or the name of the group in `formats` |
 | `commonLinearFormats`, `formats: "common1D"`                              | `formats: ["retail", "Code128", "Code39", "ITF"]`                                           |
 | `mode: "very-high"`                                                       | `mode: "high"`                                                                              |
-| `tapirscan/browser/very-high`, `tapirscan/wasm/very-high.wasm`            | `tapirscan/browser/high`, `tapirscan/wasm/medium.wasm`                                      |
+| `tapirscan/browser/very-high`, `tapirscan/wasm/very-high.wasm`            | `tapirscan/browser/high`, `tapirscan/wasm/scan.wasm`                                        |
 | `Image`, `RegionEvidence` (types)                                         | `PixelImage`; `RegionEvidence` is gone                                                      |
 | The error codes `"abi_mode"`, `"abi_turbo"`                               | `"abi_version"` for every WASM file of another version                                      |
 | `barcode.gs1 === undefined`, `barcode.readerInitialization === undefined` | Never; both are always `true` or `false`                                                    |

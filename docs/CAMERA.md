@@ -240,7 +240,7 @@ camera, a photo fallback and a list to edit.
 The times were measured in desktop Chrome and WebKit, the engine of iOS Safari; phones are slower.
 
 - **Create one scanner early and keep it**, at the latest when the scanning view opens and
-  without waiting for `ready`. It is ready after 20–50 ms plus the download of 1.3 MB, before a
+  without waiting for `ready`. It is ready after 20–50 ms plus the download of 1.2 MB, before a
   phone camera delivers its first frame (0.5–1 s). A new scanner compiles again, and its first
   scans take two to three times as long. Closing a scanning dialog stops the camera, not the
   scanner.
