@@ -48,8 +48,8 @@ which were kept apart while the scanner was developed:
 - **Damaged codes**: a scratched or partly covered Code 128, Code 93, Data Matrix, Micro QR or rMQR
   symbol is read more often, as are large bar codes in worn print. One hidden character of a Code 128
   or Code 93 is computed from the check characters if all others read clearly.
-- **Noisy pictures**: large 2D codes in noisy pictures, such as those a phone takes in little light,
-  are read more often in Medium.
+- **Noisy pictures**, such as those a camera takes in little light: codes of every kind are read more
+  often, because the noise is removed before the readers start.
 - **Uneven light**: codes in a shadow, at its edge or in uneven light are read more often, above all
   stacked DataBar and, in Medium, MaxiCode and bar codes of every kind.
 - **Codes of dots**: small and blurred DotCode symbols are read more often, as are, in Medium, dot-peened
@@ -77,7 +77,8 @@ which were kept apart while the scanner was developed:
 - Bar codes without a check character are read short less often when their end is covered or faded.
 - Only numbers that a UPC-E label can be printed with are reported as UPC-E.
 - A read without a check character that lies on the bars of a Code 128 or Code 93 is dropped.
-- Damaged Aztec symbols are no longer read with a few wrong characters at their end.
+- Damaged Aztec symbols are no longer read with a few wrong characters at their end, nor DotCode
+  symbols with one or two characters too many.
 
 ### Speed
 
@@ -92,8 +93,9 @@ Processor instructions for a picture, compared with 1.8.1 on 74 photos:
 | Code 128 alone    |  +15 % |  −6 % |
 
 - With all formats, Medium takes about half the time or less for frames without a code, such as a
-  camera pointed at a wall; frames with strong noise gain less. With the retail formats alone, a
-  blank frame takes about as long as before, and a structured one, such as a wall, 40 % less.
+  camera pointed at a wall, and a tenth or less if the frame has strong noise. With the retail
+  formats alone, a blank frame takes about as long as before, and a structured one, such as a wall,
+  40 % less.
 - The time varies less between nearly equal images, such as frames turned by a fraction of a degree.
 - Packed gray images are scanned in place and are the cheapest input.
 - Stopping at the first code (`stop_after_first`, in Python `scan_first`) ends sooner, and threads
