@@ -2,7 +2,7 @@
 //! curve each module lies, the blur, how much the bars grew, the width of wide elements,
 //! and a contrast and paper level that change slowly along the row, as under glare.
 use super::{
-    AGAIN_LEAD, Code, Element, Found, Pattern, QUIET, Row, SUB, Symbology, decode, short, width,
+    AGAIN_LEAD, Code, Element, Found, Pattern, QUIET, SUB, Side, Symbology, decode, short, width,
 };
 use crate::multiformat::blur::{System, bell, dot, phi};
 use crate::multiformat::code11;
@@ -38,9 +38,7 @@ const FEW_BARS: usize = 8;
 #[derive(Clone)]
 pub(super) struct Whole<'a> {
     code: &'static Code,
-    row: &'a Row,
-    /// The row with the dark ground around a label.
-    ground: &'a Row,
+    side: &'a Side,
     level: usize,
     values: Vec<usize>,
     stop: usize,
@@ -71,12 +69,74 @@ struct Drawn {
 }
 
 /// How well the characters chosen again beat the next best ones.
+#[derive(Clone)]
 struct Choice {
     changed: bool,
     /// The two least leads of a character, in shares of the noise.
     leads: [f32; 2],
     /// The place of the character with the least lead, and the next best one there.
     next: (usize, usize),
+    /// The misfit of each character, a mean square, and that of the next best one there.
+    misfits: Vec<[f32; 2]>,
+}
+
+/// A fit whose characters fail their checks.
+pub(super) struct Failed<'a> {
+    whole: Whole<'a>,
+    choice: Choice,
+}
+
+impl Failed<'_> {
+    pub(super) fn residual(&self) -> f32 {
+        self.whole.light.residual
+    }
+
+    /// The read with one covered character, as under a scratch, tape or glare, computed from the
+    /// checks. What still shows of it has to rule out many others, as the checks cannot tell
+    /// whether a second one is wrong: all others must read clearly.
+    pub(super) fn repair(self, symbology: Symbology) -> Option<Found> {
+        /// The covered character fits at least this many times worse than any other, and in the
+        /// place of any other the next best character this many times worse than the best.
+        const CLEAR: f32 = 6.;
+        /// In the covered place the next best character fits less than this many times worse.
+        const COVERED: f32 = 2.5;
+        /// Most characters that the covered one may be.
+        const POSSIBLE: usize = 60;
+        /// Largest misfit of one of these: a cover makes a character only darker or only lighter.
+        const UNEXPLAINED: f32 = 0.004;
+        let Self { mut whole, choice } = self;
+        let misfits = &choice.misfits;
+        let place = (1..misfits.len()).max_by(|&a, &b| misfits[a][0].total_cmp(&misfits[b][0]))?;
+        let clear = |(c, &[best, next]): (usize, &[f32; 2])| {
+            let least = CLEAR * best;
+            if c == place {
+                next < COVERED * best
+            } else {
+                least <= misfits[place][0] && (c == 0 || least <= next)
+            }
+        };
+        if !misfits.iter().enumerate().all(clear) {
+            return None;
+        }
+        let mut possible: Vec<usize> = whole.code.data.clone().collect();
+        possible.retain(|&value| {
+            whole.values[place] = value;
+            let [darker, lighter] = whole.misfit(place);
+            darker.min(lighter) <= UNEXPLAINED
+        });
+        if possible.len() > POSSIBLE {
+            return None;
+        }
+        let read = possible.into_iter().find_map(|value| {
+            whole.values[place] = value;
+            decode(symbology, &whole.values, whole.stop)
+        })?;
+        let found = whole.found(symbology, &choice, read)?;
+        Some(Found {
+            repaired: true,
+            ..found
+        })
+    }
 }
 
 impl Choice {
@@ -143,18 +203,12 @@ fn is_gtin14(text: &str) -> bool {
 }
 
 impl<'a> Whole<'a> {
-    pub(super) fn new(
-        code: &'static Code,
-        row: &'a Row,
-        ground: &'a Row,
-        path: &super::Path,
-    ) -> Option<Self> {
+    pub(super) fn new(code: &'static Code, side: &'a Side, path: &super::Path) -> Option<Self> {
         /// Bends drawn towards zero, as few characters say little about them.
         const DAMPING: [f32; TERMS] = [0., 0., 0.05, 0.05];
         let mut whole = Self {
             code,
-            row,
-            ground,
+            side,
             level: 0,
             values: path.values.clone(),
             stop: path.stop,
@@ -178,39 +232,79 @@ impl<'a> Whole<'a> {
         }
         whole.curve = system.solve(0., 1e-6)?;
         let ends = path.ends();
-        whole.level = row.level((ends[1] - ends[0]) / modules);
+        whole.level = side.row.level((ends[1] - ends[0]) / modules);
         whole.look();
         Some(whole)
     }
 
     /// The read and the ends of the symbol fitted, if that leaves no doubt. `failed` becomes
-    /// the residual of a fit whose characters fail their checks, if it is less.
-    pub(super) fn read(mut self, symbology: Symbology, failed: &mut f32) -> Option<Found> {
+    /// a fit whose characters fail their checks, if it is closer.
+    pub(super) fn read(
+        mut self,
+        symbology: Symbology,
+        failed: &mut Option<Failed<'a>>,
+    ) -> Option<Found> {
         let mut choice = self.refine(symbology, false)?;
         let mut read = decode(symbology, &self.values, self.stop);
-        if read.is_none() && symbology.has_check() && choice.leads[0] < UNSURE_LEAD {
-            let (place, next) = choice.next;
-            self.values[place] = next;
-            self.look();
-            read = decode(symbology, &self.values, self.stop);
-        }
         if read.is_none() {
-            *failed = failed.min(self.light.residual);
+            let residual = failed.as_ref().map_or(f32::INFINITY, Failed::residual);
+            if self.light.residual < residual {
+                let (whole, choice) = (self.clone(), choice.clone());
+                *failed = Some(Failed { whole, choice });
+            }
             if !symbology.has_check() {
                 return None;
             }
+            if choice.leads[0] < UNSURE_LEAD {
+                let (place, next) = choice.next;
+                self.values[place] = next;
+                self.look();
+                read = decode(symbology, &self.values, self.stop);
+            }
+        }
+        if read.is_none() {
             choice = self.refine(symbology, true)?;
             if choice.lead(symbology) < AGAIN_LEAD {
                 return None;
             }
             read = decode(symbology, &self.values, self.stop);
         }
-        let mut read = read?;
+        self.found(symbology, &choice, read?)
+    }
+
+    fn found(&self, symbology: Symbology, choice: &Choice, mut read: Read) -> Option<Found> {
         read.error = self.light.residual;
-        self.convinces(symbology, &choice, &read).then(|| Found {
+        self.convinces(symbology, choice, &read).then(|| Found {
             read,
-            ends: [0., 1.].map(|end| self.at(1., end)),
+            ends: [0., 1.].map(|end| {
+                let at = self.at(1., end);
+                if self.side.reversed {
+                    usize_f32(self.side.row.len() - 1) - at
+                } else {
+                    at
+                }
+            }),
+            repaired: false,
         })
+    }
+
+    /// How much darker and how much lighter than drawn the character at `place` is, as mean
+    /// squares.
+    fn misfit(&self, place: usize) -> [f32; 2] {
+        let sample = |characters| {
+            let module: f32 = self.widths().take(characters).sum();
+            f32_usize((module + usize_f32(QUIET)) * usize_f32(SUB))
+        };
+        let samples = sample(place)..sample(place + 1);
+        let count = usize_f32(samples.len());
+        let drawn = self.draw(false).dark;
+        let seen = self.light.normalized(&self.seen);
+        let mut misfit = [0.; 2];
+        for i in samples {
+            let more = seen[i] - drawn[i];
+            misfit[usize::from(more < 0.)] += more * more / count;
+        }
+        misfit
     }
 
     fn convinces(&self, symbology: Symbology, choice: &Choice, read: &Read) -> bool {
@@ -415,7 +509,7 @@ impl<'a> Whole<'a> {
     /// Look at the row where the symbol now lies.
     fn look(&mut self) {
         let modules = self.modules();
-        let at = |i| self.row.at(self.level, self.at(modules, module(i)));
+        let at = |i| self.side.row.at(self.level, self.at(modules, module(i)));
         self.seen = (0..self.count()).map(at).collect();
         let dark = self.draw(false).dark;
         self.light = Light::new(&dark, &self.seen, 0..dark.len(), [0.1, 0.3], COARSE);
@@ -553,6 +647,7 @@ impl<'a> Whole<'a> {
             changed: false,
             leads: [f32::INFINITY; 2],
             next: (0, 0),
+            misfits: Vec::with_capacity(self.values.len()),
         };
         let mut shapes: Vec<Shapes> = Vec::new();
         let mut values = self.values.clone();
@@ -585,6 +680,14 @@ impl<'a> Whole<'a> {
                     best[1] = (cost, *v);
                 }
             }
+            let inside = SUB..rest.len() - SUB;
+            choice.misfits.push(best.map(|(_, value)| {
+                let mut shapes = shapes[known].values.iter();
+                let shape = shapes.find(|shape| shape.0 == value);
+                let shape = &shape.expect("a value of this width").1;
+                let squares = inside.clone().map(|i| (rest[i] - shape[i]).powi(2));
+                squares.sum::<f32>() / usize_f32(inside.len())
+            }));
             choice.changed |= best[0].1 != *value;
             let lead = (best[1].0 - best[0].0) / noise;
             if lead < choice.leads[0] {
@@ -616,7 +719,7 @@ impl<'a> Whole<'a> {
         let sample = |k| {
             let module = start + shapes.module(k);
             let (gain, base) = self.light.at(share(module, self.seen.len()));
-            let seen = (self.row.at(self.level, self.at(modules, module)) - base) / gain;
+            let seen = (self.side.row.at(self.level, self.at(modules, module)) - base) / gain;
             let drawn = others
                 .iter()
                 .map(|&(at, sign)| sign * phi((module - at) / self.sigma));
@@ -665,7 +768,7 @@ impl<'a> Whole<'a> {
     /// The mean darkness of `module` of a symbol `modules` wide or of one beside it, if the row
     /// reaches that far.
     fn dark(&self, modules: f32, module: f32) -> Option<f32> {
-        let last = usize_f32(self.row.len() - 1);
+        let last = usize_f32(self.side.row.len() - 1);
         let mut sum = 0.;
         for part in [-0.375, -0.125, 0.125, 0.375] {
             let place = self.at(modules, module + part);
@@ -673,7 +776,7 @@ impl<'a> Whole<'a> {
                 return None;
             }
             let (gain, base) = self.light.at(share(module + part, self.seen.len()));
-            sum += (self.ground.at(self.level, place) - base) / gain;
+            sum += (self.side.ground.at(self.level, place) - base) / gain;
         }
         Some(sum / 4.)
     }

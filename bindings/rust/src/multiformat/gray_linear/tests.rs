@@ -1,4 +1,4 @@
-use super::{Code, Follower, Found, Path, Row, Side, Symbology, whole::Whole, width};
+use super::{Code, Follower, Found, Path, Row, Side, Symbology, surest, whole::Whole, width};
 use crate::multiformat::blur::phi;
 use crate::multiformat::numeric::{f32_usize, usize_f32};
 use std::cell::OnceCell;
@@ -108,6 +108,18 @@ fn printed(symbology: Symbology, text: &str, ratio: f32, wrong: usize) -> Vec<f3
         .flatten()
         .map(|&element| width(&[element], ratio))
         .collect()
+}
+
+/// A row of darkness with its box ends.
+fn side(dark: Vec<f32>, ends: [f32; 2]) -> Side {
+    Side {
+        row: Row::new(dark.clone()),
+        ground: Row::new(dark),
+        inner: ends,
+        widths: [2., 6.],
+        reversed: false,
+        narrow: OnceCell::new(),
+    }
 }
 
 /// Gray levels of bars and spaces of `widths` modules, which are `pitch` samples wide and
@@ -299,14 +311,7 @@ fn bars_that_only_resemble_characters_are_not_followed() {
         }
         let (gray, ends) = row(&widths, 3., 0.6);
         let dark: Vec<f32> = gray.iter().map(|v| 255. - v).collect();
-        let side = Side {
-            row: Row::new(dark.clone()),
-            ground: Row::new(dark),
-            inner: ends,
-            widths: [2., 6.],
-            reversed: false,
-            narrow: OnceCell::new(),
-        };
+        let side = side(dark, ends);
         let mut follower = Follower {
             code: Code::of(Symbology::Code128),
             row: &side.row,
@@ -607,6 +612,51 @@ fn the_check_character_corrects_one_character() {
 }
 
 #[test]
+fn a_covered_character_follows_from_the_check() {
+    for (symbology, modules) in [
+        (Symbology::Code128, 11.),
+        (Symbology::Code93, 9.),
+        (Symbology::Telepen, 16.),
+    ] {
+        let repaired = symbology != Symbology::Telepen;
+        let (text, pitch) = ("TAPIRSCAN", 2.4);
+        let (gray, ends) = row(&printed(symbology, text, 3., 0), pitch, 0.6);
+        for level in [50., 220.] {
+            let covered = |characters: &[f32], left| {
+                let mut gray = gray.clone();
+                for character in characters {
+                    let at = |module| f32_usize((12. + character * modules + module) * pitch);
+                    gray[at(1.)..at(modules - left)].fill(level);
+                }
+                read([symbology], &gray, ends, 1.)
+            };
+            for character in [3., 6., 10.] {
+                let found = covered(&[character], 5.).map(|found| found.read.text);
+                assert_eq!(found.as_deref(), repaired.then_some(text));
+            }
+            assert!(covered(&[2., 6.], 5.).is_none(), "{symbology:?}");
+            // Where nothing of it shows, only the second check of Code 93 tells it.
+            let read = covered(&[6.], 0.).is_some();
+            assert_eq!(read, symbology == Symbology::Code93);
+        }
+    }
+}
+
+#[test]
+fn a_read_without_a_repaired_character_comes_first() {
+    let found = |text, repaired| {
+        let (gray, ends) = row(&printed(Symbology::Code128, text, 0., 0), 3., 0.6);
+        let found = read([Symbology::Code128], &gray, ends, 1.).expect(text);
+        Found { repaired, ..found }
+    };
+    let text = |reads| surest(reads).map(|found: Found| found.read.text);
+    let [first, second] = ["FIRST", "SECOND"].map(|text| found(text, true));
+    assert_eq!(text(vec![first, second]).as_deref(), Some("FIRST"));
+    let reads = vec![found("FIRST", true), found("SECOND", false)];
+    assert_eq!(text(reads).as_deref(), Some("SECOND"));
+}
+
+#[test]
 fn a_wrong_check_another_symbology_or_a_blank_reads_nothing() {
     for blur in [0.7, 1.1] {
         for symbology in [Symbology::Code128, Symbology::Code93] {
@@ -660,7 +710,7 @@ fn the_outer_bars_show_on_print_alone() {
     let (gray, ends) = row(&printed(Symbology::Code11, "072043", ratio, 0), pitch, blur);
     let mut dark: Vec<f32> = gray.iter().map(|v| 255. - v).collect();
     dark.resize(dark.len() + f32_usize(20. * pitch), 35.);
-    let row = Row::new(dark);
+    let side = side(dark, ends);
     // The stop pattern taken for a dash, and two characters that pass the checks with it but
     // lie on blank paper.
     for (values, shows) in [
@@ -681,7 +731,7 @@ fn the_outer_bars_show_on_print_alone() {
             sigma: blur,
             gap: 0.,
         };
-        let contrast = Whole::new(code, &row, &row, &path).unwrap().ends().contrast;
+        let contrast = Whole::new(code, &side, &path).unwrap().ends().contrast;
         assert!(if shows {
             contrast > 0.8
         } else {

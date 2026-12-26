@@ -1190,23 +1190,25 @@ fn read_gray_box(
     };
     let checked = symbologies.iter().copied().filter(|s| s.has_check());
     let checked: Vec<_> = checked.collect();
-    let found = read(&rows, symbologies)
-        .or_else(|| {
-            // Glare may lie on some of the rows only. What the others show needs a check.
-            let all = (!checked.is_empty()).then(|| rows.iter().cloned())?;
-            let bars = LEAST_LINES..=usize::MAX;
-            read_row(
-                &without_glare(all, &mean(&rows), from..to, &bars)?,
-                &checked,
-            )
-        })
-        .or_else(|| {
-            // Where no light paper shows beside the bars, more of them may follow: that takes a check.
-            let seen = samples_in_image(im, q, PAD, count)?;
-            let (rows, whole) = in_even_light(&rows, [from, to], &seen)?;
-            let symbologies = if whole { symbologies } else { &checked };
-            (!symbologies.is_empty()).then(|| read(&rows, symbologies))?
-        })?;
+    let plain = || read(&rows, symbologies);
+    let glare = || {
+        // Glare may lie on some of the rows only. What the others show needs a check.
+        let all = (!checked.is_empty()).then(|| rows.iter().cloned())?;
+        let bars = LEAST_LINES..=usize::MAX;
+        read_row(
+            &without_glare(all, &mean(&rows), from..to, &bars)?,
+            &checked,
+        )
+    };
+    let even = || {
+        // Where no light paper shows beside the bars, more of them may follow: that takes a check.
+        let seen = samples_in_image(im, q, PAD, count)?;
+        let (rows, whole) = in_even_light(&rows, [from, to], &seen)?;
+        let symbologies = if whole { symbologies } else { &checked };
+        (!symbologies.is_empty()).then(|| read(&rows, symbologies))?
+    };
+    let attempts: [&dyn Fn() -> Option<gray_linear::Found>; 3] = [&plain, &glare, &even];
+    let found = gray_linear::surest(attempts.iter().filter_map(|attempt| attempt()))?;
     let u = |x: f32| f64::from(x) / last * (1. + 2. * PAD) - PAD;
     let (mut left, mut right) = (u(found.ends[0]), u(found.ends[1]));
     let mut read = found.read;

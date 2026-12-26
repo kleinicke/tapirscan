@@ -19,7 +19,7 @@ use crate::multiformat::linear_tables::{C39, C93, C128, CODA};
 use crate::multiformat::numeric::{f32_usize, usize_f32};
 use crate::multiformat::{code11, telepen};
 use std::{array::from_fn, cell::OnceCell, ops::Range, sync::OnceLock};
-use whole::Whole;
+use whole::{Failed, Whole};
 
 /// The linear symbologies read here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +52,20 @@ impl Symbology {
 pub struct Found {
     pub read: Read,
     pub ends: [f32; 2],
+    /// Whether a character was computed from the checks.
+    pub repaired: bool,
+}
+
+/// The first of `reads` without a repaired character, or else the first.
+pub fn surest(reads: impl IntoIterator<Item = Found>) -> Option<Found> {
+    let mut repaired = None;
+    for read in reads {
+        if !read.repaired {
+            return Some(read);
+        }
+        repaired.get_or_insert(read);
+    }
+    repaired
 }
 
 /// Samples per module.
@@ -636,9 +650,8 @@ pub fn read(
             narrow: OnceCell::new(),
         },
     ];
-    symbologies
-        .into_iter()
-        .find_map(|s| read_one(s, &sides, 0.05 * contrast))
+    let symbologies = symbologies.into_iter();
+    surest(symbologies.filter_map(|s| read_one(s, &sides, 0.05 * contrast)))
 }
 
 fn read_one(symbology: Symbology, sides: &[Side; 2], faint: f32) -> Option<Found> {
@@ -662,7 +675,7 @@ fn read_one(symbology: Symbology, sides: &[Side; 2], faint: f32) -> Option<Found
     paths.sort_by(|a, b| a.1.cost.total_cmp(&b.1.cost));
     let mut tried: Vec<(bool, &Path)> = Vec::new();
     let mut found: Option<Found> = None;
-    let mut failed = f32::INFINITY;
+    let mut failed = None;
     for (side, path) in &paths {
         if tried
             .iter()
@@ -679,22 +692,26 @@ fn read_one(symbology: Symbology, sides: &[Side; 2], faint: f32) -> Option<Found
         {
             continue;
         }
-        let whole = Whole::new(code, &side.row, &side.ground, path);
+        let whole = Whole::new(code, side, path);
         let Some(new) = whole.and_then(|w| w.read(symbology, &mut failed)) else {
             continue;
         };
         if found.as_ref().is_none_or(|f| new.read.error < f.read.error) {
-            let last = usize_f32(side.row.len() - 1);
-            let ends = if side.reversed {
-                new.ends.map(|e| last - e)
-            } else {
-                new.ends
-            };
-            found = Some(Found { ends, ..new });
+            found = Some(new);
         }
     }
     // The characters that fit far better are the printed ones, though their checks fail.
-    found.filter(|found| failed > 0.4 * found.read.error)
+    let residual = failed.as_ref().map_or(f32::INFINITY, Failed::residual);
+    match found {
+        Some(found) => (residual > 0.4 * found.read.error).then_some(found),
+        None => failed.filter(|_| repairable(symbology))?.repair(symbology),
+    }
+}
+
+/// Whether the checks may stand for a covered character, so that nothing checks the others any
+/// more. A thin line over a character of Telepen makes a different one that reads as clearly.
+fn repairable(symbology: Symbology) -> bool {
+    matches!(symbology, Symbology::Code128 | Symbology::Code93)
 }
 
 /// Whether a read without a check has so few characters that other print looks like it. The
