@@ -1017,18 +1017,29 @@ def generated_writer_sources(writer: dict[str, Any]) -> dict[Path, str]:
 
 
 def group_table(registry: dict[str, Any]) -> str:
-    """Return the table of the groups and of the formats selected by name."""
+    """Return the table of the groups and of the formats selected by name.
+
+    Each group is made of the groups in the rows above it and further formats.
+    """
 
     def listed(names: list[str]) -> str:
         return ", ".join(f"`{name}`" for name in names)
 
-    # The default is spelled out, so that nobody has to look up another group for it.
-    groups = {**registry["groups"], "common": group_members(registry, "common")}
+    groups = format_groups(registry)
     rows = [("Selection", "Formats"), ("---", "---")]
-    rows += [
-        (f"`{group}`" + " (default)" * (group == "common"), listed(members))
-        for group, members in groups.items()
-    ]
+    above: list[str] = []
+    for group in ("retail", "common", "1D", "2D", "extended", "postal", "all"):
+        rest, parts = groups[group], []
+        for part in sorted(above, key=lambda name: -len(groups[name])):
+            if set(groups[part]) <= set(rest):
+                parts.append(part)
+                rest = [name for name in rest if name not in groups[part]]
+        default = " (default)" * (group == "common")
+        rows.append((f"`{group}`{default}", listed(parts + rest)))
+        above.append(group)
+    if set(above) != set(groups):
+        msg = "The table of the groups must list every group"
+        raise ValueError(msg)
     rows.append(("By name only", listed(registry["byNameOnly"])))
     return "\n".join(f"| {left} | {right} |" for left, right in rows)
 

@@ -265,12 +265,12 @@ Reading supplements takes extra time.
 | Selection | Formats |
 | --- | --- |
 | `retail` | `EAN13`, `UPCA`, `EAN8`, `UPCE` |
-| `common` (default) | `EAN13`, `UPCA`, `EAN8`, `UPCE`, `Code128`, `Code39`, `ITF`, `QRCode`, `DataMatrix` |
-| `extended` | `common`, `Codabar`, `Code93`, `DataBar`, `DataBarExpanded`, `DataBarLimited`, `PDF417`, `Aztec`, `MaxiCode`, `MicroQRCode` |
-| `all` | `extended`, `postal`, `MSIPlessey`, `Code11`, `Pharmacode`, `Telepen`, `Industrial25`, `IATA25`, `Matrix25`, `Datalogic25`, `MicroPDF417`, `RMQRCode`, `HanXin`, `DotCode`, `GS1Composite` |
+| `common` (default) | `retail`, `Code128`, `Code39`, `ITF`, `QRCode`, `DataMatrix` |
 | `1D` | `retail`, `Code128`, `Code39`, `ITF`, `Codabar`, `Code93`, `DataBar`, `DataBarExpanded`, `DataBarLimited` |
 | `2D` | `QRCode`, `DataMatrix`, `PDF417`, `Aztec`, `MaxiCode`, `MicroQRCode` |
+| `extended` | `1D`, `2D` |
 | `postal` | `RM4SCC`, `KIX`, `Mailmark`, `AustraliaPost`, `JapanPost`, `KoreaPost`, `IntelligentMail`, `POSTNET`, `PLANET` |
+| `all` | `extended`, `postal`, `MSIPlessey`, `Code11`, `Pharmacode`, `Telepen`, `Industrial25`, `IATA25`, `Matrix25`, `Datalogic25`, `MicroPDF417`, `RMQRCode`, `HanXin`, `DotCode`, `GS1Composite` |
 | By name only | `Code32`, `PZN`, `Code39Extended`, `TelepenNumeric` |
 
 <!-- END GENERATED FORMAT GROUPS -->
