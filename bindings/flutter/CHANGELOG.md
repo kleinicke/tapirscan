@@ -4,6 +4,12 @@ The Dart package has the version of the Tapirscan release it binds. The
 [release notes](https://github.com/kleinicke/tapirscan/blob/main/CHANGELOG.md)
 describe the scanner and every binding.
 
+## 2.0.1
+
+- Rows of modules in a QR Code or another 2D code are very seldom read as an ITF code of two digits
+  now. A two-digit label that is less than about eight modules high and close to other print is
+  sometimes missed.
+
 ## 2.0.0
 
 - Breaking: `Format.all` has 40 formats; the 18 that it had are `Format.extended`. `Format.linear` and

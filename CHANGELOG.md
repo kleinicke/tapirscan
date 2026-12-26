@@ -1,13 +1,13 @@
 # Release notes
 
-## Unreleased
+## 2.0.1
 
 - Rows of modules in a QR Code or another 2D code are very seldom read as an ITF code of two digits
   now. It happened in Low, and in every mode with ITF alone, to QR Codes of some links. A two-digit
   label that is less than about eight modules high and close to other print is sometimes missed.
 - Python and JavaScript: the errors for the mode `very-high` and the formats `linear` and `matrix` say
   what to use instead, as does the one for `ScanSession` in Python.
-- The [README](README.md#supported-formats) shows what each format looks like, where it is found and
+- The [README](https://github.com/kleinicke/tapirscan#supported-formats) shows what each format looks like, where it is found and
   which group reads it. Airline baggage tags carry ITF, not IATA 2 of 5, as the format guide said.
 
 ## 2.0.0

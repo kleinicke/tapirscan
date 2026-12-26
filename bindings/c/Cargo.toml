@@ -2,7 +2,7 @@
 license = "MIT OR Apache-2.0"
 authors = ["Florian Nick"]
 name = "tapirscan-native"
-version = "2.0.0"
+version = "2.0.1"
 edition = "2024"
 publish = false
 [lib]

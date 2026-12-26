@@ -30,7 +30,7 @@ from ._results import (
 )
 from ._scanner import Scanner, scan, scan_first, scan_many
 
-__version__ = "2.0.0"
+__version__ = "2.0.1"
 """The version of the package."""
 
 __all__ = [
